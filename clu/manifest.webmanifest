@@ -1,0 +1,11 @@
+{
+  "name": "CLU Console",
+  "short_name": "CLU",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#010508",
+  "theme_color": "#010508",
+  "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }]
+}

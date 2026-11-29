@@ -124,7 +124,7 @@ class SyncSettingsTest {
         // Device-specific settings never sync.
         h.phone.settings.set(Settings.CONTEXT_LENGTH, 1024)
         h.sync()
-        assertEquals(4096, h.tablet.settings.int(Settings.CONTEXT_LENGTH))
+        assertEquals(40000, h.tablet.settings.int(Settings.CONTEXT_LENGTH))
     }
 
     @Test fun conflicts() {

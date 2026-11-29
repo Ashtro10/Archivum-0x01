@@ -245,12 +245,21 @@ class ModelRegistry(private val store: CluStore) {
          * The largest context (multiple of 256, at least [MIN_CONTEXT]) whose estimated need fits in [budgetBytes], never
          * above [wanted] or the model's own training context. Null when even the smallest context does not fit.
          */
-        fun fitContext(e: ModelEntry, wanted: Int, budgetBytes: Long): Int? {
+        /**
+         * The largest context up to [wanted] (and the model's trained length) whose total fits [budgetBytes] and whose
+         * key/value cache fits [kvBudgetBytes]: the weights are memory-mapped and can be paged, the cache cannot.
+         */
+        fun fitContext(e: ModelEntry, wanted: Int, budgetBytes: Long, kvBudgetBytes: Long = Long.MAX_VALUE): Int? {
             val cap = if (e.info.contextLength > 0) minOf(wanted.toLong(), e.info.contextLength).toInt() else wanted
             var ctx = cap
-            while (ctx >= MIN_CONTEXT) { if (estimateRamBytes(e, ctx) <= budgetBytes) return ctx; ctx = (ctx - 256).coerceAtMost(ctx * 3 / 4) / 256 * 256 }
+            while (ctx >= MIN_CONTEXT) {
+                if (estimateRamBytes(e, ctx) <= budgetBytes && kvCacheBytes(e.info, ctx) <= kvBudgetBytes) return ctx
+                ctx = (ctx - 256).coerceAtMost(ctx * 3 / 4) / 256 * 256
+            }
             return null
         }
+        /** Share of the available memory the context cache may take; the rest stays for the system, voice models and the app. */
+        const val KV_SHARE = 0.6
         const val MIN_CONTEXT = 1024
 
         val catalog = listOf(

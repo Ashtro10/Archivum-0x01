@@ -11,7 +11,7 @@
   const STEPS = ["Welcome", "Your PC", "Model", "Settings", "Assistant tasks", "Try it", "Ready"];
 
   let api, onDone, status, step = 0, picked = null, tested = null, timer = null;
-  const answers = { contextLength: 4096, threads: 0, acceleration: "cpu", ownerName: "", runInBackground: true, startWithWindows: false, agents: true, workspace: "" };
+  const answers = { contextLength: 40000, threads: 0, acceleration: "cpu", ownerName: "", runInBackground: true, startWithWindows: false, agents: true, workspace: "" };
 
   async function maybeStart(a, done, force) {
     api = a; onDone = done;
@@ -128,7 +128,7 @@
   function settings(b) {
     b.append(el("p", "muted", "These are sensible defaults. You can change all of them later in Models and Settings."));
     const field = (label, input, hint) => { const l = el("label", null, label); l.append(input); if (hint) l.append(el("span", "muted", " " + hint)); return l; };
-    const ctx = el("select"); [2048, 4096, 8192, 16384].forEach((v) => ctx.append(new Option(v + " tokens" + (v === 4096 ? " (default)" : ""), v))); ctx.value = answers.contextLength; ctx.addEventListener("change", () => { answers.contextLength = Number(ctx.value); });
+    const ctx = el("select"); [4096, 8192, 16384, 32768, 40000].forEach((v) => ctx.append(new Option(v + " tokens" + (v === 40000 ? " (default: reduced automatically to what memory allows)" : ""), v))); ctx.value = answers.contextLength; ctx.addEventListener("change", () => { answers.contextLength = Number(ctx.value); });
     const thr = el("input"); thr.type = "number"; thr.min = 0; thr.max = 128; thr.value = answers.threads; thr.addEventListener("input", () => { answers.threads = Number(thr.value) || 0; });
     const acc = el("select"); acc.append(new Option("CPU (works everywhere)", "cpu")); if (status.system.vulkanEngineInstalled) acc.append(new Option("GPU (Vulkan, experimental: used only if it starts)", "gpu")); acc.value = answers.acceleration; acc.addEventListener("change", () => { answers.acceleration = acc.value; });
     const name = el("input"); name.placeholder = "What should CLU call you? (optional)"; name.value = answers.ownerName; name.addEventListener("input", () => { answers.ownerName = name.value; });

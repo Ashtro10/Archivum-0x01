@@ -200,10 +200,13 @@ class LlmService(
         var need = ModelRegistry.estimateRamBytes(entry, cfg.contextLength)
         val avail = platform.availableMemoryBytes()
         val limit = if (avail == Long.MAX_VALUE) Long.MAX_VALUE else (avail * 1.35).toLong()
+        // The context cache is real memory (the weights are memory-mapped and can be paged): it gets its own, stricter limit.
+        val kvLimit = if (avail == Long.MAX_VALUE) Long.MAX_VALUE else (avail * ModelRegistry.KV_SHARE).toLong()
+        val kvNeed = ModelRegistry.kvCacheBytes(entry.info, cfg.contextLength)
         var note = ""
-        if (need > limit) {
+        if (need > limit || kvNeed > kvLimit) {
             // Rather than refuse, load with the largest context that fits (the weights still have to).
-            val fit = if (settings.bool(Settings.FIT_CONTEXT)) ModelRegistry.fitContext(entry, cfg.contextLength, limit) else null
+            val fit = if (settings.bool(Settings.FIT_CONTEXT)) ModelRegistry.fitContext(entry, cfg.contextLength, limit, kvLimit) else null
             if (fit == null) {
                 val msg = "Not enough free memory: model needs ~${need / 1_048_576} MB, ${avail / 1_048_576} MB available. Choose a smaller model or context."
                 _state.value = LlmState(LlmStatus.ERROR, entry.id, entry.name, msg)

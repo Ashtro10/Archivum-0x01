@@ -301,8 +301,8 @@ object Settings {
     // ---------------------------------------------------------------- AI model
     val MODEL_ACTIVE = text("model.activeId", "Active model", MODEL, "", "Identifier of the active primary model (choose in Models).",
         "LlmService", "The selected GGUF is loaded for inference", "ModelSettingsTest#activeModel", scope = DEVICE, apply = ApplyMode.MODEL_RELOAD)
-    val CONTEXT_LENGTH = int("model.contextLength", "Context length (tokens)", MODEL, 4096, 512, 16384,
-        "Larger = more history/memory per reply, more RAM.", "LlmService, ContextBudget", "llama.cpp n_ctx and history trimming budget",
+    val CONTEXT_LENGTH = int("model.contextLength", "Context length (tokens)", MODEL, 40000, 512, 131072,
+        "Larger = more history/memory per reply, more RAM. Requested, not forced: capped at what the model was trained for, and when this device's memory can't hold it CLU loads the largest context that fits (and says so).", "LlmService, ContextBudget", "llama.cpp n_ctx and history trimming budget",
         "ModelSettingsTest#contextLength", scope = DEVICE, apply = ApplyMode.MODEL_RELOAD)
     val MAX_TOKENS = int("model.maxTokens", "Max reply tokens", MODEL, 400, 32, 4096, "Upper bound on generated tokens per reply.",
         "GenerationParams", "Generation stops at this many tokens", "ModelSettingsTest#maxTokens", apply = ApplyMode.NEXT_TURN)

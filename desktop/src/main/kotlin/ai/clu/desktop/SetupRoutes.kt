@@ -69,7 +69,7 @@ class SetupRoutes(private val core: CluCore, private val governor: ResourceGover
         }
         putJsonArray("models") { core.models.list().forEach { m -> addJsonObject { put("id", m.id); put("name", m.name); put("path", m.path); put("sizeBytes", m.sizeBytes); put("quantization", m.info.quantization); put("status", m.status.name) } } }
         put("hasModel", core.models.list().isNotEmpty()); put("activeModel", core.settings.string(Settings.MODEL_ACTIVE))
-        putJsonObject("defaults") { put("contextLength", 4096); put("threads", core.platform.llm.autoThreads()); put("acceleration", "cpu"); put("workspace", defaultWorkspace().absolutePath) }
+        putJsonObject("defaults") { put("contextLength", core.settings.int(Settings.CONTEXT_LENGTH)); put("threads", core.platform.llm.autoThreads()); put("acceleration", "cpu"); put("workspace", defaultWorkspace().absolutePath) }
         putJsonArray("downloads") { downloader.list().forEach { applyChosenSelection(it); add(jobJson(it)) } }
         putJsonArray("scanFolders") { LocalModelScanner.defaultFolders(paths).forEach { add(it.absolutePath) } }
     }

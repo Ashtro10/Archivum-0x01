@@ -99,6 +99,13 @@ const assert = (ok, what) => { if (!ok) throw new Error("FAILED: " + what); cons
       assert(await page.evaluate((t) => document.querySelector(`.tab[data-tab="${t}"]`).getAttribute("aria-selected") === "true", tab), `the ${tab} tab opens its workspace`);
     }
     await page.screenshot({ path: path.join(out, "core-tools.png") });
+    // Memory controls: conversation history and long-term memories are listed and separately controllable.
+    await page.click('.tab[data-tab="memory"]');
+    await page.waitForFunction(() => /Conversation history/.test(document.getElementById("ws-memory").textContent) && /Long-term memories/.test(document.getElementById("ws-memory").textContent), null, { timeout: 8000 });
+    await page.waitForFunction(() => /Delete/.test(document.getElementById("ws-memory").textContent), null, { timeout: 8000 });
+    assert(true, "the Memory workspace lists conversations (deletable) and long-term memories");
+    assert(/tokens|requested|n\/a/.test(await page.textContent("#osCtx")), "the core panel shows the context size: " + await page.textContent("#osCtx"));
+    assert(/kept|chats|off/.test(await page.textContent("#osMem")), "the activity panel shows the memory status: " + await page.textContent("#osMem"));
     // Files: a real upload into CLU's archive, then it is listed.
     await page.click('.tab[data-tab="files"]'); await page.waitForTimeout(300);
     const f = path.join(out, "core-note.txt"); fs.writeFileSync(f, "Project Gridline: the light-cycle arena opens on 12 March.\n");

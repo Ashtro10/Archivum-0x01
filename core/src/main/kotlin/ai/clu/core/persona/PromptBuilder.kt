@@ -40,6 +40,8 @@ data class PromptContext(
     val selfFacts: List<String> = emptyList(),
     /** How much this message asks for ([AnswerDepth.of] of the owner's words); null = no per-message guidance. */
     val depth: AnswerDepth.Depth? = null,
+    /** Notes about how this message relates to the conversation (a continuation, a counted list, earlier messages recalled). */
+    val turnNotes: List<String> = emptyList(),
 )
 
 /**
@@ -120,6 +122,7 @@ class PromptBuilder(private val settings: SettingsStore, private val prefs: Pref
                 "just act on it; if two readings remain plausible, ask one short question. Do not search random guesses.")
             appendLine("Your reply will be spoken aloud: answer in natural spoken sentences, without markdown, lists, links or code, and keep it brief unless asked for detail.")
         }
+        ctx.turnNotes.forEach { appendLine(it) }
         when (ctx.depth) {
             AnswerDepth.Depth.EXPLAIN -> appendLine("This question asks for an explanation. Answer it yourself from what you know (no tool is needed unless it depends on live information): " +
                 "start with the direct answer, then explain how or why, step by step" +

@@ -194,6 +194,7 @@ class LocalApi(private val core: CluCore, private val version: String, private v
     /** The same archive and memory routes as the PC (shared code, this device's data). */
     private val archive = ArchiveRoutes(core)
     private val memory = MemoryRoutes(core)
+    private val conversationRoutes = ConversationRoutes(core)
 
     fun handle(ex: Exchange, path: String, link: String) {
         val m = ex.method
@@ -230,7 +231,7 @@ class LocalApi(private val core: CluCore, private val version: String, private v
             path == "/v1/documents" && m == "POST" -> archive.upload(ExchangeCall(ex, path), ex.body)
             path == "/v1/capabilities" && m == "GET" -> ok(ex, JsonArray(emptyList()))
             path == "/v1/agents/approvals" && m == "GET" -> ok(ex, JsonArray(emptyList()))
-            ExchangeCall(ex, path).let { c -> archive.handle(c) || memory.handle(c) || device?.handle(c) == true } -> {}
+            ExchangeCall(ex, path).let { c -> archive.handle(c) || memory.handle(c) || device?.handle(c) == true || conversationRoutes.handle(c) } -> {}
             else -> ex.json(503, ShellHost.err(if (link == "offline") "Your PC can't be reached right now. This is available again when it is." else "This is available when this device is connected to your PC (Settings → Connection in the classic view)."))
         }
     }
@@ -239,7 +240,8 @@ class LocalApi(private val core: CluCore, private val version: String, private v
 
     private fun status(link: String) = buildJsonObject {
         put("name", "CLU"); put("version", version); put("uptimeMs", now() - startedAt); put("host", "device"); put("link", link)
-        core.llm.state.value.let { s -> putJsonObject("model") { put("status", s.status.name); put("name", s.modelName ?: ""); put("message", s.message); put("contextSize", s.contextSize); put("backend", s.backend) } }
+        core.llm.state.value.let { s -> putJsonObject("model") { put("status", s.status.name); put("name", s.modelName ?: ""); put("message", s.message); put("contextSize", s.contextSize); put("backend", s.backend); put("note", s.note)
+            put("requestedContext", core.settings.int(ai.clu.core.config.Settings.CONTEXT_LENGTH)) } }
         putJsonObject("governor") { putJsonArray("events") {} }
         put("conversations", core.conversations.list().size)
         put("pendingSuggestions", core.proposals.pending().size)

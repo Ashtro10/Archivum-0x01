@@ -50,7 +50,7 @@ data class Message(
 
 /** Conversation history: original messages and replies, stored separately from derived memories. */
 class ConversationRepository(private val store: CluStore) {
-    private val db = store.db
+    internal val db = store.db
 
     fun create(title: String = "New conversation", personaId: String = "clu"): Conversation {
         val now = store.clock.now()
@@ -115,9 +115,13 @@ class ConversationRepository(private val store: CluStore) {
         store.notifyChanged(MSG)
     }
 
+    /**
+     * The newest [limit] messages of a conversation, oldest first. (Until Phase 6 this returned the *oldest* [limit]:
+     * past 1000 messages the newest exchanges never reached the model or the screen.)
+     */
     fun messages(conversationId: String, limit: Int = 1000): List<Message> =
-        db.query("SELECT $MCOLS FROM messages WHERE conversation_id = ? AND deleted = 0 ORDER BY created_at ASC, rowid ASC LIMIT $limit",
-            listOf(conversationId), ::readMsg).map(::clean)
+        db.query("SELECT $MCOLS FROM messages WHERE conversation_id = ? AND deleted = 0 ORDER BY created_at DESC, rowid DESC LIMIT $limit",
+            listOf(conversationId), ::readMsg).asReversed().map(::clean)
 
     fun message(id: String): Message? = db.query("SELECT $MCOLS FROM messages WHERE id = ?", listOf(id), ::readMsg).firstOrNull()?.let(::clean)
 

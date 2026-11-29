@@ -191,7 +191,7 @@
     <section class="pnl act"><h3 class="ph">Activity<span class="r" id="osActNote">idle</span></h3>
       <div class="act">
         <div class="stages" id="osStages" aria-label="Current request">${["input", "analysis", "synthesis", "output"].map((s) => `<div class="stage" data-s="${s}">${s === "synthesis" ? "answer" : s}</div>`).join("")}</div>
-        <div class="kv"><span>Inference</span><span id="osInfer">n/a</span><span>Background</span><span id="osBg">n/a</span><span>Suggestions</span><span id="osSugg">n/a</span><span>Web research</span><span id="osWeb">n/a</span></div>
+        <div class="kv"><span>Inference</span><span id="osInfer">n/a</span><span>Background</span><span id="osBg">n/a</span><span>Suggestions</span><span id="osSugg">n/a</span><span>Web research</span><span id="osWeb">n/a</span><span>Memory</span><span id="osMem">n/a</span></div>
       </div>
     </section>
     <section class="pnl agenda" aria-label="Today"><h3 class="ph">Today<span class="r" id="osAgendaDay"></span></h3><ol id="osAgenda"><li class="none">Loading…</li></ol><div class="foot" id="osAgendaFoot"></div></section>
@@ -221,7 +221,7 @@
   <aside class="os-right" aria-label="CLU core">
     <section class="pnl core"><h3 class="ph">CLU core<span class="r" id="osCoreState">…</span></h3>
       <div class="core-vis" id="osCoreVis"></div>
-      <dl class="core-info"><dt>Mode</dt><dd id="osMode">idle</dd><dt>Model</dt><dd id="osModel">…</dd><dt>Task</dt><dd id="osTask">none</dd><dt>Session</dt><dd id="osSession">…</dd></dl>
+      <dl class="core-info"><dt>Mode</dt><dd id="osMode">idle</dd><dt>Model</dt><dd id="osModel">…</dd><dt>Context</dt><dd id="osCtx">…</dd><dt>Task</dt><dd id="osTask">none</dd><dt>Session</dt><dd id="osSession">…</dd></dl>
     </section>
     <section class="pnl voice"><h3 class="ph">Voice<span class="r" id="osVoiceLang"></span></h3>
       <div class="vrow"><button class="micbtn" id="osMic" aria-label="Start or end a voice conversation">${icon("mic")}</button>
@@ -454,6 +454,44 @@
       o.append(note(`Merge suggestions waiting: ${ov.consolidation ?? 0} · questions about your preferences: ${ov.learning ?? 0} · working notes: ${ov.working ?? 0}`)); }
     else o.append(note("The memory overview isn't available here."));
     const a = el("div", "wrow"); a.append(btn("Memory manager", () => show("memory")), btn("People", () => show("people")), btn("Suggestions", () => show("suggestions"))); o.append(a);
+    // Long-term memories: edit or delete one at a time.
+    const lm = sec(p, "Long-term memories", "…"); const lmList = el("div"); lm.append(lmList);
+    async function memList() {
+      const list = await api("/v1/memories").catch(() => null); lmList.replaceChildren();
+      if (!Array.isArray(list)) { lmList.append(note("Not available here.")); return; }
+      lm.querySelector(".r").textContent = String(list.length);
+      if (!list.length) lmList.append(note("No long-term memories yet."));
+      list.slice(0, 40).forEach((m) => {
+        const it = el("div", "witem"); const t = el("span", null, m.title || (m.content || "").slice(0, 80)); const b = el("span", "wrow");
+        b.append(btn("Edit", () => {
+          const f = el("input", "wfield"); f.value = m.content || m.title || ""; f.setAttribute("aria-label", "Edit memory");
+          const save = btn("Save", async () => { try { await api(`/v1/memories/${m.id}`, { method: "PUT", json: { content: f.value, title: f.value.slice(0, 60) } }); log("ok", "memory updated"); memList(); } catch (e) { log("err", "memory: " + e.message); } });
+          it.replaceChildren(f, save); f.focus();
+        }), btn("Delete", async () => { try { await api(`/v1/memories/${m.id}`, { method: "DELETE" }); log("ok", "memory deleted"); memList(); } catch (e) { log("err", "memory: " + e.message); } }));
+        it.append(t, b); if (m.category) it.append(el("span", "s", String(m.category).toLowerCase().replace(/_/g, " "))); lmList.append(it);
+      });
+    }
+    memList();
+    // Conversation history: separate from long-term memory. Clearing it keeps every memory.
+    const cs = sec(p, "Conversation history", "…"); const csList = el("div");
+    let armed = false; const clear = btn("Clear conversation history", async () => {
+      if (!armed) { armed = true; clear.textContent = "Tap again to delete all conversations (memories are kept)"; setTimeout(() => { armed = false; clear.textContent = "Clear conversation history"; }, 5000); return; }
+      try { const r = await api("/v1/conversations/clear", { method: "POST", json: { confirm: true } }); log("ok", `${r.deleted} conversations deleted; ${r.memoriesKept} long-term memories kept`); armed = false; clear.textContent = "Clear conversation history"; convList(); }
+      catch (e) { log("err", "clear: " + e.message); }
+    });
+    const cr = el("div", "wrow"); cr.append(clear); cs.append(cr, csList);
+    async function convList() {
+      const list = await api("/v1/conversations").catch(() => null); csList.replaceChildren();
+      if (!Array.isArray(list)) { csList.append(note("Not available here.")); return; }
+      cs.querySelector(".r").textContent = String(list.length);
+      if (!list.length) csList.append(note("No stored conversations."));
+      list.slice(0, 50).forEach((c) => {
+        const it = el("div", "witem"); const b = el("span", "wrow");
+        b.append(btn("Delete", async () => { try { await api(`/v1/conversations/${c.id}`, { method: "DELETE" }); log("ok", `conversation deleted: ${c.title}`); convList(); } catch (e) { log("err", "delete: " + e.message); } }));
+        it.append(el("span", null, c.title || "Untitled"), b, el("span", "s", "last used " + new Date(c.updatedAt).toLocaleString())); csList.append(it);
+      });
+    }
+    convList();
   }
   async function wsResearch() {
     const p = $("ws-research"); p.replaceChildren();
@@ -646,6 +684,7 @@
     const [st, inf, dev, sugg, settings] = await Promise.all([api("/v1/status").catch(() => null), api("/v1/inference/status").catch(() => null),
       api(devicePath).catch(() => null), api("/v1/suggestions").catch(() => null), state.research == null ? api("/v1/settings").catch(() => null) : Promise.resolve(null)]);
     if (st) { statusAt = now(); set({ status: st }); }
+    api("/v1/memory/status").then((m) => { const e = $("osMem"); if (e) e.textContent = m.enabled === false ? "off" : `${m.memories} kept · ${m.conversations} chats`; e.title = `${m.messages} messages stored`; }).catch(() => {});
     set({ inference: inf, device: dev });
     if (Array.isArray(sugg)) set({ suggestions: sugg.length });
     if (settings && settings.settings) { const s = settings.settings.find((x) => x.key === "net.web"); if (s) set({ research: s.value === true || s.value === "true" }); }
@@ -706,9 +745,16 @@
     $("osSugg").textContent = String(state.suggestions ?? "n/a"); $("osWeb").textContent = state.research == null ? "n/a" : state.research ? "on" : "off";
   }
   function uptimeText() { const st = state.status; if (!st || st.uptimeMs == null) return "n/a"; const ms = st.uptimeMs + (now() - statusAt); const m = Math.floor(ms / 60000); return m < 60 ? m + "m" : Math.floor(m / 60) + "h " + (m % 60) + "m"; }
+  let lastNote = "";
   function renderCoreInfo() {
     const st = state.status || {}, m = st.model || {};
     $("osModel").textContent = m.name ? `${m.name} · ${String(m.status).toLowerCase().replace("_", " ")}` : m.status === "NO_MODEL" ? "none installed" : m.status ? String(m.status).toLowerCase() : "n/a";
+    const ctxEl = $("osCtx"), eff = m.contextSize, req = m.requestedContext, fmtK = (n) => n >= 1000 ? (n / 1000).toFixed(n % 1000 ? 1 : 0) + "k" : String(n);
+    if (ctxEl) {
+      ctxEl.textContent = eff ? (req && req !== eff ? `${fmtK(eff)} of ${fmtK(req)}` : fmtK(eff)) + " tokens" : req ? `${fmtK(req)} requested` : "n/a";
+      ctxEl.title = m.note || (eff && req && eff < req ? "The model's trained length limits the context." : "");
+      if (m.note && m.note !== lastNote) { lastNote = m.note; log("warn", m.note); }
+    }
     $("osVersion").textContent = st.version ? "v" + st.version : "…"; $("osSession").textContent = uptimeText(); $("osUptime").textContent = uptimeText();
     renderStatus();
   }

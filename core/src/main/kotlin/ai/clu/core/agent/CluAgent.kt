@@ -1074,7 +1074,8 @@ class CluAgent(
             today = archive?.time?.today(), workingNotes = working, taskPreferences = taskPrefs,
             selfFacts = if (persona.isClu) runCatching { selfFacts(req.text) }.getOrDefault(emptyList()) else emptyList(),
             // The owner's "brief" length setting wins over a message that looks like it wants an explanation.
-            depth = ai.clu.core.persona.AnswerDepth.of(req.text).takeUnless { it == ai.clu.core.persona.AnswerDepth.Depth.EXPLAIN && settings.string(Settings.RESPONSE_LENGTH) == "brief" })
+            depth = ai.clu.core.persona.AnswerDepth.of(req.text).takeUnless { it == ai.clu.core.persona.AnswerDepth.Depth.EXPLAIN && settings.string(Settings.RESPONSE_LENGTH) == "brief" },
+            turnNotes = turnNotes(req, emit))
         val params = GenerationParams.from(settings, prefs, false).copy(stop = listOf("</tool>"),
             reserveThreads = if (req.spokenOnDevice) SPEECH_RESERVED_THREADS else 0)
         val history = conversations.messages(req.conversationId).filter { it.role == Role.USER || it.role == Role.ASSISTANT }.dropLast(1)
@@ -1164,7 +1165,8 @@ class CluAgent(
             val t0 = now()
             if (step == 0) trace.record(turn.trace, TurnEvent.GENERATION_STARTED, "messages=${msgs.size}")
             val result = try {
-                generateComplete(turn, engine, msgs, params, stop = unusable, allow = !req.viaVoice) { delta ->
+                generateComplete(turn, engine, msgs, params, stop = unusable, allow = !req.viaVoice,
+                    asked = if (step == 0 && sources.isEmpty()) Continuation.requestedCount(req.text) else null) { delta ->
                     if (!firstTokenRecorded) { firstTokenRecorded = true; trace.record(turn.trace, TurnEvent.FIRST_TOKEN) }
                     buf.append(delta)
                     val s = buf.toString()
@@ -1478,7 +1480,7 @@ class CluAgent(
      * budget ran out (measured: 400-token answers to open questions stopped mid-sentence). Spoken replies stay short.
      */
     private suspend fun generateComplete(turn: Turn, engine: LlmEngine, msgs: List<ChatMessage>, params: GenParams, stop: CancelSignal?,
-                                         allow: Boolean, onText: (String) -> Unit): GenResult {
+                                         allow: Boolean, asked: Int? = null, onText: (String) -> Unit): GenResult {
         var r = timedGenerate(turn, engine, msgs, params, stop, onText)
         var text = r.text; var tokens = r.stats.generatedTokens; var n = 0
         while (allow && r.stats.stopReason == "max_tokens" && n < MAX_CONTINUATIONS && stop?.isCancelled != true && !turn.signal.isCancelled &&
@@ -1497,6 +1499,20 @@ class CluAgent(
             r = r2.copy(text = text, stats = r2.stats.copy(generatedTokens = tokens))
         }
         if (n > 0) diag?.i("agent", "reply continued $n time(s) after reaching the token limit")
+        // A counted list that came back short ("all 20" with 11 listed) is continued once, from where it stopped. The model
+        // is told to say what it isn't sure of rather than invent items to reach the number.
+        val listed = if (asked != null) Continuation.items(text).size else 0
+        if (allow && asked != null && listed in 1 until asked && r.stats.stopReason != "cancelled" && stop?.isCancelled != true && !turn.signal.isCancelled && !text.contains("<tool>")) {
+            val more = msgs + ChatMessage("assistant", text) + ChatMessage("user", Continuation.completeRequest(asked, text))
+            val ctxSize = engine.contextSize()
+            if (ctxSize <= 0 || engine.countTokens(more) + params.maxTokens + 32 <= ctxSize) {
+                onText("\n"); text += "\n"
+                val r2 = timedGenerate(turn, engine, more, params, stop) { d -> onText(d) }
+                text += r2.text; tokens += r2.stats.generatedTokens
+                r = r2.copy(text = text, stats = r2.stats.copy(generatedTokens = tokens))
+                diag?.i("agent", "counted list: $listed of $asked given, continued once (now ${Continuation.items(text).size})")
+            }
+        }
         return r
     }
 
@@ -1535,6 +1551,59 @@ class CluAgent(
         }
 
     /** Instruction memories ("from now on…"), Clu only, newest last, at most 12 (they are part of the instructions). */
+    /**
+     * How this message relates to the conversation, for the model: a continuation of the previous answer (and where to
+     * resume), or a request for a counted list. See [Continuation].
+     */
+    private fun turnNotes(req: TurnRequest, emit: (AgentEvent) -> Unit): List<String> {
+        val notes = mutableListOf<String>()
+        recallNote(req)?.let { (note, n) -> notes += note; emit(AgentEvent.Status("Recalled $n earlier message${if (n == 1) "" else "s"}")) }
+        val msgs = conversations.messages(req.conversationId).filter { it.role == Role.USER || it.role == Role.ASSISTANT }
+        val earlier = if (msgs.lastOrNull()?.let { it.role == Role.USER && it.content.trim() == req.text.trim() } == true) msgs.dropLast(1) else msgs
+        val lastAnswer = earlier.lastOrNull { it.role == Role.ASSISTANT }
+        val lastRequest = lastAnswer?.let { a -> earlier.subList(0, earlier.indexOf(a)).lastOrNull { it.role == Role.USER } }
+        Continuation.note(req.text, lastRequest?.content, lastAnswer?.content)?.let { notes += it; diag?.i("agent", "continuation of the previous answer") }
+        Continuation.requestedCount(req.text)?.let { notes += Continuation.listInstruction(it) }
+        return notes
+    }
+
+    private val messageRecall = ai.clu.core.conversation.MessageRecall(conversations.db)
+
+    /**
+     * Earlier messages the new one depends on, when they are not already in the prompt: the trimmed part of this
+     * conversation, or (only when the owner explicitly refers back) other conversations. Shown to the model as a
+     * bounded block, labelled with where and when it was said; never presented as something Clu remembers otherwise.
+     */
+    private fun recallNote(req: TurnRequest): Pair<String, Int>? {
+        if (!settings.bool(Settings.MEMORY_ENABLED)) return null
+        // The trimmed part is searched only for what the kept history doesn't already contain: words of the new message that
+        // appear nowhere in the window (a long conversation about one subject would otherwise pull in old messages every
+        // turn, growing the prompt and moving the cached history; measured by VoiceLatencyTest).
+        val anchor = historyStart[req.conversationId]?.let { conversations.message(it) }
+        val missing = anchor?.let { a ->
+            val window = conversations.messages(req.conversationId).dropWhile { it.id != a.id }
+                .let { w -> if (w.lastOrNull()?.let { it.role == Role.USER && it.content.trim() == req.text.trim() } == true) w.dropLast(1) else w }.joinToString(" ") { it.content }
+            val have = ai.clu.core.memory.TextAnalysis.tokens(window).toSet()
+            ai.clu.core.memory.TextAnalysis.tokens(req.text).distinct().filter { it !in have && it.length >= 3 && it.none(Char::isDigit) }
+        }.orEmpty()
+        val hits = buildList {
+            if (anchor != null && missing.isNotEmpty()) addAll(messageRecall.search(missing.joinToString(" "), onlyConversation = req.conversationId, beforeMessage = anchor.id, limit = 3, minScore = 1.0))
+            if (ai.clu.core.conversation.MessageRecall.RECALL_CUE.containsMatchIn(req.text)) addAll(messageRecall.search(req.text, excludeConversation = req.conversationId, limit = 3))
+        }.distinctBy { it.messageId }.take(4)
+        if (hits.isEmpty()) return null
+        val fmt = java.text.SimpleDateFormat("d MMM yyyy", java.util.Locale.ENGLISH)
+        val text = buildString {
+            append("Earlier messages that match this one (stored conversation history, not part of the recent exchange; use only if relevant, and say they are from earlier):")
+            hits.sortedBy { it.createdAt }.forEach { h ->
+                val where = if (h.conversationId == req.conversationId) "earlier in this conversation" else "conversation \"${h.conversationTitle.take(60)}\""
+                append("\n- (").append(where).append(", ").append(fmt.format(java.util.Date(h.createdAt))).append(") ")
+                    .append(if (h.role == Role.USER) "owner: " else "you: ").append(h.content.replace('\n', ' ').take(320))
+            }
+        }
+        diag?.i("agent", "recalled ${hits.size} earlier message(s)")
+        return text to hits.size
+    }
+
     private fun standingInstructions(persona: ActivePersona): List<String> = if (!persona.isClu || !settings.bool(Settings.MEMORY_ENABLED)) emptyList()
         else memories.list(CLU_SCOPE, MemoryCategory.INSTRUCTION, limit = 12).sortedBy { it.updatedAt }.map { it.bodyForPrompt().take(300) }
 

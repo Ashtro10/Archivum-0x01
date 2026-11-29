@@ -24,6 +24,9 @@ data class GgufInfo(
     /** Attention heads and key/value heads (grouped-query attention): decide how big the KV cache is. 0 = not in the file. */
     val headCount: Long = 0,
     val headCountKv: Long = 0,
+    /** Per-head key and value sizes when the model sets them apart from embedding / heads (Qwen3: 128 with 1024-wide embeddings). 0 = not in the file. */
+    val keyLength: Long = 0,
+    val valueLength: Long = 0,
     val tensorCount: Long = 0,
     val hasChatTemplate: Boolean = false,
     val parameterCountHint: Long = 0,
@@ -77,7 +80,7 @@ object GgufReader {
                 val key = r.string()
                 val type = r.u32().toInt()
                 val keep = key.startsWith("general.") || key.endsWith(".context_length") || key.endsWith(".block_count") ||
-                    key.endsWith(".embedding_length") || key.endsWith(".attention.head_count") || key.endsWith(".attention.head_count_kv") || key == "tokenizer.chat_template"
+                    key.endsWith(".embedding_length") || key.endsWith(".attention.head_count") || key.endsWith(".attention.head_count_kv") || key.endsWith(".attention.key_length") || key.endsWith(".attention.value_length") || key == "tokenizer.chat_template"
                 val v = r.value(type, keep)
                 if (keep) wanted[key] = v
                 if (key == "general.architecture") arch = v as String
@@ -108,6 +111,7 @@ object GgufReader {
                 embeddingLength = num("$arch.embedding_length"),
                 headCount = num("$arch.attention.head_count"),
                 headCountKv = num("$arch.attention.head_count_kv"),
+                keyLength = num("$arch.attention.key_length"), valueLength = num("$arch.attention.value_length"),
                 hasChatTemplate = wanted.containsKey("tokenizer.chat_template"),
                 parameterCountHint = num("general.parameter_count"),
             )
@@ -221,11 +225,18 @@ class ModelRegistry(private val store: CluStore) {
          */
         fun estimateRamBytes(e: ModelEntry, nCtx: Int): Long = e.sizeBytes + kvCacheBytes(e.info, nCtx) + COMPUTE_OVERHEAD
 
+        /**
+         * The f16 key/value cache for [nCtx] tokens. Uses the model's own head sizes when the file gives them: Qwen3-0.6B
+         * has 1024-wide embeddings but 128-wide heads, and embedding / heads (64) would halve the estimate — harmless at
+         * 4 096 tokens, a 2 GB underestimate at 40 000.
+         */
         fun kvCacheBytes(info: GgufInfo, nCtx: Int): Long {
             val layers = info.blockCount.takeIf { it > 0 } ?: 32
             val embd = info.embeddingLength.takeIf { it > 0 } ?: 3072
-            val kvDim = if (info.headCount > 0 && info.headCountKv > 0) embd * info.headCountKv / info.headCount else embd / 4
-            return 2L * layers * nCtx * kvDim * 2
+            val kvHeads = info.headCountKv.takeIf { it > 0 } ?: info.headCount
+            val perToken = if (kvHeads > 0 && info.keyLength > 0) kvHeads * (info.keyLength + (info.valueLength.takeIf { it > 0 } ?: info.keyLength))
+                else 2 * (if (info.headCount > 0 && info.headCountKv > 0) embd * info.headCountKv / info.headCount else embd / 4)
+            return layers * nCtx.toLong() * perToken * 2
         }
 
         const val COMPUTE_OVERHEAD = 300L * 1024 * 1024

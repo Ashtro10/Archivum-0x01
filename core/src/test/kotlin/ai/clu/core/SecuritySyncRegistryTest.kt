@@ -221,7 +221,7 @@ class RegistryTest {
     @Test fun ggufReaderReportsMetadata() {
         val f = File(System.getProperty("clu.testModel", "../native/build/test/tiny.gguf"))
         val info = GgufReader.read(f)
-        assertEquals(3, info.version); assertEquals("llama", info.architecture); assertEquals("clu-test-tiny-random", info.name)
+        assertEquals(3, info.version); assertEquals("llama", info.architecture); assertTrue(info.name.startsWith("clu-test-tiny-random"), info.name) // scripts/make_test_gguf.py adds the vocabulary name
         assertEquals(2, info.blockCount); assertEquals(2048, info.contextLength); assertTrue(info.hasChatTemplate); assertEquals("F32", info.quantization)
     }
 }

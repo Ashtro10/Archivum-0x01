@@ -1,100 +1,71 @@
-# CLU Core: a reconstruction of the reference machine (PC 0.12.1, Android 1.14.1)
+# CLU console: the engineered 16:10 interface (PC 0.13.x, Android 1.16.x)
 
-The Core is **one vector composition in the reference image's own coordinate space (2000 × 1244)**. It is not a
-dashboard. Every region of the reference is rebuilt where the reference has it, with its proportions:
-- curved and angular boundaries;
-- the hexagonal architecture;
-- connecting pathways;
-- negative space.
+The main view on the tablet and the PC window. It replaces the earlier fixed 2000 × 1244 vector composition (a copy
+of an older reference image that could only scale as a picture) with a grid that adapts from a 1280 × 800 tablet to a
+1920 × 1080 laptop while keeping the same identity: cyan line-work on near-black, one chamfer, one line weight,
+hexagons only where they mean something. The original Primus core (Chat view background) is unchanged.
 
-The whole machine scales as one piece. While the Core is shown, the window's sidebar and title bar are gone. The
-hex-crosshair icon (bottom right) brings the navigation rail over the machine.
+Files: `desktop/src/main/resources/shell/core.js`, `core.css` (the same files run in the Android WebView).
 
-## Where CLU's functions live in the reference's geometry
+## Layout
 
-| Reference region (coordinates) | CLU function | Source of truth |
+```
+┌ top: CLU mark · devices (this device + paired, real state) · PROCESSING: where answers are computed · all views ┐
+│ SYSTEM column          │ TERMINAL                                   │ CLU CORE column                     │
+│  clock · date · uptime │  tabs: MAIN CHAT MEMORY RESEARCH FILES TOOLS│  core: rings, segments, CLU mark    │
+│  system (measured)     │  workspace title · status · INTERRUPT      │  mode · model · task · session      │
+│  activity (pipeline)   │  workspace (log / conversation / …)        │  voice: mic · state · live waveform │
+│  today (reminders)     │  CLU› command line · keyboard · send       │  modules: 6 hexagons                │
+│                        │ KEYBOARD (lower third)                     │                                     │
+└────────────────────────┴────────────────────────────────────────────┴─────────────────────────────────────┘
+```
+
+* Columns: 20 % · centre · 21.5 % of the width (16 % / 19 % on 1280-px tablets so keys stay 44 px wide). The
+  terminal takes the rest of the height above the keyboard (≈ 60 % / 40 % of the centre at 1440 × 900).
+* Under 1180 px the system column becomes a drawer; under 820 px or in portrait the core column too, and the
+  terminal with the keyboard fills the screen.
+* Sizes are in em of the console, whose font size follows the viewport (13–17 px). Touch targets are ≥ 44 px.
+
+## Every element and where its data comes from
+
+| Element | Function | Source (nothing invented; absent figures are left out) |
 |---|---|---|
-| Arc quadrant (75–572 × 105–576): six curved bands of blocks, labels along the arcs | Data matrix: CLU memory, system memory, inference queue, memory records (log), suggestions, tasks. Lit blocks are the live value; the dim block texture is structure, not data | `/v1/status`, `/v1/inference/status`, `/v1/memory/overview`, `/v1/suggestions` |
-| Five circles under the arc, with their bus | Lamps: MODEL ready, VOICE session, NET, HOST answering, WEB research | live state |
-| Shield with nested triangles | System status (opens Status) | — |
-| Centre frame: angular mark, three schematic blocks, trefoil hexagon | Count blocks: conversations, memory records, documents (cells lit by real counts). The trefoil opens Chat | live counts |
-| Dotted concentric rings with their cradle | INPUT, ANALYSIS, SYNTHESIS, OUTPUT, plus the stage list (≡○) and the stage line | the real turn stream |
-| Wire hexagon with connector lines | The processing pipeline: documents are injected here (energy runs in; particles on success) | `/v1/documents` |
-| Diagonal stripe ladders, ⊖ control, warning triangle | Turn progress (lit stripes). ⊖ opens the intelligence container. The triangle turns red on a fault | the turn stream |
-| Segmented ring (top right) and dotted ruler | Progress, source and suggestion counts, answer preview. The ruler shows the length of the streamed answer | the turn stream |
-| Left honeycomb | Modules: CLU, WEB (real `net.web` toggle), TERM, SYS, MEM, VOICE, FILES, UTIL | real views and settings |
-| Five pointer dots | Interface sound, ambient hum, motion, voice cues, mute | saved on this device |
-| Open lower region and its progress rail | File explorer: pick or drop, metadata and preview, Upload into the archive (the rail shows progress), Inject | `/v1/documents` |
-| Bottom strip: left and right segments, emblem | ◂ previous command · command line · on-screen keyboard ▸. Holding the triangle-of-triangles emblem executes (a visual confirmation, not a security check) | terminal |
-| Octagon: crosshair with two chevrons | Three touch sensors: ‹ STOP · TALK (crosshair) · NEW › | `/v1/stop`, voice session, new conversation |
-| Octagon: inner hexagonal screen | System log: real request traces and app events | `/v1/requests` (PC), app events |
-| Octagon: honeycomb cells | Readouts: model, host, STT, response, queue, voice (full value in the tooltip) | live state |
-| Octagon: waveform band, trapezoid with grid button | Audio waveform. Grid button: mic monitor on the PC (level only); on Android the native session's level | real audio only, otherwise NO SIGNAL |
-| Black triangle (left) | Clears the log | — |
-| Star / hex crosshair (bottom right) | Sound panel / navigation rail | — |
+| Devices | This device, plus each paired device: linked / last seen / paired. Tap: details in the terminal | `/v1/shell/device` → sync peers |
+| Processing | "On this PC", "On this device", "Via your PC", "PC offline · on device". Tap: Tools → Processing & privacy | link state of the host |
+| All views | The classic navigation rail over the console | — |
+| Clock | Time, date, uptime, CLU version | device clock, `/v1/status` |
+| System | Memory in use, CLU's own memory (and budget on the PC), storage free, battery (+ charging), thermal state | `/v1/shell/device`: Android ActivityManager / BatteryManager / PowerManager; PC resource governor, data-folder disk; Linux laptop battery from sysfs |
+| Activity | The current request's stage (input → analysis → answer → output), inference queue, background tasks and approvals, suggestions, web research | the turn stream, `/v1/inference/status`, `/v1/status`, `/v1/suggestions`, `net.web` |
+| Today | Reminders due today and tomorrow; overdue and undated counts | `/v1/agenda` (the owner's butler items) |
+| Tabs | MAIN: the terminal (commands, system messages, tool steps, streamed answers, errors). CHAT: the open conversation. MEMORY: search and overview. RESEARCH: the web-research switch, research a topic, last answer's sources, suggestions to keep or drop. FILES: upload, search inside, list. TOOLS: voice volume and rate, interface sound, processing & privacy, views, commands | real APIs of each area |
+| Status | Ready, Processing, Searching, Executing task, Generating response, Listening, Speaking, Voice on, Loading model, No model, Model problem, Problem | turn stream, voice session, model state |
+| Interrupt | Stops the current answer or task (and CLU's speech); enabled only while something runs. Also ctrl+c | `/v1/stop` |
+| Keyboard | QWERTY with number row; Esc (clear), Tab (complete a command), Backspace (ctrl: word), Enter, Shift (one key), Caps, Ctrl (ctrl+c interrupt, ctrl+l clear, ctrl+a select), Alt (alt+←/→ switch workspace), arrows (caret, ↑/↓ history), LANG (cycles the real speech-recognition language), MIC (voice session), SEND (disabled when empty) | — |
+| Physical keyboard | PC: the on-screen keyboard starts hidden. Touch devices: it hides itself after a few physical keystrokes; the keyboard button brings it back | — |
+| CLU core | Segments show the request's real progress; while voice is on, the audio level. Rings turn only while CLU works. Mode, model, task, session | turn stream, voice level, `/v1/status` |
+| Voice | Mic button (start/end the voice session), the session's state, a live waveform of CLU's voice or "No signal" | voice session, playback analyser / native level |
+| Modules | Memory, Diary (dated memories), Research, Files, Apps (device actions CLU can take; experiences), Tools. The module of the open workspace is lit | the workspaces above |
 
-Expandable surfaces materialize over the machine and leave the architecture recognizable: the intelligence container
-over the top-right region, the keyboard over the lower region, the sound panel over the octagon.
+Removed from the reference because they had no function: the fake CPU/GPU/NPU percentages, network ping and
+bandwidth readouts, the decorative "UI core" and network-traffic graphs, the security triangle (its purpose —
+where processing happens and what leaves the device — is now the Processing chip and the privacy card), the separate
+volume/rate strip (now real voice settings in Tools) and the central decorative symbol.
 
-## Screen sizes
-- **Desktop and tablet (Pad 6):** the whole machine is visible at the reference's proportions.
-- **Portrait phone:** the machine fills the height and pans sideways. It never restacks into cards.
+## Visual rules
 
-## Fidelity check
-- `desktop/build/core-ui/core-idle.png` (1608 × 1000) was compared side by side, and as a 50% overlay, with the
-  reference.
-- Corrections made from that comparison: an opaque background, arc radius and density, the angular mark, label
-  collisions, ring weight, and the explorer clearing the emblem.
+* Blue only: `#03070a` background, panels `#061019`, lines `rgba(110,196,232,.34)`, highlights `#7fd8f5`, active `#3fe0ff`,
+  text `#cdebf7`. Errors and warnings differ by **pattern and intensity** (bright double border with hatching, dashed
+  border), never by hue. The UI test fails on any visible colour outside hue 170–215°.
+* One chamfer (top-left and bottom-right corners) and one 1 px line for every panel; a single short bright segment
+  where the chamfer meets the top edge. No glass, no blur, no bloom over text, no particles.
+* Motion: workspace fade-in (0.22 s), status pulse while busy, core rings turning only while CLU works. All off
+  with reduced motion.
 
-## Terminal
-`help`, `<question>` / `ask <question>` (the same conversation as Chat), `stop`, `status`, `memory <words>`, `docs`,
-`open <view>`, `history` (↑/↓ too), `clear`, `sound on|off|mute|volume N|ambient on|off`, `celebrate`.
-- Lines are timestamped; info, ok, warning and error lines are styled differently.
-- A failed command says why and turns the execution indicator red. Nothing reports success it didn't have.
+## Tests
 
-## Motion
-- **Materialization:** a scan-line, then the outline forms, fragments flicker. Used for windows, the file explorer and
-  the first opening.
-- **Micro-glitch:** one or two frames, only on module switches, materialization, stage changes and errors.
-- **Mechanical feedback:** a light sweep on hover; on press, a ripple, a slight depression and a click.
-- **Idle:** breathing inner hexagon, slow ring drift, arc scan, conduit pulses (faster on active paths).
-- **Particles:** canvas, pooled, at most 420. Used for upload success, module switches, completed answers, and `celebrate`.
-- **Reduced motion:** honoured (OS setting or Settings → Interface motion). Animation loops stop when the view or the
-  window is hidden.
-
-## Sound (procedural Web Audio, no files)
-- **Categories:** interface (click, chirp, confirm, activate, materialize, dissolve, tick, warn, error, success),
-  voice cues (listen, record, ready), and an ambient processing hum (off by default).
-- **Mix:** stereo-panned to where the event happens on screen, with a short metallic room reverb.
-- **Settings:** master volume and mute, each category on or off. Saved on this device.
-- **When it plays:**
-  - only after your first click or key press (autoplay rules);
-  - never over a spoken conversation;
-  - interface sounds follow Settings → Interface sounds until changed here.
-
-## Audio-reactive waveform
-- **Mic monitor (PC):** your microphone through an AnalyserNode. Level only; nothing is recorded or sent.
-- **CLU's voice on the PC:** the voice session's audio stream through an analyser. Playback is untouched.
-- **Android:** the native voice session's real level (mic or speech).
-- **Otherwise:** a flat line and "NO SIGNAL". The waveform is never simulated.
-
-## Notes and limitations
-- **No React:** vanilla JS with one central state store. The shell's security policy allows only its own scripts, and
-  CLU's window has no build step. The store separates state from presentation, as the brief asks.
-- **Persona switching** happens in the conversation ("switch to Rick", "back to Clu"). There is no persona API yet, so
-  the grid has no fake persona buttons.
-- **Request traces** (console) come from the PC. On Android alone the console shows the device's own events.
-- **Mic monitor on Android:** hidden. The native voice session owns the microphone there.
-
-Tests: `PrimusShellTest.theCoreConsoleWorks` (`core.ui.js`) runs against a real host at 1440×900, Pad 6 (1280×800) and
-phone (390×844) sizes. It checks:
-- all modules, conduits, and real figures in the arc;
-- NO SIGNAL when there is no audio;
-- the terminal and on-screen keys;
-- a real streamed turn driving the rings;
-- the intelligence container;
-- a real upload into the archive;
-- the module and STOP sensor actions, and the Research toggle;
-- no sideways scroll, and no script errors.
-
-Screenshots are in `desktop/build/core-ui/`.
+`desktop/src/test/ui/core.ui.js` (opt-in `-Dclu.shellUi=<node>`, PrimusShellTest.theCoreConsoleWorks) checks on the
+live page: four regions; measured system figures only; no off-blue colour; keyboard typing, shift, Esc, history,
+disabled Send; a streamed answer with real statuses and Interrupt enabled only while running; a real stop; every tab
+and the Diary/Apps modules; a real file upload; the web-research switch; and at 1440 × 900, 1280 × 800, 1920 × 1080
+and a 1024 × 640 window: **no overlapping panels, every panel inside the window, every control ≥ 44 px** (36 px wide in
+the small mouse window); portrait drawers. `DeviceRoutesTest` covers the agenda and the device snapshot.

@@ -42,6 +42,10 @@ class ShellHost(
     private val deviceTools: Set<String> = emptySet(),
     /** What this platform can do, for the shell (capability detection; nothing unsupported is pretended). */
     private val platform: JsonObject = buildJsonObject { put("platform", "android"); putJsonArray("pcOnly") { PC_ONLY.forEach { add(it) } } },
+    /** This device's live figures for the console (battery, memory, thermal…): only what the platform can read. */
+    private val deviceInfo: () -> JsonObject = { JsonObject(emptyMap()) },
+    /** CLU's data folder on this device (its storage is shown), or null. */
+    private val dataDir: () -> java.io.File? = { null },
 ) {
     data class Remote(val base: String, val deviceKey: String)
 
@@ -52,7 +56,8 @@ class ShellHost(
     /** Until when the PC is treated as unreachable after a failed connection (answers come from this device meanwhile). */
     @Volatile private var pcDownUntil = 0L
     @Volatile var lastPcError: String? = null; private set
-    private val local = LocalApi(core, version, now)
+    private val device = DeviceRoutes(core, dataDir, deviceInfo)
+    private val local = LocalApi(core, version, now, device)
 
     /** A fresh single-use launch code for the WebView's URL (valid for two minutes). */
     fun newLaunchCode(): String = secret().also { launchCode = it to now() + 120_000 }
@@ -86,6 +91,8 @@ class ShellHost(
         // Capability detection: which host answers and what this platform supports.
         "/v1/shell/platform" -> ex.json(200, buildJsonObject { platform.forEach { (k, v) -> put(k, v) }; put("link", link()); put("version", version)
             putJsonArray("deviceTools") { deviceTools.sorted().forEach { add(it) } } }.toString())
+        // This device, never the PC's figures (served here even while paired).
+        "/v1/shell/device" -> ex.json(200, buildJsonObject { device.snapshot().forEach { (k, v) -> put(k, v) }; put("link", link()) }.toString())
         "/v1/shell/quit", "/v1/shell/restart" -> { window(path.substringAfterLast('/')); ex.json(200, """{"ok":true}""") }
         else -> ex.json(404, err("not available on this device"))
     }
@@ -182,7 +189,7 @@ class ShellHost(
  * the conversations and settings stored here, suggestions. Everything that belongs to the PC (models, agents, documents,
  * capabilities, voice settings) answers 503 with a plain explanation.
  */
-class LocalApi(private val core: CluCore, private val version: String, private val now: () -> Long) {
+class LocalApi(private val core: CluCore, private val version: String, private val now: () -> Long, private val device: DeviceRoutes? = null) {
     private val startedAt = now()
     /** The same archive and memory routes as the PC (shared code, this device's data). */
     private val archive = ArchiveRoutes(core)
@@ -223,7 +230,7 @@ class LocalApi(private val core: CluCore, private val version: String, private v
             path == "/v1/documents" && m == "POST" -> archive.upload(ExchangeCall(ex, path), ex.body)
             path == "/v1/capabilities" && m == "GET" -> ok(ex, JsonArray(emptyList()))
             path == "/v1/agents/approvals" && m == "GET" -> ok(ex, JsonArray(emptyList()))
-            ExchangeCall(ex, path).let { c -> archive.handle(c) || memory.handle(c) } -> {}
+            ExchangeCall(ex, path).let { c -> archive.handle(c) || memory.handle(c) || device?.handle(c) == true } -> {}
             else -> ex.json(503, ShellHost.err(if (link == "offline") "Your PC can't be reached right now. This is available again when it is." else "This is available when this device is connected to your PC (Settings → Connection in the classic view)."))
         }
     }

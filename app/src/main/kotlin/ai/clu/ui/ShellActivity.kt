@@ -20,6 +20,7 @@ import android.widget.FrameLayout
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.putJsonObject
 import kotlinx.serialization.json.add
 
 /**
@@ -156,7 +157,8 @@ object ShellServer {
                 put("voice", "native"); put("onDeviceModel", app.core.models.list().isNotEmpty())
                 // PC-only: coding agents, model management, self-repair, capabilities, camera gestures.
                 putJsonArray("pcOnly") { ShellHost.PC_ONLY.forEach { add(it) } }
-            })
+            },
+            deviceInfo = { deviceInfo(app) }, dataDir = { app.filesDir })
         val s = LoopbackServer(handler = host::handle)
         val port = s.start()
         server = s
@@ -176,6 +178,26 @@ object ShellServer {
         val url = app.core.settings.string(Settings.LK_TOKEN_URL).trim().ifEmpty { return null }
         val key = app.liveKit.deviceKey()?.ifBlank { null } ?: return null
         return ShellHost.Remote(url.removeSuffix("/").removeSuffix("/token"), key)
+    }
+
+    /** This tablet or phone as Android reports it right now: memory, battery, thermal status. Nothing is estimated. */
+    fun deviceInfo(app: CluApp): kotlinx.serialization.json.JsonObject = buildJsonObject {
+        put("platform", "android"); put("device", android.os.Build.MODEL ?: "")
+        put("tablet", app.resources.configuration.smallestScreenWidthDp >= 600)
+        runCatching {
+            val mi = android.app.ActivityManager.MemoryInfo().also { (app.getSystemService(android.content.Context.ACTIVITY_SERVICE) as android.app.ActivityManager).getMemoryInfo(it) }
+            putJsonObject("memory") { put("availableMB", mi.availMem / 1_048_576); put("totalMB", mi.totalMem / 1_048_576); put("low", mi.lowMemory) }
+        }
+        runCatching {
+            val bm = app.getSystemService(android.content.Context.BATTERY_SERVICE) as android.os.BatteryManager
+            val pct = bm.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY)
+            if (pct in 0..100) putJsonObject("battery") { put("percent", pct); put("charging", bm.isCharging) }
+        }
+        if (android.os.Build.VERSION.SDK_INT >= 29) runCatching {
+            val st = (app.getSystemService(android.content.Context.POWER_SERVICE) as android.os.PowerManager).currentThermalStatus
+            put("thermal", when (st) { 0 -> "normal"; 1 -> "light"; 2 -> "moderate"; 3 -> "severe"; 4 -> "critical"; else -> "shutdown" })
+        }
+        runCatching { val r = Runtime.getRuntime(); putJsonObject("clu") { put("processMB", (r.totalMemory() - r.freeMemory()) / 1_048_576 + android.os.Debug.getNativeHeapAllocatedSize() / 1_048_576) } }
     }
 
     fun voiceState(app: CluApp): String {

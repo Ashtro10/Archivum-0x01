@@ -93,6 +93,18 @@ class ApiServer(
         override fun create() = DatabaseBackup.create(core.db, p.backups, System.currentTimeMillis(), "manual", keep = 10).let { ai.clu.core.api.BackupHost.Backup(it.file.name, it.sizeBytes, it.createdAt, it.label) }
     } })
     private val models = ModelRoutes(core, governor, paths)
+    /** The console's device panel and agenda: this PC's figures as the resource governor measures them, nothing invented. */
+    private val device = ai.clu.core.api.DeviceRoutes(core, { paths?.root }, {
+        buildJsonObject {
+            put("platform", System.getProperty("os.name").let { if (it.startsWith("Windows")) "windows" else if (it.startsWith("Mac")) "mac" else "linux" })
+            put("device", runCatching { java.net.InetAddress.getLocalHost().hostName }.getOrDefault("this PC"))
+            val g = governor.snapshot()
+            if ((g["systemTotalMB"] ?: 0L) > 0) putJsonObject("memory") { put("availableMB", g["systemAvailableMB"]!!); put("totalMB", g["systemTotalMB"]!!) }
+            if ((g["budgetMB"] ?: 0L) > 0) putJsonObject("clu") { put("processMB", g["processMB"]!!); put("budgetMB", g["budgetMB"]!!) }
+            ai.clu.core.api.DeviceRoutes.linuxBattery()?.let { put("battery", it) }
+            put("link", "pc")
+        }
+    })
     private val agents = AgentRoutes(core, governor)
     private val voiceRoutes = voice?.let { ai.clu.desktop.voice.VoiceRoutes(it) }
     private val downloader = paths?.let { p -> ModelDownloader(p.models, { f -> core.models.register(f).id }) }
@@ -214,7 +226,7 @@ class ApiServer(
             if (bytes.isEmpty()) empty else runCatching { CluJson.parseToJsonElement(String(bytes)).jsonObject }.getOrNull() ?: return Call(ex, path, method, empty).fail(400, "body must be a JSON object")
         } else empty
         val call = Call(ex, path, method, body)
-        if (coreRoute(call) || archive.handle(call) || memory.handle(call) || models.handle(call) || agents.handle(call) || evolution?.handle(call) == true || capabilities?.routes?.handle(call) == true || capabilities?.kit?.handle(call) == true || capabilities?.apps?.handle(call) == true || voiceRoutes?.handle(call) == true || setup?.handle(call) == true || settings.handle(call)) return
+        if (coreRoute(call) || device.handle(call) || archive.handle(call) || memory.handle(call) || models.handle(call) || agents.handle(call) || evolution?.handle(call) == true || capabilities?.routes?.handle(call) == true || capabilities?.kit?.handle(call) == true || capabilities?.apps?.handle(call) == true || voiceRoutes?.handle(call) == true || setup?.handle(call) == true || settings.handle(call)) return
         call.fail(404, "no such endpoint")
     }
 

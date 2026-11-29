@@ -24,6 +24,8 @@ class ConversationContinuityTest {
     private val eleven = "1. Lion El'Jonson 2. Fulgrim 3. Perturabo 4. Jaghatai Khan 5. Leman Russ 6. Rogal Dorn 7. Konrad Curze 8. Sanguinius 9. Ferrus Manus 10. Angron 11. Roboute Guilliman"
     private val nine = "12. Mortarion 13. Magnus 14. Horus 15. Lorgar 16. Vulkan 17. Corvus Corax 18. Alpharius Omegon 19. Corax's brother is not known\n20. Night Haunter is Konrad Curze"
     private fun say(core: CluCore, conv: String, text: String) = runBlocking { core.agent.respond(TurnRequest(conv, text, owner)).toList() }
+    /** These tests are about continuity; a list of named things is researched first (ResearchPolicy), tested in DiagnosticRepairTest. */
+    private fun CluCore.noAutoSearch() = apply { settings.set(Settings.SEARCH_AUTO, "explicit") }
     private fun reply(ev: List<AgentEvent>) = ev.filterIsInstance<AgentEvent.Done>().last().text
     private fun lastUser(e: ScriptedEngine) = e.prompts.last().last { it.role == "user" }.content
 
@@ -51,7 +53,7 @@ class ConversationContinuityTest {
     }
 
     @Test fun theRestContinuesThePreviousAnswerNotAnOlderTopic() {
-        val platform = TestPlatform(); val core = newCore(platform = platform)
+        val platform = TestPlatform(); val core = newCore(platform = platform).noAutoSearch()
         platform.fakeHttp.routes["srsearch="] = HttpResponse(200, """{"query":{"searchinfo":{"totalhits":1},"search":[{"title":"Charging station","snippet":"A charging station supplies electric power for electric vehicles; power saving mode extends battery life.","timestamp":"2025-10-01T10:00:00Z"}]}}""")
         val conv = core.conversations.create("t").id
         val e = ScriptedEngine().also { core.useEngine(it) }
@@ -69,7 +71,7 @@ class ConversationContinuityTest {
     }
 
     @Test fun aShortCountedListIsCompletedOnceWithoutInventing() {
-        val core = newCore(); val conv = core.conversations.create("t").id
+        val core = newCore().noAutoSearch(); val conv = core.conversations.create("t").id
         val e = ScriptedEngine().also { core.useEngine(it) }
         e.reply(eleven, nine)
         val ev = say(core, conv, "Tell me the names of all 20 Primarchs.")
@@ -101,7 +103,7 @@ class ConversationContinuityTest {
 
     @Test fun conversationsAndFollowUpsSurviveARestart() {
         val dir = File.createTempFile("clu-cont", ".db").also { f -> listOf("", "-journal", "-wal", "-shm").forEach { File(f.path + it).deleteOnExit() } }
-        val c1 = CluCore(JdbcDriver(dir.absolutePath), TestPlatform(), ai.clu.core.util.ManualClock(1_760_000_000_000L))
+        val c1 = CluCore(JdbcDriver(dir.absolutePath), TestPlatform(), ai.clu.core.util.ManualClock(1_760_000_000_000L)).noAutoSearch()
         val conv = c1.conversations.create("before restart").id
         ScriptedEngine().also { c1.useEngine(it) }.reply(eleven, "I'm not certain of the others.")
         say(c1, conv, "Tell me the names of all 20 Primarchs."); c1.shutdown()

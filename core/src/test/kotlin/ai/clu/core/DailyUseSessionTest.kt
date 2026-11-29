@@ -65,29 +65,31 @@ class DailyUseSessionTest {
             assertTrue(core.butler.open().isEmpty() && core.goalEngine.recent(conv).isEmpty(), "small talk changed nothing")
         }
         step(2, "complex question gets an explanation, not a one-liner") {
-            val m = model("""{"kind":"question","goal":"","lookup":[],"tools":["none"]}""",
+            val m = model(
                 "A refrigerator moves heat out rather than making cold. A refrigerant evaporates inside the cabinet and absorbs heat; the compressor squeezes it so it gets hot, and the coils at the back release that heat into the room. The liquid then expands through a valve, cools, and the cycle repeats.")
             val ev = say("Explain how a refrigerator keeps food cold.")
             assertContains(seen(m), "This question asks for an explanation", message = "the model was told this needs an explanation")
             assertTrue(reply(ev).split(' ').size > 40, "the full explanation reached the owner: ${reply(ev)}")
             assertFalse("web.search" in tools(ev), "a stable knowledge question is not researched")
+            assertFalse(m.prompts.any { p -> p.last().content.contains("Describe it as JSON") }, "a question is answered without a planning call")
+            assertEquals(1, m.prompts.size, "one model call: the answer")
         }
         step(3, "contextual follow-up sees the previous exchange") {
-            val m = model("""{"kind":"question","goal":"","lookup":[],"tools":["none"]}""", "The compressor uses most of the energy, because it does the work of moving heat uphill.")
+            val m = model("The compressor uses most of the energy, because it does the work of moving heat uphill.")
             say("Which part of it uses the most electricity?")
             assertContains(seen(m), "refrigerant", message = "the earlier answer is in the follow-up's prompt")
         }
         step(4, "an earlier personal fact is retrieved") {
             core.memories.save(ai.clu.core.memory.Memory(category = ai.clu.core.memory.MemoryCategory.CORE_FACT, title = "Sister",
                 content = "My sister Meera lives in Pune.", source = ai.clu.core.memory.MemorySource.OWNER_INSTRUCTION))
-            val m = model("""{"kind":"question","goal":"","lookup":[],"tools":["none"]}""", "Meera lives in Pune.")
+            val m = model("Meera lives in Pune.")
             val ev = say("Where does my sister live these days?")
             assertContains(seen(m), "Meera lives in Pune", message = "the memory was given to the model")
             assertFalse("web.search" in tools(ev), "the owner's own life is not web research: ${tools(ev)}")
         }
         step(5, "research on an unfamiliar topic uses sources") {
             platform.fakeHttp.routes["srsearch="] = HttpResponse(200, """{"query":{"searchinfo":{"totalhits":1},"search":[{"title":"Tenzing Norgay","snippet":"Tenzing Norgay was a Nepali-Indian Sherpa mountaineer who reached the summit of Mount Everest in 1953 with Edmund Hillary.","timestamp":"2025-10-01T10:00:00Z"}]}}""")
-            model("""{"kind":"question","goal":"","lookup":[],"tools":["none"]}""", "Tenzing Norgay was a Sherpa mountaineer who reached the summit of Everest in 1953 with Edmund Hillary.")
+            model("Tenzing Norgay was a Sherpa mountaineer who reached the summit of Everest in 1953 with Edmund Hillary.")
             val ev = say("Who was Tenzing Norgay?")
             assertTrue("web.search" in tools(ev), "researched: ${tools(ev)}")
             assertTrue(ev.filterIsInstance<AgentEvent.Done>().last().meta.sources.isNotEmpty(), "sources attached to the answer")
@@ -146,7 +148,7 @@ class DailyUseSessionTest {
             assertEquals(1, core.butler.open().count { it.title == "milk" }, "the finished step was not repeated")
         }
         step(10, "continuing by voice") {
-            val m = model("""{"kind":"question","goal":"","lookup":[],"tools":["none"]}""", "It's because the Earth's axis is tilted, so each hemisphere leans toward the Sun for part of the year.")
+            val m = model("It's because the Earth's axis is tilted, so each hemisphere leans toward the Sun for part of the year.")
             val ev = say("why do we have seasons", voice = true)
             assertContains(seen(m), "will be spoken aloud", message = "the model knew the reply is spoken")
             assertContains(seen(m), "about four to six spoken sentences", message = "an explanation by voice is sized for speech")

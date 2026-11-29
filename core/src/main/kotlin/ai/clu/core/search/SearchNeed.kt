@@ -55,7 +55,7 @@ object SearchTrigger {
     }
 
     private fun isQuestion(t: String) = t.endsWith("?") ||
-        r("^(?:what|who|when|where|which|how|is|are|was|were|did|does|do|has|have|will|can|could|should|tell me|give me|show me|find|any)\\b").containsMatchIn(t.trimStart())
+        r("^(?:(?:so|and|ok|okay|hey|but|then|well|now|clu)[, ]+)*(?:what|who|when|where|which|how|is|are|was|were|did|does|do|has|have|will|can|could|should|tell me|give me|show me|find|any)\\b").containsMatchIn(t.trimStart())
 
     /** The query sent to the provider: the owner's words without address, politeness and request framing. */
     fun clean(t: String): String {
@@ -64,7 +64,7 @@ object SearchTrigger {
             q = q.replace(r("^(?:(?:hey|ok|okay)\\s+)?(?:clu|clue)[,!.]?\\s+"), "")
                 .replace(r("^(?:please|kindly|can you|could you|would you|will you|i want to know|i'd like to know|do you know)\\s+"), "")
                 .replace(r("^(?:look (?:this|it|that) up|check (?:whether|if)|verify (?:whether|if|that)|research|look into)[:,]?\\s+"), "")
-                .replace(r("^(?:tell me|let me know|find out|check|search(?: the web| online)?(?: for)?|look up)\\s+"), "")
+                .replace(r("^(?:tell me|let me know|find out|find|check|search(?: the web| online)?(?: for)?|look up)\\s+"), "")
                 .replace(r("\\s+(?:please|for me|online|on the web|with sources)[.!?]*$"), "").trim()
         }
         return q.trimEnd('?', '.', '!').trim().take(200)

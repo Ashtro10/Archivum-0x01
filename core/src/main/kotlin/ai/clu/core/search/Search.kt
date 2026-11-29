@@ -528,7 +528,7 @@ class PageReader(http: HttpFetcher, private val robots: RobotsPolicy) {
  * on the IO dispatcher with bounded time; nothing runs between requests. Snippets and page text are cleaned of
  * instruction-like content ([WebContent]) before anything else sees them.
  */
-class SearchService(private val settings: SettingsStore, http: HttpFetcher, braveKey: () -> String?, private val now: () -> Long = System::currentTimeMillis) {
+class SearchService(private val settings: SettingsStore, private val http: HttpFetcher, braveKey: () -> String?, private val now: () -> Long = System::currentTimeMillis) {
     private val providers: Map<String, SearchProvider> = listOf(
         BraveSearch(http, braveKey),
         SearxngSearch(http) { settings.string(Settings.SEARXNG_URL) },
@@ -551,14 +551,17 @@ class SearchService(private val settings: SettingsStore, http: HttpFetcher, brav
         val queries = ResearchPlan.queries(query)
         // Comparison queries each get a few results; the merged list is capped so the prompt stays small.
         val per = if (queries.size == 1) count else 3
-        val results = coroutineScope {
-            queries.map { q -> async { runOne(p, q, per) } }.awaitAll()
+        // A release or version question also asks the project's own release page (ReleaseLookup), alongside the provider.
+        val (results, release) = coroutineScope {
+            val rel = if (ReleaseLookup.product(query) != null) async { runCatching { withTimeoutOrNull(PROVIDER_TIMEOUT_MS) { ReleaseLookup.lookup(http, query) } }.getOrNull() } else null
+            queries.map { q -> async { runOne(p, q, per) } }.awaitAll() to rel?.await()
         }
         val errors = results.mapNotNull { it.exceptionOrNull() }
         val suggestion = results.firstNotNullOfOrNull { it.getOrNull()?.second }?.takeIf { !it.equals(query, ignoreCase = true) }
         // The two-per-site cap keeps one site from dominating a multi-site provider; the keyless provider is Wikipedia
         // (one site) by design, where it would leave only two articles.
-        val merged = merge(results.mapNotNull { it.getOrNull()?.first }, if (queries.size == 1) count else count + 2, perSite = if (p.id == "keyless") Int.MAX_VALUE else 2)
+        val merged = (listOfNotNull(release) + merge(results.mapNotNull { it.getOrNull()?.first }, if (queries.size == 1) count else count + 2,
+            perSite = if (p.id == "keyless") Int.MAX_VALUE else 2)).distinctBy { it.url }
         if (merged.isEmpty()) {
             val e = errors.firstOrNull()
             val msg = when (e) {

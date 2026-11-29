@@ -120,8 +120,12 @@ class CluCore(val db: SqlDriver, val platform: CluPlatform, val clock: Clock = S
     val inferenceService = ai.clu.core.llm.InferenceService(llm, settings, clock::now)
     private suspend fun localEngine(): LlmEngine? = inferenceService.engine()
 
+    /** Every model call the agent makes, measured (Diagnostics → conversation checks). */
+    val generationMeter = ai.clu.core.llm.GenerationMeter()
+
     val inference = object : InferenceRouter {
-        override suspend fun select(): LlmEngine? {
+        override suspend fun select(): LlmEngine? = route()?.let(generationMeter::wrap)
+        private suspend fun route(): LlmEngine? {
             val mode = settings.string(Settings.REMOTE_INFERENCE)
             val iAmHome = settings.string(Settings.DEVICE_ROLE) == "home"
             val remote = if (iAmHome || mode == "local") null else remoteEngineProvider

@@ -86,7 +86,13 @@ data class Understanding(val kind: MessageKind, val goal: String, val steps: Lis
                          val research: String? = null) {
     val acts get() = steps.any { !it.readOnly }
     /** The goal engine carries it out (several steps, or an action); a single lookup or plain conversation goes the usual way. */
-    val takesOver get() = steps.isNotEmpty() && (acts || steps.size >= 2)
+    val takesOver get() = steps.isNotEmpty() && acts
+    /**
+     * Only things to find out (lookups, read-only tools): a question. It is researched as the owner asked it, with relevance
+     * checks and sources, not run as a goal: a goal whose lookup found nothing ended in "I couldn't find available memory.
+     * Nothing was changed." (measured), which says nothing useful about the question.
+     */
+    val onlyFindsOut get() = steps.isNotEmpty() && !acts && steps.size >= 2
 }
 
 data class Goal(
@@ -902,6 +908,29 @@ ws ::= [ \n]{0,3}
             "trains.lookup", "calendar.read", "calendar.free", "task.list", "butler.briefing", "butler.evening", "clu.presence", "device.status",
             "notifications.read", "notifications.missed", "contacts.find", "browser.read", "browser.inspect", "browser.screenshot", "vision.describe", "external.ai")
         fun isReadOnly(t: Tool) = t.name in READ_ONLY
+
+        /** Words that can mean "do something" (an action a tool takes). A message without any is never planned as a task. */
+        private val ACTION_CUE = Regex("(?i)\\b(?:remind(?:er|ers)?|alarm|timer|schedul\\w*|book|set|add|create|make|write|draft|save|note|send|message|text|e-?mail|mail|" +
+            "call|phone|ring|open|launch|start|stop|play|pause|turn|switch|delete|remove|cancel|move|reschedule|change|update|remember|forget|forgot|forgetting|" +
+            "don'?t let me|make sure|to-?do|task|calendar|meeting|appointment|document|file|diary|journal|navigate|directions?|order|buy|pay|transfer|nudge|ping|alert|notify|wake|track|log|record|plan|share|post|reply|forward|invite|download|install)\\b")
+        private val QUESTION_SHAPE = Regex("(?i)^(?:(?:so|and|ok|okay|hey|but|then|well|now|clu|please)[, ]+)*(?:what|who|whom|whose|when|where|which|why|how|is|are|was|were|" +
+            "do|does|did|can you (?:tell|explain|describe|list|name|summari[sz]e|give)|could you (?:tell|explain|describe|list|name|summari[sz]e|give)|tell me|explain|describe|" +
+            "list|name|give me|summari[sz]e|compare|define|translate|calculate|compute|work out)\\b")
+
+        /**
+         * Whether the model must read [text] before it is answered (the planner: 1–3 model calls before the reply starts).
+         * Questions with no word that could ask for an action are answered directly: measured on the owner's PC, the
+         * planning calls were the 26–40 s before the reply began ("model" in the turn timings), and a question planned
+         * as a "lookup" ended in "I couldn't find available memory. Nothing was changed." for a sum it could do.
+         */
+        fun needsPlanner(text: String): Boolean {
+            val t = text.trim()
+            if (WordMath.isCalculation(t)) return false
+            if (ACTION_CUE.containsMatchIn(t)) return true
+            if (Continuation.isFollowUp(t)) return false
+            // "Can you nudge me …?" is a request phrased as a question: only questions that ask to know something skip.
+            return !QUESTION_SHAPE.containsMatchIn(t)
+        }
 
         private val MUSING = Regex("(?i)^\\s*(?:hmm+,?\\s*)?(?:i\\s*(?:was|am|'m|have been|'ve been|keep)\\s+(?:just\\s+)?(?:thinking|wondering|musing|reflecting|curious)|" +
             "i\\s+wonder|maybe\\s+i\\s+(?:should|could)|i\\s+might|what\\s+if\\s+i|perhaps\\s+i)")

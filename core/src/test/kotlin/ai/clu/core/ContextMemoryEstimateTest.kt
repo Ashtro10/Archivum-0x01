@@ -30,4 +30,22 @@ class ContextMemoryEstimateTest {
         assertTrue(fit in 8192 until 40000, "fitted $fit")
         assertTrue(ModelRegistry.kvCacheBytes(qwen3, fit) <= avail * ModelRegistry.KV_SHARE)
     }
+
+    @Test fun theOwnersLaptopFitsFortyThousandForFourAndEightBModels() {
+        // 32 GB laptop with Windows (7 GB) and Chrome (9 GB) running: ~16 GB free, 2 GB kept back for the system, CLU's
+        // budget 16 GB (GovernorConfig): the governor offers ~14 GB, DesktopPlatform passes 14 / 1.35 to the sizing.
+        val gb = 1L shl 30; val avail = (14 * gb / 1.35).toLong()
+        val qwen3_4b = GgufInfo(blockCount = 36, embeddingLength = 2560, headCount = 32, headCountKv = 8, keyLength = 128, valueLength = 128, contextLength = 40960)
+        val llama8b = GgufInfo(blockCount = 32, embeddingLength = 4096, headCount = 32, headCountKv = 8, keyLength = 128, valueLength = 128, contextLength = 131072)
+        for ((name, info, size) in listOf(Triple("Qwen3-4B Q4_K_M", qwen3_4b, 2_500L shl 20), Triple("Llama-3.1-8B Q4_K_M", llama8b, 4_900L shl 20))) {
+            val e = ModelEntry(name, name, "/x", "gguf", size, 0, ai.clu.core.llm.ModelStatus.values().first(), null, info)
+            val fit = ModelRegistry.fitContext(e, 40000, avail, (avail * ModelRegistry.KV_SHARE).toLong())
+            assertEquals(40000, fit, "$name: KV ${ModelRegistry.kvCacheBytes(info, 40000) / (1 shl 20)} MB of ${(avail * ModelRegistry.KV_SHARE).toLong() / (1 shl 20)} MB")
+        }
+        // With only 6 GB free the same 4B model gets a smaller context, never one whose cache doesn't fit.
+        val tight = (4 * gb / 1.35).toLong()
+        val e = ModelEntry("q", "Qwen3-4B", "/x", "gguf", 2_500L shl 20, 0, ai.clu.core.llm.ModelStatus.values().first(), null, qwen3_4b)
+        val fit = ModelRegistry.fitContext(e, 40000, tight, (tight * ModelRegistry.KV_SHARE).toLong())!!
+        assertTrue(fit < 40000 && ModelRegistry.kvCacheBytes(qwen3_4b, fit) <= tight * ModelRegistry.KV_SHARE, "fitted $fit")
+    }
 }

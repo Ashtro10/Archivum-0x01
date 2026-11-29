@@ -174,14 +174,16 @@ class GoalEngineTest {
     }
 
     @Test fun budgetsAndStagnationStopAGoal() {
-        // The same call twice in a row is stagnation.
-        model("""{"kind":"question","goal":"g","steps":[{"id":"s1","tool":"web.search","args":{"query":"x"}},{"id":"s2","tool":"web.search","args":{"query":"x"}}]}""")
-        assertTrue("repeat the same step" in reply(say("look up x twice please")))
+        // The same call twice in a row is stagnation. (A plan that only looks things up is researched instead of run as a
+        // goal, so the goal here ends in an action.)
+        model("""{"kind":"instruction","goal":"g","steps":[{"id":"s1","tool":"web.search","args":{"query":"x"}},{"id":"s2","tool":"web.search","args":{"query":"x"}},{"id":"s3","tool":"reminder.set","args":{"what":"x","when":"tomorrow at 9"}}]}""")
+        assertTrue("repeat the same step" in reply(say("look up x twice and remind me about it tomorrow at 9")))
+        assertTrue(reminders().isEmpty(), "nothing after the stagnation ran")
         assertEquals(1, searches.size)
         // More steps than allowed: refused twice (one repair), then the message is handled the ordinary way.
         val seven = (1..7).joinToString(",") { """{"id":"s$it","tool":"time.now","args":{}}""" }
         val m = model("""{"kind":"question","goal":"g","steps":[$seven]}""", """{"kind":"question","goal":"g","steps":[$seven]}""", "It is late.")
-        val ev = say("what's the time, seven ways")
+        val ev = say("check the time seven ways") // (a plain question is answered without planning: see needsPlanner)
         assertEquals(3, m.prompts.size, "two planning attempts, then one ordinary reply"); assertTrue("Your previous plan was refused" in m.prompts[1].last().content)
         assertNotNull(reply(ev))
         // A goal that runs out of time stops at the next step and says so.

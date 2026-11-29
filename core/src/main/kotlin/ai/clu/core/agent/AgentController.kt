@@ -110,6 +110,7 @@ object ResearchPolicy {
             val extra = contentWords(q).filterNot { it in previousSubject.lowercase().split(' ') }
             return Decision(Kind.RESEARCH, (previousSubject + " " + extra.joinToString(" ")).trim(), previousSubject, "follow-up about $previousSubject")
         }
+        namedList(q)?.let { return it }
         WHAT.find(q)?.let { m ->
             val s = subjectText(m.groupValues[1]) ?: return Decision(Kind.NONE)
             // Named = a proper noun or a model/version ("SpaceX", "GPT-5"). A lowercase concept ("robotic element", "black hole")
@@ -120,6 +121,28 @@ object ResearchPolicy {
         }
         WHERE_WHEN.find(q)?.let { m -> subjectText(m.groupValues[1])?.let { s -> return Decision(Kind.VERIFY_IF_UNSURE, q, s, "factual question") } }
         return Decision(Kind.NONE)
+    }
+
+    /** "the names of all the Primarchs and their Legions", "list the members of Radiohead", "who are the Avengers": enumerations of named things. */
+    private val LIST_ASK = r("\\b(?:names? of|list(?: of)?|name (?:all|every|the)|all (?:the )?(?:\\d+ )?|every|members of|who (?:are|were) (?:all )?the|what (?:are|were) (?:all )?the|each of the)\\b")
+    private val DOMAIN = Regex("\\(in ([^)]+)\\)\\??$")
+
+    /**
+     * A request to enumerate named things is researched: a small model lists them from memory with confidence and
+     * invents the ones it doesn't know (measured: "Tell me the names of all the Primarchs and their Legions" got names
+     * from another franchise, some twice). The query is the names asked about plus the domain the owner gave, if any.
+     */
+    private fun namedList(q: String): Decision? {
+        val domain = DOMAIN.find(q)?.groupValues?.get(1)?.trim()
+        val body = DOMAIN.replace(q, "").trim()
+        if (!LIST_ASK.containsMatchIn(body)) return null
+        val words = contentWords(body)
+        // proper nouns not at the start of the sentence (where any word is capitalised)
+        val names = words.filterIndexed { i, w -> w.first().isUpperCase() && w.length >= 3 && !(i == 0 && body.trimStart().startsWith(w)) && w.lowercase() !in TIME_WORDS }
+        if (names.isEmpty()) return null
+        val subject = names.first()
+        val query = (names.take(2) + listOfNotNull(domain)).distinct().joinToString(" ")
+        return Decision(Kind.RESEARCH, query, if (domain != null) "$subject $domain" else subject, "a list of named things")
     }
 
     private fun isQuestion(t: String) = t.trim().endsWith("?") || r("^(?:what|who|when|where|which|how|why|is|are|was|were|did|does|do|tell me)\\b").containsMatchIn(t.trim())

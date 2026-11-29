@@ -604,6 +604,20 @@
     (ANDROID ? [["chat", "Chat"], ["memory", "Memory"], ["people", "People"], ["timeline", "Timeline"], ["documents", "Documents"], ["settings", "Settings"]]
       : [["models", "Models"], ["agents", "Agents"], ["capabilities", "Capabilities"], ["status", "Status"], ["settings", "Settings"], ["hands", "Hands"]]).forEach(([k, t]) => wr.append(btn(t, () => show(k))));
     w.append(wr);
+    // conversation checks: the 15-case diagnostic suite, run with the loaded model (ConversationDiagnostics)
+    const dg = card("Conversation checks"); dg.classList.add("wide");
+    dg.append(note("Runs 15 checks (knowledge, follow-ups, search, arithmetic, formatting, memory, context, failures) through CLU with the loaded model, and grades what the answers say. Takes several minutes on a laptop; its test conversations are deleted afterwards."));
+    const dgOut = el("div", "cmdlist"); const dgRow = el("div", "wrow"); let dgMd = "";
+    const dgShow = (r) => {
+      if (!r) return; if (r.error) { dgOut.textContent = "The checks failed: " + r.error; return; }
+      dgOut.textContent = `Model ${r.model} · context requested ${r.contextRequested} / effective ${r.contextEffective} · passed ${r.passed} of ${r.total}\n` +
+        (r.results || []).map((x) => `${x.id}. ${x.pass ? "PASS" : "FAIL"} ${x.name} — ${(x.turns || []).map((t) => (t.ms / 1000).toFixed(1) + " s, " + t.modelCalls + " model call(s), " + t.newTokens + " new tokens").join(" + ")}${x.cause ? " — " + x.cause : ""}${x.note ? " (" + x.note + ")" : ""}`).join("\n");
+    };
+    const dgPoll = async () => { try { const g = await api("/v1/diagnostics/conversation");
+      if (g.running) { dgOut.textContent = "Running: " + g.progress; setTimeout(dgPoll, 3000); } else if (g.report) { dgMd = g.markdown || ""; dgShow(g.report); } } catch (e) { dgOut.textContent = "Checks: " + e.message; } };
+    dgRow.append(btn("Run checks", async () => { try { await api("/v1/diagnostics/conversation", { method: "POST", json: {} }); log("ok", "conversation checks started"); dgPoll(); } catch (e) { log("err", "checks: " + e.message); } }),
+      btn("Copy report", async () => { if (!dgMd) { log("err", "no report yet"); return; } try { await navigator.clipboard.writeText(dgMd); log("ok", "report copied (Markdown)"); } catch (e) { dgOut.textContent = dgMd; } }));
+    dg.append(dgRow, dgOut); dgPoll();
     const h = card("Terminal commands"); h.classList.add("wide"); h.append(el("div", "cmdlist", HELP.concat(["", "keyboard: ctrl+c interrupt · ctrl+l clear · alt+←/→ switch workspace · tab completes a command · ↑/↓ history"]).join("\n")));
   }
   async function voiceSettings() {

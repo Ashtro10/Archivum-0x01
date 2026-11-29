@@ -87,8 +87,16 @@ object Claims {
         "led", "lead", "leads", "leading", "head", "heads", "headed", "run", "runs", "ran", "running", "serve", "serves", "served", "serving",
         "held", "hold", "holds", "holding", "became", "become", "becomes", "currently", "current", "still", "now", "today", "since")
 
-    fun check(sentence: String, units: List<List<String>>, question: String, subjects: List<String>, sources: List<SourceRef>,
+    /**
+     * List numbering and bullets ("1.", "2)", "-") are layout, not claims: without this, every numbered list failed the
+     * check ("the number 2 is not in the information") and a well-supported list was replaced by a one-line quote.
+     */
+    private val LIST_MARKER = Regex("(?m)^\\s*(?:\\d{1,3}[.)]|[-*•])\\s+|(?<=\\s)\\d{1,3}[.)](?=\\s|$)|^\\s*\\d{1,3}[.)]\\s*$")
+    fun withoutListMarkers(t: String) = LIST_MARKER.replace(t, " ").replace(Regex("[ \\t]+"), " ").trim()
+
+    fun check(sentence0: String, units: List<List<String>>, question: String, subjects: List<String>, sources: List<SourceRef>,
               instructions: String = ""): Result {
+        val sentence = withoutListMarkers(sentence0)
         // The results block's own format ("(en.wikipedia.org, updated …; snippet only)", "BEGIN WEB RESULTS") copied into the answer.
         if (RESULTS_FORMAT.containsMatchIn(sentence)) return Result(Verdict.UNSUPPORTED, "it copied the information block instead of answering")
         val clean = AnswerStyle.withoutSourceTalk(sentence).trim()
@@ -139,7 +147,8 @@ object Claims {
      */
     fun opening(text: String, units: List<List<String>>, question: String, subjects: List<String>, sources: List<SourceRef>, instructions: String = ""): Result {
         var supported = false
-        for (sn in Evidence.sentences(text)) {
+        // each line of a list is its own claim (its names need not share one source sentence with the other lines')
+        for (sn in text.lines().flatMap { Evidence.sentences(it) }) {
             val r = check(sn, units, question, subjects, sources, instructions)
             if (r.verdict == Verdict.UNSUPPORTED) return r
             if (r.verdict == Verdict.SUPPORTED) supported = true

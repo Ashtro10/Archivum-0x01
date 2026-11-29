@@ -91,6 +91,8 @@ class Turn internal constructor(val origin: TurnOrigin, val signal: CancelSignal
     internal var resolved: Resolved? = null
     internal var topicOut: Topic? = null
     internal var pendingOut: Pending? = null
+    /** Notes for the model about this turn only (a clarified question), added to its [Context] block. */
+    internal val notes = mutableListOf<String>()
 }
 
 /** Why a reply's prompt needed the processing it got (Diagnostics; see CluAgent.recordPrefill). */
@@ -377,6 +379,15 @@ class CluAgent(
     /** Request lifecycle (Diagnostics → Requests, logcat tag CluTurn). No conversation content. */
     val trace = RequestTrace()
 
+    /** The routes the most recent request took (Diagnostics → conversation checks). */
+    fun lastRoute(): List<String> = trace.recent().lastOrNull()?.events?.filter { it.name == TurnEvent.ROUTE || it.name == TurnEvent.LLM_CALL }
+        ?.map { "${it.name.lowercase()}: ${it.detail}" }.orEmpty()
+
+    /** Drops what this process holds about a conversation beyond its stored messages (what a restart loses). */
+    fun forgetConversationCaches(conversationId: String) {
+        historyStart.remove(conversationId); tasks.remove(conversationId); confirmations.remove(conversationId)
+    }
+
     private val shutdownRe = Regex("^(?:(?:clu|clue)[, ]+)?(?:turn off|shut down|shutdown|power off|go to sleep|stop listening)(?: now)?[.!]?$", RegexOption.IGNORE_CASE)
 
     /**
@@ -578,6 +589,22 @@ class CluAgent(
                 return
             }
         if (tryRecall(text)) return
+        // A clarification of the previous question ("From Warhammer 40K."): that question again, about the domain named,
+        // routed like a new question (so it is researched with the domain), with the model told the last answer was off.
+        if (persona.isClu && context != null) Continuation.clarified(text, previousExchange(req.conversationId, text).first)?.let { q ->
+            trace.record(turn.trace, TurnEvent.ROUTE, "clarified")
+            diag?.i("agent", "clarification of the previous question")
+            Continuation.domainOf(q)?.let { turn.notes += Continuation.clarifiedNote(it) }
+            return handleStandalone(req.copy(text = q), turn, persona, ctx, baseMeta, emit, state)
+        }
+        // "What about the rest?", "What do you mean?", "Expand on the second point": about the previous answer, so answered
+        // with it (the turn notes name it), not re-researched as the conversation's topic (measured: after a researched
+        // question, "what about the rest?" became a new search about the topic).
+        if (persona.isClu && Continuation.isAboutPreviousAnswer(text) && previousExchange(req.conversationId, text).second != null) {
+            trace.record(turn.trace, TurnEvent.ROUTE, "about the previous answer")
+            turn.topicOut = state.topic
+            generateReply(req, turn, persona, ctx, baseMeta, emit, preToolResult = null); return
+        }
         val command = IntentRouter.route(text)?.let { it.tool != "web.search" && tools.has(it.tool) } == true
         val resolved = if (persona.isClu && context != null) FollowUpResolver.resolve(text, state, req.viaVoice, now(), command) else Resolved(Resolution.Standalone(text), text)
         turn.resolved = resolved
@@ -604,7 +631,16 @@ class CluAgent(
         // with the tools there are; a goal with several steps or an action is carried out with durable state (GoalEngine).
         // Only an instruction may change anything: when the owner is thinking aloud, phrases below never trigger actions.
         var understood: Understanding? = null
-        if (persona.isClu && req.actor.role == PersonRole.OWNER && goals != null) {
+        // 3c-. A calculation from numbers the message states: worked out by code (every step shown), never looked up.
+        if (persona.isClu && WordMath.isCalculation(text)) {
+            WordMath.solve(text)?.let { s ->
+                trace.record(turn.trace, TurnEvent.ROUTE, "calc steps=${s.steps.size}")
+                finish(req, turn, s.text, baseMeta.copy(source = "tool", tools = listOf("calc")), emit); return
+            }
+            trace.record(turn.trace, TurnEvent.ROUTE, "calc by model")
+            generateReply(req, turn, persona, ctx, baseMeta, emit, preToolResult = null); return
+        }
+        if (persona.isClu && req.actor.role == PersonRole.OWNER && goals != null && (GoalEngine.needsPlanner(text) || TaskPlanner.isResume(text))) {
             if (TaskPlanner.isResume(text)) goals.resumable(req.conversationId)?.let { g ->
                 val engine = runCatching { inference.select() }.getOrNull()
                 runGoal(req, turn, persona, ctx, baseMeta, emit, g, engine, engine?.let { planFrame(req, persona, it) }); return }
@@ -623,7 +659,7 @@ class CluAgent(
                         if (u.takesOver) { runGoal(req, turn, persona, ctx, baseMeta, emit, goals.start(req.conversationId, ownerWords(req, text), u), engine, frame); return }
                         // A question the model knows it can't answer from what it was told: researched (search, relevance
                         // checks, sources) instead of answered from the model's memory.
-                        u.research?.let { q ->
+                        (u.research ?: if (u.onlyFindsOut) ResearchPolicy.focus(ai.clu.core.search.SearchTrigger.clean(text)) else null)?.let { q ->
                             if (tools.has("web.search") && tools.isEnabled("web.search") && tools.networkCategory("web.search")?.let { network.check(it) } == null) {
                                 diag?.i("goal", "question needs research: $q")
                                 research(req, turn, persona, ctx, baseMeta, emit, q, ResearchPolicy.keySubject(q) ?: ResearchPolicy.decide(q, now()).subject); return
@@ -1075,7 +1111,7 @@ class CluAgent(
             selfFacts = if (persona.isClu) runCatching { selfFacts(req.text) }.getOrDefault(emptyList()) else emptyList(),
             // The owner's "brief" length setting wins over a message that looks like it wants an explanation.
             depth = ai.clu.core.persona.AnswerDepth.of(req.text).takeUnless { it == ai.clu.core.persona.AnswerDepth.Depth.EXPLAIN && settings.string(Settings.RESPONSE_LENGTH) == "brief" },
-            turnNotes = turnNotes(req, emit))
+            turnNotes = turnNotes(req, turn, emit))
         val params = GenerationParams.from(settings, prefs, false).copy(stop = listOf("</tool>"),
             reserveThreads = if (req.spokenOnDevice) SPEECH_RESERVED_THREADS else 0)
         val history = conversations.messages(req.conversationId).filter { it.role == Role.USER || it.role == Role.ASSISTANT }.dropLast(1)
@@ -1298,6 +1334,14 @@ class CluAgent(
             finalText = body.trim()
             val echoed = (sources.isNotEmpty() || honestyFallback != null) && Grounding.echoes(finalText, instructions) // the whole reply
             finalText = AnswerStyle.withoutInternalMarkup(finalText)
+            // A calculation the model worked out: every equation it wrote is re-computed, and a wrong result corrected.
+            if (WordMath.isCalculation(req.text)) WordMath.check(finalText).let { (fixed, fixes) ->
+                if (fixes.isNotEmpty()) { diag?.w("agent", "corrected ${fixes.size} arithmetic result(s) in the reply")
+                    finalText = fixed + "\n\n(I re-checked the arithmetic and corrected: ${fixes.joinToString("; ")}.)" }
+            }
+            // An exact number of points or bullets asked for: a longer list keeps its first N (a shorter one is never padded).
+            FormatRule.of(req.text)?.let { rule -> FormatRule.enforce(rule, finalText).let { (t, dropped) ->
+                if (dropped > 0) { diag?.i("agent", "kept the ${rule.n} list items asked for ($dropped extra removed)"); finalText = t } } }
             if (groundHeld) { groundHeld = false; ungrounded = !holds(finalText) }
             if (echoed) ungrounded = true // the saved reply never keeps an echo
             // REPAIR (once): nothing has been shown yet, so the model can answer again with the problem named.
@@ -1555,15 +1599,25 @@ class CluAgent(
      * How this message relates to the conversation, for the model: a continuation of the previous answer (and where to
      * resume), or a request for a counted list. See [Continuation].
      */
-    private fun turnNotes(req: TurnRequest, emit: (AgentEvent) -> Unit): List<String> {
-        val notes = mutableListOf<String>()
-        recallNote(req)?.let { (note, n) -> notes += note; emit(AgentEvent.Status("Recalled $n earlier message${if (n == 1) "" else "s"}")) }
-        val msgs = conversations.messages(req.conversationId).filter { it.role == Role.USER || it.role == Role.ASSISTANT }
-        val earlier = if (msgs.lastOrNull()?.let { it.role == Role.USER && it.content.trim() == req.text.trim() } == true) msgs.dropLast(1) else msgs
+    /** The previous exchange of this conversation (the owner's request and Clu's answer), not counting the message [text] itself. */
+    private fun previousExchange(conversationId: String, text: String): Pair<String?, String?> {
+        val msgs = conversations.messages(conversationId, limit = 40).filter { it.role == Role.USER || it.role == Role.ASSISTANT }
+        // the newest owner message is this one (stored before routing), whatever text routing now uses
+        val earlier = if (msgs.lastOrNull()?.role == Role.USER) msgs.dropLast(1) else msgs
         val lastAnswer = earlier.lastOrNull { it.role == Role.ASSISTANT }
         val lastRequest = lastAnswer?.let { a -> earlier.subList(0, earlier.indexOf(a)).lastOrNull { it.role == Role.USER } }
-        Continuation.note(req.text, lastRequest?.content, lastAnswer?.content)?.let { notes += it; diag?.i("agent", "continuation of the previous answer") }
+        return lastRequest?.content to lastAnswer?.content
+    }
+
+    private fun turnNotes(req: TurnRequest, turn: Turn, emit: (AgentEvent) -> Unit): List<String> {
+        val notes = turn.notes.toMutableList()
+        recallNote(req)?.let { (note, n) -> notes += note; emit(AgentEvent.Status("Recalled $n earlier message${if (n == 1) "" else "s"}")) }
+        val (lastRequest, lastAnswer) = previousExchange(req.conversationId, req.text)
+        Continuation.note(req.text, lastRequest, lastAnswer)?.let { notes += it; diag?.i("agent", "continuation of the previous answer") }
+        Continuation.referenceNote(req.text, lastAnswer)?.let { notes += it; diag?.i("agent", "reference to the previous answer") }
         Continuation.requestedCount(req.text)?.let { notes += Continuation.listInstruction(it) }
+        if (WordMath.isCalculation(req.text)) notes += WordMath.NOTE
+        FormatRule.of(req.text)?.let { notes += FormatRule.note(it) }
         return notes
     }
 

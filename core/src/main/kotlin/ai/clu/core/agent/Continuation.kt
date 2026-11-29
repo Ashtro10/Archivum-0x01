@@ -41,6 +41,89 @@ object Continuation {
     fun isContinuation(text: String): Boolean { val t = text.trim().trimEnd('.', '!', '?', ' ').lowercase()
         return t !in setOf("rest", "remaining", "others") && CONTINUE.matches(text.trim()) }
 
+    /** Any message that only makes sense against the previous answer: a continuation, a reference to it, or a clarification. */
+    fun isFollowUp(text: String) = isContinuation(text) || REFERENCE.any { it.first.matches(text.trim()) } ||
+        CLARIFY.matchEntire(text.trim())?.let { domainOk(it.groupValues[1]) } == true
+
+    /**
+     * A message about the previous answer itself (continue it, explain it, expand one of its points): answered from the
+     * conversation, never researched as a new question. "Is that true?" / "tell me more" are not included: those may
+     * rightly check or look further.
+     */
+    fun isAboutPreviousAnswer(text: String) = isContinuation(text) || REFERENCE.take(2).any { it.first.matches(text.trim()) }
+
+    /** A domain is a short name ("Warhammer 40K", "the Marvel films"), not a question or an instruction. */
+    private fun domainOk(d: String): Boolean {
+        val w = d.trim().split(Regex("\\s+"))
+        return w.size in 1..5 && w.none { it.lowercase().trim(',', '.') in NOT_DOMAIN } && !d.any { it.isDigit() && w.size == 1 && d.all { c -> c.isDigit() || c == '.' } }
+    }
+    private val NOT_DOMAIN = setOf("how", "what", "why", "when", "where", "who", "which", "do", "does", "did", "i", "you", "me", "my", "is", "are", "can", "should",
+        "minutes", "minute", "hours", "hour", "days", "seconds", "remind", "set", "tell", "please", "it", "that", "this", "them", "general", "short", "detail", "brief")
+
+    private val ORDINALS = mapOf("first" to 1, "second" to 2, "third" to 3, "fourth" to 4, "fifth" to 5, "sixth" to 6, "seventh" to 7, "eighth" to 8, "ninth" to 9, "tenth" to 10,
+        "1st" to 1, "2nd" to 2, "3rd" to 3, "4th" to 4, "5th" to 5, "6th" to 6, "7th" to 7, "8th" to 8, "9th" to 9, "10th" to 10)
+    private const val ORD = "(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|last|\\d{1,2}(?:st|nd|rd|th)?)"
+    private const val PART = "(?:point|item|one|bullet|step|reason|part|thing|tip|option|name|idea|example|paragraph)"
+    /** References to the previous answer, each with what the model is told to do. */
+    private val REFERENCE: List<Pair<Regex, String>> = listOf(
+        r("^$LEAD(?:what do you mean|what does that mean|what did you mean|meaning\\?|i don'?t (?:get|understand)(?: it| that| you)?|huh|come again|say that again(?: differently)?|" +
+            "can you (?:explain|clarify)(?: that| it)?|explain (?:that|it)(?: (?:again|more simply|better))?|clarify(?: that)?)[ .!?]*$") to
+            "The owner did not understand your previous answer. Explain it again more clearly and simply, in different words, without adding new claims.",
+        r("^$LEAD(?:(?:can you |please )?(?:expand|elaborate) on|(?:tell me |say )?more about|explain|go deeper (?:in|into|on)|what about|why) (?:the |your |that |point |item |number |#)?$ORD(?: $PART)?(?: (?:you (?:mentioned|said|gave|listed)|in your (?:list|answer)))?[ .!?]*$") to
+            "ORDINAL",
+        r("^$LEAD(?:(?:can you |please )?(?:expand|elaborate)(?: on (?:that|it|this))?|tell me more(?: about (?:that|it|this))?|go on about (?:that|it)|more detail(?:s)?(?: please)?|" +
+            "what about (?:that|it|this)|and (?:that|this)|why (?:is|was) that|why|how so|how come|really|is that (?:true|right|correct)|are you sure)[ .!?]*$") to
+            "This message is about your previous answer in this conversation. Answer it about that answer, not any earlier topic; if it asks why or whether you are sure, say what your answer rests on and what you are unsure of.",
+    )
+
+    /** "From Warhammer 40K.", "I mean the Warhammer ones", "in Warhammer 40k", "no, Warhammer 40K not Warframe": the domain the previous question meant. */
+    private val CLARIFY = r("^(?:no[,.]?\\s+|not that[,.]?\\s+|sorry[,.]?\\s+)?(?:i (?:mean|meant)|i'?m (?:talking|asking) about|i am (?:talking|asking) about|i was (?:talking|asking) about|" +
+        "the ones? (?:from|in)|from|in|about)\\s+(?:(?-i:the)\\s+)?([\\p{L}\\p{N}][\\p{L}\\p{N}'’:,.\\- ]{1,60}?)(?:\\s+(?:one|ones|version|universe|series|franchise|lore|games?|books?))?(?:\\s*,?\\s*not\\s+[\\p{L}\\p{N}' -]{1,40})?[ .!?]*$")
+
+    /**
+     * A clarification of the previous question: that question asked again, about the domain the owner named (null when
+     * [text] isn't one, or there is no earlier question). "From Warhammer 40K." after "Tell me the names of all the
+     * Primarchs" → "Tell me the names of all the Primarchs (in Warhammer 40K)".
+     */
+    fun clarified(text: String, previousRequest: String?): String? {
+        val t = text.trim()
+        if (previousRequest.isNullOrBlank() || t.split(Regex("\\s+")).size > 9) return null
+        val m = CLARIFY.matchEntire(t) ?: return null
+        val domain = m.groupValues[1].trim().trimEnd('.', ',', ' ')
+        if (domain.isBlank() || !domainOk(domain) || domain.equals("english", true)) return null
+        // a word the previous question already had is not a new domain ("about Horus" after "tell me about Horus")
+        if (previousRequest.contains(domain, ignoreCase = true)) return null
+        return previousRequest.trim().trimEnd('.', '?', '!') + " (in $domain)" + (if (previousRequest.trim().endsWith("?")) "?" else "")
+    }
+
+    /** The note for a clarified question: the previous answer was about something else and must not be repeated. */
+    fun clarifiedNote(domain: String) = "The owner clarified that this question is about $domain. Your previous answer was about something else: " +
+        "do not repeat or build on it; answer about $domain only. Give only what you are sure of for $domain, and say which parts you are unsure of."
+
+    /** The domain a [clarified] question names. */
+    fun domainOf(clarifiedRequest: String): String? = Regex("\\(in ([^)]+)\\)\\??$").find(clarifiedRequest)?.groupValues?.get(1)
+
+    /** The note for a reference to the previous answer ("what do you mean?", "expand on the second point"), or null. */
+    fun referenceNote(text: String, previousAnswer: String?): String? {
+        if (previousAnswer.isNullOrBlank()) return null
+        val t = text.trim()
+        for ((re, note) in REFERENCE) {
+            val m = re.matchEntire(t) ?: continue
+            if (note != "ORDINAL") return note
+            val items = items(previousAnswer).ifEmpty { points(previousAnswer) }
+            val raw = m.groupValues[1].lowercase()
+            val n = if (raw == "last") items.size else ORDINALS[raw] ?: raw.takeWhile { it.isDigit() }.toIntOrNull() ?: return null
+            val item = items.getOrNull(n - 1)
+                ?: return "The owner asked about point $n of your previous answer, but that answer has only ${items.size} point${if (items.size == 1) "" else "s"}. Say so, and ask which one they mean."
+            return "The owner asks you to expand on point $n of your previous answer, which was: \"${item.take(300)}\". Expand on that point only, " +
+                "in more depth, without repeating the other points."
+        }
+        return null
+    }
+
+    /** Paragraph-level points of an answer without a list: its sentences. */
+    private fun points(answer: String): List<String> = answer.split(Regex("(?<=[.!?])\\s+|\\n+")).map { it.trim() }.filter { it.length > 15 }
+
     /** How many items [request] asks for, if it names a number (2–100); null when it doesn't ask for a counted list. */
     fun requestedCount(request: String): Int? {
         val t = request.trim()

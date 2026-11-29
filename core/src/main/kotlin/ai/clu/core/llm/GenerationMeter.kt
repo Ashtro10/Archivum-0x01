@@ -10,7 +10,8 @@ import java.util.concurrent.ConcurrentLinkedDeque
  */
 class GenerationMeter(private val keep: Int = 400) {
     data class Call(val seq: Long, val kind: String, val messages: Int, val promptTokens: Int, val newTokens: Int, val generatedTokens: Int,
-                    val queueMs: Double, val promptMs: Double, val firstTokenMs: Double, val generateMs: Double, val wallMs: Double, val stopReason: String)
+                    val queueMs: Double, val promptMs: Double, val firstTokenMs: Double, val generateMs: Double, val wallMs: Double, val stopReason: String,
+                    val reasoningTokens: Int = 0, val endedAtNs: Long = System.nanoTime())
 
     private val calls = ConcurrentLinkedDeque<Call>()
     @Volatile private var seq = 0L
@@ -22,7 +23,7 @@ class GenerationMeter(private val keep: Int = 400) {
     fun record(kind: String, messages: Int, st: GenStats, wallMs: Double) {
         val n = synchronized(this) { ++seq }
         calls.addLast(Call(n, kind, messages, st.promptTokens, (st.promptTokens - st.reusedTokens).coerceAtLeast(0), st.generatedTokens,
-            st.queueMs, st.promptMs, st.firstTokenMs, st.generateMs, wallMs, st.stopReason))
+            st.queueMs, st.promptMs, st.firstTokenMs, st.generateMs, wallMs, st.stopReason, st.reasoningTokens))
         while (calls.size > keep) calls.pollFirst()
     }
 

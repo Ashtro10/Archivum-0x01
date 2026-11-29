@@ -142,7 +142,8 @@ class AgentAcceptanceTest {
 
     // 5: a failed search is never presented as a successful one.
     @Test fun aFailedSearchIsReportedAsFailed() {
-        http.failWith = java.io.IOException("connection reset")
+        // (a connection dropped mid-way, "connection reset", is retried once: DiagnosticFollowUpTest; a refused one is not)
+        http.failWith = java.io.IOException("connection refused")
         val ev = ask("Who is Leman Russ?")
         val finished = ev.filterIsInstance<AgentEvent.ToolFinished>().single()
         assertFalse(finished.result.success)

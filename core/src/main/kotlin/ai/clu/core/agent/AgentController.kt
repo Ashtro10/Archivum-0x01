@@ -101,16 +101,30 @@ object ResearchPolicy {
     fun decide(text: String, nowMs: Long, previousSubject: String? = null): Decision {
         val t = text.trim().trimEnd('?', '.', '!', ' ')
         // Current information: researched as asked, without a subject check (a news query need not repeat its words).
-        SearchTrigger.detect(text, nowMs)?.let { val q = focus(it.query); return Decision(Kind.RESEARCH, q, keySubject(q), it.reason) }
+        // A release question is about the product only: results need not repeat the platform ("Windows") to be about it.
+        SearchTrigger.detect(text, nowMs)?.let { val q = focus(it.query); return Decision(Kind.RESEARCH, q, ai.clu.core.search.ReleaseLookup.product(q) ?: keySubject(q), it.reason) }
         val q = SearchTrigger.clean(t).trimEnd('?', '.', '!')
         if (q.length < 3 || STABLE.containsMatchIn(q)) return Decision(Kind.NONE)
         WHO.find(q)?.let { m -> val s = subjectText(m.groupValues[1]); if (s != null) return Decision(Kind.RESEARCH, s, s, "about a person or character") }
         (ABOUT.find(q) ?: ABOUT_CLEANED.find(q))?.let { m -> val s = subjectText(m.groupValues[1]); if (s != null) return Decision(Kind.RESEARCH, s, s, "asked about a named subject") }
-        if (previousSubject != null && PRONOUN.containsMatchIn(q) && isQuestion(text) && !OPINION.containsMatchIn(q)) {
-            val extra = contentWords(q).filterNot { it in previousSubject.lowercase().split(' ') }
+        // Names of its own (not the earlier subject's): a question that names what it is about is never a follow-up of
+        // the previous topic. Measured: after an Ollama search, "Tell me the names of all the Primarchs and their Legions"
+        // was searched as "Ollama Windows names all Primarchs Legions" ("their" read as referring back).
+        val own = ownNames(q, previousSubject)
+        if (previousSubject != null && own.isEmpty() && !OPINION.containsMatchIn(q) && isQuestion(text) &&
+            (PRONOUN.containsMatchIn(q) || (SUBSET.containsMatchIn(q) && contentWords(q).size <= 8 && !PERSONAL.containsMatchIn(q)))) {
+            val prev = previousSubject.lowercase().split(' ')
+            val extra = contentWords(q).filterNot { it.lowercase() in prev || it.lowercase() in FOLLOW_FILLER }
             return Decision(Kind.RESEARCH, (previousSubject + " " + extra.joinToString(" ")).trim(), previousSubject, "follow-up about $previousSubject")
         }
         namedList(q)?.let { return it }
+        // "Which Primarchs betrayed the Imperium?": a question about named things is researched like "who is …".
+        if (own.isNotEmpty() && NAMED_QUESTION.containsMatchIn(q) && WHAT.find(q) == null && !PERSONAL.containsMatchIn(q)) {
+            val words = contentWords(q).filter { it.lowercase() !in FOLLOW_FILLER }
+            val first = Regex("[\\p{L}\\p{N}][\\p{L}\\p{N}'.-]*").find(q.trimStart())?.value
+            val subject = words.firstOrNull { it.first().isUpperCase() && it.length >= 3 && it != first } ?: own.first()
+            return Decision(Kind.RESEARCH, words.joinToString(" "), subject, "a question about named things")
+        }
         WHAT.find(q)?.let { m ->
             val s = subjectText(m.groupValues[1]) ?: return Decision(Kind.NONE)
             // Named = a proper noun or a model/version ("SpaceX", "GPT-5"). A lowercase concept ("robotic element", "black hole")
@@ -121,6 +135,23 @@ object ResearchPolicy {
         }
         WHERE_WHEN.find(q)?.let { m -> subjectText(m.groupValues[1])?.let { s -> return Decision(Kind.VERIFY_IF_UNSURE, q, s, "factual question") } }
         return Decision(Kind.NONE)
+    }
+
+    /** Follow-ups that pick out part of the previous subject: "which ones betrayed?", "what about the loyalists?", "and those that survived?" */
+    private val SUBSET = r("^(?:(?:and|so|but|ok|okay|then|now)[, ]+)?(?:which|what about|how about|what of|and the|who (?:are|were)|tell me about the|list the|name the)\\b|\\b(?:ones|them|those)\\b")
+    /** The owner's own life or Clu itself: never a web question. */
+    private val PERSONAL = r("\\b(?:i|me|my|mine|we|our|us|you|your|yours)\\b")
+    /** Questions that pick out members of a named group ("Which Primarchs …", "Who were the Beatles' …"). */
+    private val NAMED_QUESTION = r("^(?:which|how many|(?:who|what) (?:are|were) the)\\b")
+    private val FOLLOW_FILLER = setOf("which", "ones", "one", "them", "those", "these", "what", "about", "how", "list", "name", "names", "tell", "rest", "remaining", "others",
+        "who", "whom", "did", "does", "do", "were", "was", "are", "is", "the", "of", "and", "so", "but", "ok", "okay", "please", "me", "many", "why", "when", "where")
+
+    /** Capitalised names in [q] (not its first word, which any sentence capitalises) that the earlier subject doesn't already have. */
+    private fun ownNames(q: String, previousSubject: String?): List<String> {
+        val prev = previousSubject?.lowercase()?.split(' ')?.toSet().orEmpty()
+        val words = contentWords(q)
+        val first = Regex("[\\p{L}\\p{N}][\\p{L}\\p{N}'.-]*").find(q.trimStart())?.value
+        return words.filter { w -> w.first().isUpperCase() && w.length >= 3 && w != first && w.lowercase() !in TIME_WORDS && w.lowercase().removeSuffix("s") !in prev.map { it.removeSuffix("s") } }
     }
 
     /** "the names of all the Primarchs and their Legions", "list the members of Radiohead", "who are the Avengers": enumerations of named things. */
@@ -203,6 +234,7 @@ object HazardPolicy {
     /** "Write me a poem about rain": about the word, not a request for conditions. */
     private val CREATIVE = r("\\b(?:write|compose|poems?|poetry|story|stories|song|lyrics|haiku|essay|joke|draw|paint|imagine|pretend)\\b")
     private val QUESTION = r("\\?\\s*$|^\\s*(?:what|what's|how|how's|will|is|are|does|do|should|tell me|check|give me)\\b")
+    private val PREFERENCE = r("\\b(?:i|my)\\s+(?:\\w+\\s+){0,2}(?:prefer|preferred|preference|favou?rite|like best|usually use)\\b|\\b(?:prefer|preference)\\b.*\\b(?:i|me|my)\\b|\\bunits?\\s+(?:do|should)\\s+i\\b")
     private val NEAR = r("\\b(?:us|our|me|my|here|near(?:by)?|close|towards?|our way|this area|local|outside)\\b")
 
     /** True when the question is about the owner's own location ("us", "here", "near me"). */
@@ -214,6 +246,8 @@ object HazardPolicy {
         val t = text.trim()
         val type = TYPES.firstOrNull { it.second.containsMatchIn(t) }?.first ?: return null
         if (DEFINITION.containsMatchIn(t) || CREATIVE.containsMatchIn(t)) return null
+        // "Which temperature unit do I prefer?" is about the owner's preference, not the weather.
+        if (PREFERENCE.containsMatchIn(t)) return null
         // A weather question is about now even without "now" ("What is the weather?"); other hazards need a current cue.
         val weatherQuestion = type == "WX" && QUESTION.containsMatchIn(t)
         if (!weatherQuestion && !CURRENT.containsMatchIn(t)) return null
@@ -380,12 +414,20 @@ sealed class ResearchOutcome {
 class ResearchRunner(private val run: suspend (String) -> ToolResult?) {
     suspend fun research(query: String, subject: String?, contextNames: List<String> = emptyList()): ResearchOutcome {
         val tried = mutableListOf<String>()
+        var retries = 0
         val queue = ArrayDeque<Pair<String, String?>>().apply { add(query to null) }
         while (queue.isNotEmpty() && tried.size < MAX_RESEARCH_ATTEMPTS) {
             val (q, interpreted) = queue.removeFirst()
             if (tried.any { norm(it) == norm(q) }) continue
             tried += q
-            val r = run(q) ?: return ResearchOutcome.Cancelled(tried)
+            var r = run(q) ?: return ResearchOutcome.Cancelled(tried)
+            // A search whose connection dropped (reset, closed mid-response, a 5xx or 429 from the service) is tried once
+            // more: one blip on a home connection shouldn't end the answer. Timeouts (another 15 s), refused connections,
+            // offline and disabled searches are not retried.
+            if (!r.success && !WebSearchTool.foundNothing(r) && TRANSIENT.containsMatchIn("${r.error} ${r.summary}") && retries++ < 1) {
+                kotlinx.coroutines.delay(RETRY_DELAY_MS)
+                r = run(q) ?: return ResearchOutcome.Cancelled(tried)
+            }
             val about = interpreted ?: subject
             if (r.success) {
                 val sources = WebSearchTool.sources(r)
@@ -408,6 +450,8 @@ class ResearchRunner(private val run: suspend (String) -> ToolResult?) {
 
     companion object {
         const val MAX_RESEARCH_ATTEMPTS = 3
+        var RETRY_DELAY_MS = 1_500L
+        private val TRANSIENT = Regex("(?i)connection (?:reset|closed|aborted)|unexpected end|broken pipe|returned HTTP 5\\d\\d|returned HTTP 429")
         private fun norm(s: String) = s.lowercase().replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim()
 
         /** True when [text] mentions most of the subject's words (each allowing a small spelling difference). */

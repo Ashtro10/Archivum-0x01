@@ -717,7 +717,7 @@
       "queries": [
        "Zorblax Quintarion"
       ],
-      "final": "I looked that up but couldn't find anything reliable. Could you say or spell the name again?",
+      "final": "I searched for \"Zorblax Quintarion\" but none of the results were about Zorblax Quintarion, so I can't give you a reliable answer.",
       "kind": "clu_message"
      }
     },
@@ -761,7 +761,7 @@
       "queries": [
        "Kessandra Vale"
       ],
-      "final": "I looked that up but couldn't find anything reliable. Could you say or spell the name again?",
+      "final": "I searched for \"Kessandra Vale\" but none of the results were about Kessandra Vale, so I can't give you a reliable answer.",
       "kind": "clu_message"
      }
     }
@@ -1334,7 +1334,7 @@
        "latest Android version",
        "Android"
       ],
-      "final": "I looked that up but couldn't find anything reliable. Could you say or spell the name again?"
+      "final": "I searched for \"latest Android version\" and \"Android\" but none of the results were about Android, so I can't give you a reliable answer."
      }
     }
    ]

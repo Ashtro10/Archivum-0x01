@@ -149,7 +149,7 @@ class CluCore(val db: SqlDriver, val platform: CluPlatform, val clock: Clock = S
         inference, diag, clock::now, deviceRole = { settings.string(Settings.DEVICE_ROLE) }, diary = diary,
         context = ai.clu.core.agent.ConversationStateStore(store), hazards = ai.clu.core.search.Gdacs(platform.http), weather = ai.clu.core.search.OpenMeteo(platform.http),
         archive = archive, memoryService = memory, formation = formation, learner = learner, conversationMemory = conversationMemory,
-        selfFacts = { q -> selfKnowledge?.factsFor(q).orEmpty() }, goals = goalEngine)
+        selfFacts = { q -> selfKnowledge?.factsFor(q).orEmpty() }, goals = goalEngine).also { it.meter = generationMeter }
 
     // ---------------------------------------------------------------- supervised agents (M7)
     private val agentScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default)

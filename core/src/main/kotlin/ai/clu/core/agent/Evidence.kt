@@ -119,6 +119,15 @@ object Claims {
         val content = Grounding.words(clean).map { it.removeSuffix("'s") }.filter { it !in allNames && it !in Grounding.FUNCTION && !has(topic, it) }.toSet()
         if (names.isEmpty() && nums.isEmpty() && content.isEmpty()) return Result(Verdict.NEUTRAL)
 
+        // An enumeration ("Horus, Fulgrim, Perturabo and Rogal Dorn …") lists names the sources give in different sentences:
+        // each name (and number) must be in the information, but they need not share one sentence. Measured: a correct
+        // six-name sentence was rejected and the owner got a one-line quote instead of the list.
+        if (names.size >= 3 && Regex(",|;|\\band\\b").findAll(clean).count() >= 2) {
+            val everywhere = tokens(units.flatten().joinToString(" "))
+            names.firstOrNull { !has(everywhere, it) }?.let { n -> return Result(Verdict.UNSUPPORTED, "the name '${original(clean, n)}' is not in the information") }
+            nums.firstOrNull { it !in everywhere }?.let { return Result(Verdict.UNSUPPORTED, "the number $it is not in the information") }
+            return Result(Verdict.SUPPORTED)
+        }
         val windows = units.flatMap { u -> val ut = tokens(u.joinToString(" "))
             if (subjectNames.any { !has(ut, it) }) emptyList() else u.indices.flatMap { i -> listOfNotNull(u[i], if (i + 1 < u.size) u[i] + " " + u[i + 1] else null) } }
         var best = -1.0

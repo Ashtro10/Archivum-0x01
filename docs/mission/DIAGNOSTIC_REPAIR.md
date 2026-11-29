@@ -129,3 +129,57 @@ search; research is tested separately).
 * The word-problem solver covers additive/percentage shapes; others go to the model with arithmetic re-checking.
 * GitHub's unauthenticated API allows 60 requests per hour per IP; beyond that the release lookup is skipped.
 * The desktop suite's full run had two tests collide on port 47822 (both pass alone; unrelated to this change).
+
+# 0.15.1 — follow-up to the owner's second run (0.15.0 on Windows)
+
+Reported: (1) the Primarch list gave no usable answer; (2) a follow-up hit a network error; (3) "Which Primarchs
+betrayed the Imperium?" / "What about the loyalist Primarchs?" lost the thread; (4) RAM 9.75 GB correct; (5) Ollama
+first asked to repeat a clear name, later returned v0.40.19; (6) the new-chat memory question timed out; (7) four
+points fine; (8) one unrelated answer, one empty output. No new features and no UI changes in this release.
+
+Again: none of this is verified with the owner's model on Windows. Each cause below was reproduced in this
+environment with the production agent on the PC's code path (grammar-capable engine) and a scripted model; the fixes
+are covered by `DiagnosticFollowUpTest`. Run the checks on the PC to confirm.
+
+## Causes found
+
+| # | Cause (reproduced) | Fix |
+|---|---|---|
+| 1 | The grounding check required every name in a sentence to occur together in one or two source sentences. A list ("Horus, Fulgrim, Perturabo, Lion El'Jonson, Rogal Dorn and Sanguinius") drawn from a whole article can never pass that, so the answer was replaced by "From what I found: <one sentence>". | An enumeration (3+ names, separated by commas/"and") is supported when every name and number in it is in the information; relations between two names still need a shared sentence. |
+| 3, 8 | **Hijack**: after the Ollama search, "Tell me the names of all the Primarchs and their Legions" was searched as `Ollama Windows names all Primarchs Legions`. "their" triggered the pronoun follow-up rule even though the question names its own subject. | A question that names something of its own is never a follow-up of the previous subject. |
+| 3 | "Which ones betrayed?", "What about the loyalists?" and "Which Primarchs betrayed the Imperium?" matched no research rule and were answered from the small model's memory. | Short follow-ups that pick out part of the previous subject ("which ones…", "what about the…", "them/those") are researched with that subject ("Primarch betrayed", "Primarch loyalists"); "Which <Named> …" questions are researched. "List the remaining ones." stays a continuation (no search). Questions about the owner (I/my/you) are excluded. |
+| 5 | The nothing-found note told the model to "ask me to repeat or spell" the name — also for typed text; and the relevance subject was "Ollama Windows", so a result about Ollama that didn't say "Windows" was rejected, making "nothing found" likelier. | Release questions are about the product ("Ollama"); asking to repeat/spell happens only for voice input; a failed search says what was searched for ("I searched for "…" but none of the results were about Ollama…"). |
+| 2 | A search that failed in transit (timeout, connection dropped, HTTP 5xx/429) ended the answer. | Retried once after 1.5 s; offline/disabled/refused searches are not retried. (The exact network error in the owner's run isn't known; the stage timings and error text will show it.) |
+| 6 | "Which temperature unit do I prefer?" went to the **weather** path ("Which city should I check the weather for?"). Explicit "remember" phrasings other than "Remember that …" / "From now on …" weren't recognised, and remember requests ran the planner (model calls) before saving. | Preference questions never go to weather; "keep in mind that…", "don't forget that…" (not "don't forget to…"), "save this preference: …", "… — remember that." save directly; saving needs no model call. Verified: stored as an owner-instruction memory, recalled in a new conversation (whose history has nothing about it), and after a restart (a new process state over the same database). |
+| 8 | Empty replies said only "My model returned an empty reply". | The reason is measured and recorded: immediate end (0 tokens), only markup/malformed tool call (N tokens), or reasoning (N hidden tokens, no answer). Stored in the reply's error and the diagnostics log. |
+
+Cancellation: a cancelled answer is stored marked as interrupted (or not at all if nothing was written), the next
+request is answered normally and the owner's messages stay in order (`aCancelledAnswerLeavesTheConversationWorking`).
+
+## Latency: why "model 22–806 ms" but 55–110 s in total
+
+The "model" figure is only *model selection* (`inference.select()`): with the model already loaded that is
+milliseconds. It never included searching, prompt processing or generation. The time goes to:
+
+* **Search** (research questions): Wikipedia + DuckDuckGo, optional page reading (robots.txt, then the page), the
+  GitHub release lookup, each with a 15 s limit, up to 3 different queries when results aren't relevant.
+* **Prompt processing (prefill)** of the reply prompt: system prompt, history, memories and the search evidence
+  (often 2–4 thousand new tokens after a search). **The 0.15.x installer has no GPU engine**: the Vulkan build is
+  optional (`scripts/build_windows_native.sh --vulkan`) and was not built, so the Radeon 860M is unused and all
+  prompt processing and generation run on the CPU.
+* **Generation**, plus extra generations when they happen: a grounding repair (one retry with the problem named),
+  a counted-list continuation, a max-tokens continuation (up to 2), or a reasoning retry.
+
+Every reply now records each stage as measured (`TurnTimeline`, `stage_*` stats on the reply, one line per request in
+the diagnostics log, and per turn in the conversation-checks report): total, model selection/loading, memory
+retrieval, prompt construction, planner, tools/search (per tool), queue, prefill, prompt and new tokens, first visible
+text, generation, generated and hidden-reasoning tokens, delivery and anything else.
+
+## Diagnostic suite changes
+
+* Check 3 now runs the owner's chain after an unrelated Ollama search: Primarchs → "Which ones betrayed?" (≥ 4
+  traitor Primarchs) → "What about the loyalists?" (≥ 4 loyalists), no Ollama in later answers; and "List the
+  remaining ones." continuing a list without a search.
+* Check 10 saves an explicit preference, deletes that conversation, and asks in a new one (the memory it saves is
+  deleted afterwards). Restart: covered by the test; on the PC, restart CLU and ask in a new chat.
+* Each turn in the report lists its stage timings and any error text.

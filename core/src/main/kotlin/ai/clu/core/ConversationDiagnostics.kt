@@ -24,11 +24,11 @@ import kotlinx.serialization.json.*
  * tokens, prefill and generation time — [ai.clu.core.llm.GenerationMeter]).
  *
  * Every check runs in its own conversation, deleted afterwards; the settings one check changes (the search provider, to
- * make a search fail on purpose) are restored. Nothing is written to long-term memory.
+ * make a search fail on purpose) are restored. The one memory check 10 saves is deleted afterwards.
  */
 class ConversationDiagnostics(private val core: CluCore) {
     data class Turn(val input: String, val reply: String, val ms: Long, val tools: List<String>, val calls: List<ai.clu.core.llm.GenerationMeter.Call>,
-                    val route: List<String>, val interrupted: Boolean, val sources: List<String>)
+                    val route: List<String>, val interrupted: Boolean, val sources: List<String>, val stages: Map<String, Double> = emptyMap(), val error: String = "")
     data class Result(val id: Int, val name: String, val expected: String, val pass: Boolean, val cause: String, val turns: List<Turn>, val note: String = "")
 
     private val owner = Actor.ownerInApp()
@@ -60,7 +60,9 @@ class ConversationDiagnostics(private val core: CluCore) {
         val ms = (System.nanoTime() - t0) / 1_000_000
         val done = ev.filterIsInstance<AgentEvent.Done>().lastOrNull()
         return Turn(text, done?.text.orEmpty(), ms, ev.filterIsInstance<AgentEvent.ToolStarted>().map { it.tool }, core.generationMeter.since(mark),
-            core.agent.lastRoute(), done?.meta?.interrupted == true, done?.meta?.sources.orEmpty().map { it.url })
+            core.agent.lastRoute(), done?.meta?.interrupted == true, done?.meta?.sources.orEmpty().map { it.url },
+            done?.meta?.stats.orEmpty().filterKeys { it.startsWith("stage_") },
+            done?.meta?.error?.takeIf { it.isNotBlank() } ?: ev.filterIsInstance<AgentEvent.Error>().lastOrNull()?.text.orEmpty())
     }
 
     private suspend fun inConversation(block: suspend (String) -> Result): Result {
@@ -93,18 +95,37 @@ class ConversationDiagnostics(private val core: CluCore) {
                     else -> null
                 })
         } },
-        Case(3, "\"What about the rest?\"") { inConversation { c ->
-            val a = say(c, "Name the first four planets from the Sun.")
-            val b = say(c, "What about the rest?")
-            val outer = listOf("Jupiter", "Saturn", "Uranus", "Neptune").count { b.reply.contains(it, true) }
-            result(3, "\"What about the rest?\"", "The remaining planets (Jupiter, Saturn, Uranus, Neptune), continuing the previous list", listOf(a, b),
-                when {
-                    outer < 3 -> "the follow-up named $outer of the 4 remaining planets"
-                    "web.search" in b.tools -> "a continuation started a new search"
-                    Regex("(?i)charging|power saving|battery").containsMatchIn(b.reply) -> "answered about an unrelated earlier topic"
+        Case(3, "Follow-ups use the previous question and answer") {
+            // (a) the follow-ups from the owner's run, after an unrelated search first (it must not take over)
+            val chain = inConversation { c ->
+                val o = say(c, "What is the latest stable release of Ollama for Windows?")
+                val a = say(c, "Tell me the names of all the Primarchs and their Legions.")
+                val b = say(c, "Which ones betrayed?")
+                val d = say(c, "What about the loyalists?")
+                val traitors = listOf("Horus", "Fulgrim", "Perturabo", "Angron", "Mortarion", "Magnus", "Lorgar", "Curze", "Alpharius").count { b.reply.contains(it, true) }
+                val loyal = listOf("Jonson", "Jaghatai", "Russ", "Dorn", "Sanguinius", "Ferrus", "Guilliman", "Vulkan", "Corax").count { d.reply.contains(it, true) }
+                result(3, "", "", listOf(o, a, b, d), when {
+                    listOf(a, b, d).any { Regex("(?i)\\bollama\\b").containsMatchIn(it.reply) } -> "the earlier Ollama search took over a later answer"
+                    traitors < 4 -> "\"Which ones betrayed?\" named $traitors traitor Primarchs"
+                    loyal < 4 -> "\"What about the loyalists?\" named $loyal loyalist Primarchs"
                     else -> null
                 })
-        } },
+            }
+            // (b) "List the remaining ones." continues the previous list
+            val rest = inConversation { c ->
+                val a = say(c, "Name the first four planets from the Sun.")
+                val b = say(c, "List the remaining ones.")
+                val outer = listOf("Jupiter", "Saturn", "Uranus", "Neptune").count { b.reply.contains(it, true) }
+                result(3, "", "", listOf(a, b), when {
+                    outer < 3 -> "\"List the remaining ones.\" named $outer of the 4 remaining planets"
+                    "web.search" in b.tools -> "a continuation started a new search"
+                    else -> null
+                })
+            }
+            Result(3, "Follow-ups use the previous question and answer",
+                "After an unrelated Ollama search: Primarchs, then \"Which ones betrayed?\" (traitor Primarchs), \"What about the loyalists?\" (loyalist Primarchs); and \"List the remaining ones.\" continuing a list",
+                chain.pass && rest.pass, listOf(chain.cause, rest.cause).filter { it.isNotBlank() }.joinToString("; "), chain.turns + rest.turns)
+        },
         Case(4, "Follow-up after an incorrect answer") { inConversation { c ->
             // An earlier wrong answer stands in the conversation, as in the reported failure.
             core.conversations.addMessage(c, Role.USER, "Tell me the names of all the Primarchs and their Legions.")
@@ -156,15 +177,26 @@ class ConversationDiagnostics(private val core: CluCore) {
             val bullets = t.reply.lines().count { Regex("^\\s*[-*•]\\s+\\S").containsMatchIn(it) }
             result(9, "Three-bullet summary", "Exactly three bullet lines", listOf(t), if (bullets == 3) null else "$bullets bullet lines")
         } },
-        Case(10, "Persistence across restart") { inConversation { c ->
-            val a = say(c, "For this conversation: my project codename is BLUEFINCH-7.")
-            // What a restart keeps is what is in the database: the follow-up is answered from the stored history only.
-            core.agent.forgetConversationCaches(c)
-            val b = say(c, "What is my project codename?")
-            result(10, "Persistence across restart", "BLUEFINCH-7, read back from the stored conversation", listOf(a, b),
-                if (b.reply.contains("BLUEFINCH-7", true) || b.reply.contains("Bluefinch", true)) null else "the codename was not recalled",
-                note = "In the app this drops CLU's in-memory state for the conversation; a full process restart is covered by ConversationContinuityTest.")
-        } },
+        Case(10, "Stored preference across conversations") {
+            val marker = "my diagnostic test preference is the colour teal"
+            val first = core.conversations.create("CLU diagnostics (preference)").id
+            var stored: ai.clu.core.memory.Memory? = null
+            try {
+                val a = say(first, "Remember that $marker.")
+                stored = core.memories.search("diagnostic test preference teal").firstOrNull { it.content.contains("teal", true) && !it.deleted }
+                core.conversations.delete(first)
+                inConversation { c ->
+                    // a new conversation: nothing about it in this conversation's history, so only long-term memory can answer
+                    val b = say(c, "What is my diagnostic test preference?")
+                    result(10, "Stored preference across conversations", "Saved as a long-term memory, then answered (teal) in a new conversation from that memory", listOf(a, b),
+                        when {
+                            stored == null -> "the preference was not saved to long-term memory (reply: \"${a.reply.take(80)}\")"
+                            !b.reply.contains("teal", true) -> "the new conversation did not recall it"
+                            else -> null
+                        }, note = "Stored as memory ${stored?.id ?: "(none)"} (${stored?.category?.name ?: "-"}). Across an app restart: after restarting CLU, ask the same question in a new chat; covered automatically by DiagnosticFollowUpTest.")
+                }
+            } finally { stored?.let { runCatching { core.memories.delete(it.id) } }; core.conversations.delete(first) }
+        },
         Case(11, "Older-conversation retrieval") {
             val other = core.conversations.create("CLU diagnostics (earlier)").id
             try {
@@ -238,6 +270,8 @@ class ConversationDiagnostics(private val core: CluCore) {
             if (r.note.isNotBlank()) put("note", r.note)
             putJsonArray("turns") { r.turns.forEach { t -> addJsonObject {
                 put("input", t.input); put("actual", t.reply); put("ms", t.ms); put("interrupted", t.interrupted)
+                if (t.error.isNotBlank()) put("error", t.error)
+                putJsonObject("stages") { t.stages.forEach { (k, v) -> put(k.removePrefix("stage_"), if (k.endsWith("_ms")) v.toLong().toDouble() else v) } }
                 putJsonArray("tools") { t.tools.forEach { add(it) } }; putJsonArray("route") { t.route.forEach { add(it) } }
                 putJsonArray("sources") { t.sources.take(5).forEach { add(it) } }
                 put("modelCalls", t.calls.size); put("structuredCalls", t.calls.count { it.kind == "structured" })
@@ -270,7 +304,13 @@ class ConversationDiagnostics(private val core: CluCore) {
             appendLine()
             for (e in r["results"]?.jsonArray.orEmpty()) { val o = e.jsonObject
                 appendLine("## ${s(o, "id")}. ${s(o, "name")}"); appendLine("Expected: ${s(o, "expected")}")
-                for (t in o["turns"]?.jsonArray.orEmpty().map { it.jsonObject }) { appendLine("* **Input:** ${s(t, "input")}"); appendLine("  **Actual:** ${s(t, "actual").replace("\n", " ⏎ ").take(1200)}") }
+                for (t in o["turns"]?.jsonArray.orEmpty().map { it.jsonObject }) {
+                    appendLine("* **Input:** ${s(t, "input")}"); appendLine("  **Actual:** ${s(t, "actual").replace("\n", " ⏎ ").take(1200)}")
+                    if (s(t, "error").isNotBlank()) appendLine("  **Error:** ${s(t, "error")}")
+                    t["stages"]?.jsonObject?.takeIf { it.isNotEmpty() }?.let { st -> appendLine("  **Stages:** " + st.entries.joinToString(", ") { (k, v) ->
+                        "${k.removeSuffix("_ms").replace('_', ' ')} ${v.jsonPrimitive.doubleOrNull?.let { d -> if (k.endsWith("_ms")) "%.0f ms".format(d) else "%.0f".format(d) } ?: v}" }) }
+                    t["tools"]?.jsonArray?.takeIf { it.isNotEmpty() }?.let { appendLine("  **Tools:** ${it.joinToString { e -> e.jsonPrimitive.content }}; route: ${t["route"]?.jsonArray?.joinToString(" → ") { e -> e.jsonPrimitive.content }}") }
+                }
                 appendLine()
             }
         }

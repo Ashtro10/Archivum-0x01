@@ -93,6 +93,10 @@ class Turn internal constructor(val origin: TurnOrigin, val signal: CancelSignal
     internal var pendingOut: Pending? = null
     /** Notes for the model about this turn only (a clarified question), added to its [Context] block. */
     internal val notes = mutableListOf<String>()
+    /** The searches a research ran when it found nothing relevant (for an explanation that says what was tried). */
+    internal var searched: List<String> = emptyList()
+    /** Stage-by-stage timing of this request (TurnTimeline). */
+    internal var timeline: TurnTimeline? = null
 }
 
 /** Why a reply's prompt needed the processing it got (Diagnostics; see CluAgent.recordPrefill). */
@@ -380,7 +384,7 @@ class CluAgent(
     val trace = RequestTrace()
 
     /** The routes the most recent request took (Diagnostics → conversation checks). */
-    fun lastRoute(): List<String> = trace.recent().lastOrNull()?.events?.filter { it.name == TurnEvent.ROUTE || it.name == TurnEvent.LLM_CALL }
+    fun lastRoute(): List<String> = trace.recent().maxByOrNull { it.id }?.events?.filter { it.name == TurnEvent.ROUTE || it.name == TurnEvent.LLM_CALL }
         ?.map { "${it.name.lowercase()}: ${it.detail}" }.orEmpty()
 
     /** Drops what this process holds about a conversation beyond its stored messages (what a restart loses). */
@@ -447,7 +451,27 @@ class CluAgent(
         try { handle(req, turn, emit) } finally { end(turn) }
     }
 
-    private suspend fun handle(req: TurnRequest, turn: Turn, emit: (AgentEvent) -> Unit) {
+    /** Every model call the agent makes, measured (set by CluCore); the stage timeline reads it. */
+    @Volatile var meter: ai.clu.core.llm.GenerationMeter? = null
+
+    private suspend fun handle(req: TurnRequest, turn: Turn, emit0: (AgentEvent) -> Unit) {
+        val tl = TurnTimeline(meter).also { turn.timeline = it }
+        // The reply's Done carries the stage timeline (and the stored message gets it too).
+        val emit: (AgentEvent) -> Unit = { e ->
+            tl.onEvent(e)
+            if (e is AgentEvent.Done) {
+                val st = tl.stages()
+                val meta = e.meta.copy(stats = e.meta.stats + st)
+                e.message?.let { m -> runCatching { conversations.updateMessage(m.id, m.content, meta) } }
+                diag?.i("timing", "request #${turn.trace.id}: ${TurnTimeline.summary(st)}" + tl.toolLog().takeIf { it.isNotEmpty() }?.let { " [${it.joinToString()}]" }.orEmpty())
+                st["stage_total_ms"]?.let { diag?.perfSpan("turn_stage_total_ms", it, turn.visible, "request #${turn.trace.id}") }
+                emit0(e.copy(message = e.message?.copy(meta = meta), meta = meta))
+            } else emit0(e)
+        }
+        handleTurn(req, turn, emit)
+    }
+
+    private suspend fun handleTurn(req: TurnRequest, turn: Turn, emit: (AgentEvent) -> Unit) {
         // Nothing to answer: never stored, never sent to the model (M1: blank input was saved and answered).
         if (req.text.isBlank() && req.attachments.isEmpty()) {
             trace.record(turn.trace, TurnEvent.ROUTE, "empty input")
@@ -640,12 +664,16 @@ class CluAgent(
             trace.record(turn.trace, TurnEvent.ROUTE, "calc by model")
             generateReply(req, turn, persona, ctx, baseMeta, emit, preToolResult = null); return
         }
-        if (persona.isClu && req.actor.role == PersonRole.OWNER && goals != null && (GoalEngine.needsPlanner(text) || TaskPlanner.isResume(text))) {
+        // An explicit "remember that …" is saved directly (step 4), without model calls first.
+        val explicitRemember = IntentRouter.route(text)?.tool == "memory.remember"
+        if (persona.isClu && req.actor.role == PersonRole.OWNER && goals != null && !explicitRemember && (GoalEngine.needsPlanner(text) || TaskPlanner.isResume(text))) {
             if (TaskPlanner.isResume(text)) goals.resumable(req.conversationId)?.let { g ->
                 val engine = runCatching { inference.select() }.getOrNull()
                 runGoal(req, turn, persona, ctx, baseMeta, emit, g, engine, engine?.let { planFrame(req, persona, it) }); return }
             if (settings.string(Settings.UNDERSTANDING) == "model") {
+                val tSel = System.nanoTime()
                 val engine = runCatching { inference.select() }.getOrNull()
+                turn.timeline?.let { it.modelMs += (System.nanoTime() - tSel) / 1e6 }
                 if (engine != null && plannerFor(persona, engine)) {
                     val frame = planFrame(req, persona, engine)
                     val zone = java.time.ZoneId.systemDefault()
@@ -662,7 +690,7 @@ class CluAgent(
                         (u.research ?: if (u.onlyFindsOut) ResearchPolicy.focus(ai.clu.core.search.SearchTrigger.clean(text)) else null)?.let { q ->
                             if (tools.has("web.search") && tools.isEnabled("web.search") && tools.networkCategory("web.search")?.let { network.check(it) } == null) {
                                 diag?.i("goal", "question needs research: $q")
-                                research(req, turn, persona, ctx, baseMeta, emit, q, ResearchPolicy.keySubject(q) ?: ResearchPolicy.decide(q, now()).subject); return
+                                research(req, turn, persona, ctx, baseMeta, emit, q, ai.clu.core.search.ReleaseLookup.product(q) ?: ResearchPolicy.keySubject(q) ?: ResearchPolicy.decide(q, now()).subject); return
                             }
                         }
                     }
@@ -692,7 +720,7 @@ class CluAgent(
         if (routed?.tool == "web.search" && persona.isClu && tools.has("web.search") && tools.isEnabled("web.search") &&
             tools.networkCategory("web.search")?.let { network.check(it) } == null) {
             val q = ResearchPolicy.focus(routed.args.str("query") ?: text)
-            research(req, turn, persona, ctx, baseMeta, emit, q, ResearchPolicy.keySubject(q) ?: ResearchPolicy.decide(q, now()).subject)
+            research(req, turn, persona, ctx, baseMeta, emit, q, ai.clu.core.search.ReleaseLookup.product(q) ?: ResearchPolicy.keySubject(q) ?: ResearchPolicy.decide(q, now()).subject)
             return
         }
         if (routed != null && tools.has(routed.tool)) {
@@ -925,7 +953,10 @@ class CluAgent(
             is ResearchOutcome.NothingFound -> {
                 val note = ToolResult(false, false, "SEARCHED: the web search ran (${o.attempts.size} ${if (o.attempts.size == 1) "query" else "different queries"}) but found nothing " +
                     "reliable about \"${subject ?: query}\". Say so briefly and naturally. If you genuinely know the answer, you may give it, saying you couldn't confirm it; " +
-                    "if you don't, say you don't know rather than guessing. If the name may have been misheard, ask me to repeat or spell it.", error = "nothing found", spoken = null, usedNetwork = true)
+                    "if you don't, say you don't know rather than guessing." +
+                    // Only speech can mishear a name: a typed, clear name is never asked for again (measured: "Ollama" was).
+                    (if (req.viaVoice) " If the name may have been misheard, ask me to repeat or spell it." else ""), error = "nothing found", spoken = null, usedNetwork = true)
+                turn.searched = o.attempts
                 generateReply(req, turn, persona, ctx, meta.copy(error = "search_empty"), emit, preToolResult = "web.search" to note, subject = subject ?: query)
             }
             is ResearchOutcome.Failed -> searchFailed(req, turn, persona, ctx, baseMeta, emit, o.result, subject ?: query)
@@ -1092,6 +1123,7 @@ class CluAgent(
             return
         }
         val selectMs = (System.nanoTime() - tSelect) / 1_000_000
+        turn.timeline?.let { it.modelMs += (System.nanoTime() - tSelect) / 1e6 }
         trace.record(turn.trace, TurnEvent.MODEL_READY, "${engine.source} ${selectMs}ms")
         val canReadMemory = auth.decide(req.actor, Sensitivity.PERSONAL) == AuthDecision.Allow
         val tMem = System.nanoTime()
@@ -1101,6 +1133,7 @@ class CluAgent(
             ?.filter { it.score >= 3.0 }?.map { "\"${it.document.name}\": " + it.text.replace(Regex("\\s+"), " ").take(500) }.orEmpty() else emptyList()
         if (canReadMemory) diag?.perf("memory_retrieval_ms", (System.nanoTime() - tMem) / 1e6)
         trace.record(turn.trace, TurnEvent.MEMORY, "${(System.nanoTime() - tMem) / 1_000_000}ms memories=${mems.size} docs=${docs.size}")
+        turn.timeline?.let { it.memoryMs += (System.nanoTime() - tMem) / 1e6 }
         val toolList = toolsFor(persona, req.text)
         val working = if (canReadMemory && persona.isClu) memoryAccess.workingNotes(req.conversationId) else emptyList()
         val taskPrefs = if (canReadMemory && persona.isClu) learner?.taskInstructions(taskTagOf(req.text)).orEmpty() else emptyList()
@@ -1148,7 +1181,8 @@ class CluAgent(
         var extractive = false
         // After a search that failed or found nothing, the reply must say so; if its opening doesn't, Clu says it plainly.
         val honestyFallback: String? = if (preToolResult?.first == "web.search" && !preToolResult.second.success) when {
-            baseMeta.error == "search_empty" -> "I looked that up but couldn't find anything reliable. Could you say or spell the name again?"
+            baseMeta.error == "search_empty" -> "I searched for " + (turn.searched.ifEmpty { listOf(subject ?: req.text) }.joinToString(" and ") { "\"$it\"" }) +
+                " but none of the results were about ${subject ?: "it"}, so I can't give you a reliable answer." + (if (req.viaVoice) " If I misheard the name, please say or spell it again." else "")
             preToolResult.second.error?.contains("internet", ignoreCase = true) == true || !network.isOnline() -> "I'm offline right now, so I can't look that up."
             else -> "I couldn't reach the search service just now, so I can't check that."
         } else null
@@ -1171,6 +1205,7 @@ class CluAgent(
             var trimmed = false
             val msgs = fitToContext(engine, system, history, convo, params.maxTokens, req.conversationId) { trimmed = true }
             val buildMs = (System.nanoTime() - tBuild) / 1e6
+            turn.timeline?.let { it.promptMs += buildMs }
             val buf = StringBuilder()
             var streaming = false
             var shown = 0
@@ -1393,13 +1428,23 @@ class CluAgent(
             emit(AgentEvent.Error("My model took too long ($limit) and was stopped. Try again, or choose a smaller model or shorter context in AI models.", kind = "timeout"))
         }
         // An empty reply (immediate end-of-generation, or only a malformed tool call) is an error with Retry, not "…".
-        if (emptyOutput) emit(AgentEvent.Error(if (turn.reasoned) "My model kept reasoning and never got to an answer, so I stopped it. Please ask again; a shorter question or a non-reasoning model helps."
-            else "My model returned an empty reply. Please try again or rephrase.", kind = "empty"))
+        // Why it was empty, from the generation's own stop reason and token counts (never a bare "empty reply").
+        val emptyCause = if (!emptyOutput) null else when {
+            turn.reasoned || stats.stopReason == "reasoning" -> "reasoning: ${stats.reasoningTokens} hidden reasoning tokens and no answer (stop: ${stats.stopReason})"
+            stats.generatedTokens == 0 -> "the model ended its reply immediately (0 tokens, stop: ${stats.stopReason.ifBlank { "eog" }})"
+            else -> "${stats.generatedTokens} tokens were generated but none were answer text (only markup or a malformed tool call; stop: ${stats.stopReason})"
+        }
+        emptyCause?.let { diag?.w("agent", "empty reply: $it") }
+        if (emptyOutput) emit(AgentEvent.Error(when {
+            turn.reasoned || stats.stopReason == "reasoning" -> "My model kept reasoning and never got to an answer, so I stopped it. Please ask again; a shorter question or a non-reasoning model helps."
+            stats.generatedTokens == 0 -> "My model ended its reply without writing anything. Please ask again."
+            else -> "My model's reply contained no answer text (only internal markup), so nothing was shown. Please ask again."
+        }, kind = "empty"))
         val source = when { usedTools.contains("external.ai") -> "external"; else -> engine.source }
         // A reply that was stopped before any words claims no sources (nothing was answered from them).
         val meta = baseMeta.copy(source = source, engine = engine.id, tools = usedTools.distinct(), interrupted = turn.signal.isCancelled,
             sources = if (finalText.isBlank() || finalText == prefix?.trim()) emptyList() else sources,
-            error = when { timedOut -> "timeout"; emptyOutput -> "empty_output"; else -> baseMeta.error },
+            error = when { timedOut -> "timeout"; emptyOutput -> "empty_output: $emptyCause"; else -> baseMeta.error },
             stats = baseMeta.stats + mapOf("prompt_ms" to stats.promptMs, "first_token_ms" to stats.firstTokenMs, "gen_ms" to stats.generateMs,
                 "tokens" to stats.generatedTokens.toDouble(), "tok_per_s" to stats.tokensPerSecond, "reused_tokens" to stats.reusedTokens.toDouble(),
                 "prompt_tokens" to stats.promptTokens.toDouble(), "request_id" to turn.trace.id.toDouble())

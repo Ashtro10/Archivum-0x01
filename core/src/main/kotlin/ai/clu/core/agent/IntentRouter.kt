@@ -32,7 +32,13 @@ object IntentRouter {
 
         // "Remember that my bike service is due in June" is something to keep; "Remember that time we went to Goa?" and
         // "remember when…" are conversation about the past (they were saved as memory suggestions before M1).
-        r("^remember\\s+(?:that\\s+)?(.{3,})$").find(t)?.takeUnless { text.trimEnd().endsWith("?") || r("^remember\\s+(?:that\\s+time|the\\s+time|when|how|what|who|where|why|us|me)\\b").containsMatchIn(t) }
+        // Also "keep in mind that …", "don't forget that …" ("don't forget to …" is a reminder), "save this preference: …",
+        // and "… — remember that." at the end: explicit requests to keep something, saved the same way.
+        (r("^(?:keep in mind|bear in mind|don'?t forget|do not forget|make a note|note down)\\s+that\\s+(.{3,})$").find(t)
+            ?: r("^(?:save|store|remember)\\s+(?:this|my|the following)\\s+(?:preference|fact|detail)[:,]?\\s+(.{3,})$").find(t)
+            ?: r("^(.{3,}?)[,.;:!]?\\s+(?:please\\s+)?(?:remember|keep in mind|don'?t forget)\\s+(?:that|this)$").find(t)?.takeUnless { r("\\?$").containsMatchIn(it.groupValues[1]) })
+            ?.let { return RoutedIntent("memory.remember", obj("text" to it.groupValues[1].trim()), "remember") }
+        r("^remember[:,]?\\s+(?:that\\s+)?(.{3,})$").find(t)?.takeUnless { text.trimEnd().endsWith("?") || r("^remember\\s+(?:that\\s+time|the\\s+time|when|how|what|who|where|why|us|me)\\b").containsMatchIn(t) }
             ?.let { return RoutedIntent("memory.remember", obj("text" to it.groupValues[1].trim()), "remember") }
         // A standing instruction is explicit: saved as an instruction memory and applied to every later reply.
         r("^(?:from now on|going forward|in future)[,:]?\\s+(.{3,})$").find(t)?.let {

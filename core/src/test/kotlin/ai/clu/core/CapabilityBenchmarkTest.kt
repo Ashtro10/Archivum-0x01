@@ -250,7 +250,7 @@ class CapabilityBenchmarkTest {
         assertTrue(pass(self), self.toString())
         // every turn reports what the owner asked for
         val turn = (plan["turns"] as kotlinx.serialization.json.JsonArray).single() as kotlinx.serialization.json.JsonObject
-        for (k in listOf("actual", "intent", "route", "tools", "modelCalls", "firstTextMs", "firstTokenMs", "ms")) assertNotNull(turn[k], k)
+        for (k in listOf("actual", "intent", "route", "tools", "modelCalls", "firstTextMs", "firstTokenMs", "ms", "ramAvailableMb", "ramAvailableBeforeMb", "heapUsedMb")) assertNotNull(turn[k], k)
         assertContains(turn["intent"].toString(), "planning")
         val md = ConversationDiagnostics.markdown(kotlinx.serialization.json.buildJsonObject { put("results", kotlinx.serialization.json.JsonArray(listOf(plan))) })
         assertContains(md, "**Route:** planning"); assertContains(md, "**First text:**"); assertContains(md, "**Total:**")

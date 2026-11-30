@@ -30,7 +30,7 @@ import kotlinx.serialization.json.*
 class ConversationDiagnostics(private val core: CluCore) {
     data class Turn(val input: String, val reply: String, val ms: Long, val tools: List<String>, val calls: List<ai.clu.core.llm.GenerationMeter.Call>,
                     val route: List<String>, val interrupted: Boolean, val sources: List<String>, val stages: Map<String, Double> = emptyMap(), val error: String = "",
-                    val intent: String = "") {
+                    val intent: String = "", val ramAvailableMb: Long = -1, val ramAvailableBeforeMb: Long = -1, val heapUsedMb: Long = -1) {
         /** Time to the first visible text of the reply (the owner's "first token"), or -1 when nothing was shown. */
         val firstTextMs get() = stages["stage_first_text_ms"] ?: -1.0
         /** The first answer call's first token, measured inside the engine (queue + prompt processing + first token). */
@@ -62,6 +62,7 @@ class ConversationDiagnostics(private val core: CluCore) {
 
     private suspend fun say(conv: String, text: String): Turn {
         val mark = core.generationMeter.mark()
+        val ramBefore = availableMb()
         val t0 = System.nanoTime()
         val ev = core.agent.respond(TurnRequest(conv, text, owner)).toList()
         val ms = (System.nanoTime() - t0) / 1_000_000
@@ -72,8 +73,13 @@ class ConversationDiagnostics(private val core: CluCore) {
             core.agent.lastRoute(), done?.meta?.interrupted == true, done?.meta?.sources.orEmpty().map { it.url },
             done?.meta?.stats.orEmpty().filterKeys { it.startsWith("stage_") },
             done?.meta?.error?.takeIf { it.isNotBlank() } ?: ev.filterIsInstance<AgentEvent.Error>().lastOrNull()?.text.orEmpty(),
-            core.agent.lastIntent?.toString().orEmpty())
+            core.agent.lastIntent?.toString().orEmpty(), availableMb(), ramBefore,
+            Runtime.getRuntime().let { (it.totalMemory() - it.freeMemory()) / 1_048_576 })
     }
+
+    /** The device's available RAM as its platform reports it (Android: ActivityManager; PC: the OS), or -1 when unknown. */
+    private fun availableMb(): Long = runCatching { core.platform.llm.availableMemoryBytes() }.getOrDefault(Long.MAX_VALUE)
+        .let { if (it == Long.MAX_VALUE || it <= 0) -1 else it / 1_048_576 }
 
     private suspend fun inConversation(block: suspend (String) -> Result): Result {
         val conv = core.conversations.create("CLU diagnostics").id
@@ -411,6 +417,8 @@ class ConversationDiagnostics(private val core: CluCore) {
         val st = core.llm.state.value
         put("startedAt", started); put("ms", System.currentTimeMillis() - started)
         put("model", st.modelName ?: st.modelId ?: "none"); put("backend", st.backend)
+        put("platform", if (System.getProperty("java.vendor").orEmpty().contains("Android", true) || System.getProperty("java.vm.name").orEmpty().contains("Dalvik", true)) "android" else "pc")
+        put("os", System.getProperty("os.name").orEmpty()); put("cpuThreads", Runtime.getRuntime().availableProcessors())
         put("contextRequested", core.settings.int(Settings.CONTEXT_LENGTH)); put("contextEffective", st.contextSize)
         put("passed", results.count { it.pass }); put("total", results.size)
         putJsonArray("results") { results.forEach { r -> addJsonObject {
@@ -420,6 +428,7 @@ class ConversationDiagnostics(private val core: CluCore) {
                 put("input", t.input); put("actual", t.reply); put("ms", t.ms); put("interrupted", t.interrupted)
                 if (t.intent.isNotBlank()) put("intent", t.intent)
                 put("firstTextMs", t.firstTextMs.toLong()); put("firstTokenMs", t.firstTokenMs.toLong())
+                put("ramAvailableBeforeMb", t.ramAvailableBeforeMb); put("ramAvailableMb", t.ramAvailableMb); put("heapUsedMb", t.heapUsedMb)
                 if (t.error.isNotBlank()) put("error", t.error)
                 putJsonObject("stages") { t.stages.forEach { (k, v) -> put(k.removePrefix("stage_"), if (k.endsWith("_ms")) v.toLong().toDouble() else v) } }
                 putJsonArray("tools") { t.tools.forEach { add(it) } }; putJsonArray("route") { t.route.forEach { add(it) } }
@@ -443,7 +452,7 @@ class ConversationDiagnostics(private val core: CluCore) {
         fun markdown(r: JsonObject): String = buildString {
             fun s(o: JsonObject, k: String) = o[k]?.jsonPrimitive?.contentOrNull.orEmpty()
             appendLine("# CLU conversation diagnostics")
-            appendLine("Model ${s(r, "model")} (${s(r, "backend")}), context requested ${s(r, "contextRequested")} / effective ${s(r, "contextEffective")} tokens. " +
+            appendLine("Platform ${s(r, "platform")} (${s(r, "os")}, ${s(r, "cpuThreads")} CPU threads). Model ${s(r, "model")} (${s(r, "backend")}), context requested ${s(r, "contextRequested")} / effective ${s(r, "contextEffective")} tokens. " +
                 "Passed ${s(r, "passed")} of ${s(r, "total")} in ${(r["ms"]?.jsonPrimitive?.longOrNull ?: 0) / 1000} s.")
             appendLine()
             appendLine("| # | Check | Result | Time | Model calls (planning) | New tokens | Tools | Cause |")
@@ -463,7 +472,7 @@ class ConversationDiagnostics(private val core: CluCore) {
                     fun msOf(k: String) = t[k]?.jsonPrimitive?.longOrNull?.takeIf { it >= 0 }?.let { "%.1f s".format(it / 1000.0) } ?: "none"
                     appendLine("  **Route:** ${s(t, "intent").ifBlank { "-" }}; ${t["route"]?.jsonArray?.joinToString(" → ") { e -> e.jsonPrimitive.content.substringBefore(" prompt=") }.orEmpty()}" +
                         "  **Model calls:** ${s(t, "modelCalls")} (${s(t, "structuredCalls")} planning)  **First text:** ${msOf("firstTextMs")}  **First token (engine):** ${msOf("firstTokenMs")}" +
-                        "  **Total:** ${msOf("ms")}")
+                        "  **Total:** ${msOf("ms")}  **RAM available:** ${s(t, "ramAvailableBeforeMb")} → ${s(t, "ramAvailableMb")} MB (heap ${s(t, "heapUsedMb")} MB)")
                     t["stages"]?.jsonObject?.takeIf { it.isNotEmpty() }?.let { st -> appendLine("  **Stages:** " + st.entries.joinToString(", ") { (k, v) ->
                         "${k.removeSuffix("_ms").replace('_', ' ')} ${v.jsonPrimitive.doubleOrNull?.let { d -> if (k.endsWith("_ms")) "%.0f ms".format(d) else "%.0f".format(d) } ?: v}" }) }
                     appendLine("  **Tools:** ${t["tools"]?.jsonArray?.takeIf { it.isNotEmpty() }?.joinToString { e -> e.jsonPrimitive.content } ?: "none"}")

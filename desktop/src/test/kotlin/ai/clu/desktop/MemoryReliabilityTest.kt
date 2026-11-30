@@ -192,4 +192,39 @@ class MemoryReliabilityTest {
             assertEquals(3000, host.core.memories.count().toInt(), "distinct notes: nothing merged away")
         } finally { host.stop() }
     }
+
+    /**
+     * Owner's PC after an update (0.15.1): the read-only check failed with SQLITE_CANTOPEN and CLU called the database
+     * damaged. Reproduced on Linux as an unprivileged user: a read-only connection can't open a WAL database whose -wal
+     * is present while its -shm can't be opened. Here a real -wal is left behind (writes never checkpointed) and the
+     * read-only open fails the same way; the database must be found healthy, the original left untouched, and the
+     * newest rows (only in the -wal) must be there when CLU starts.
+     */
+    @Test fun aDatabaseThatCantBeOpenedReadOnlyIsNotCalledDamagedAndKeepsItsNewestData() {
+        val p = paths("busy")
+        val host = Host.start(p, cfg(), port = 0, log = {})
+        fill(host, 40)
+        // Newest writes stay in the -wal: a second connection that never checkpoints, abandoned without closing.
+        val raw = java.sql.DriverManager.getConnection("jdbc:sqlite:${p.database.absolutePath}")
+        raw.createStatement().use { it.execute("PRAGMA wal_autocheckpoint=0"); it.execute("CREATE TABLE IF NOT EXISTS probe(x)"); it.execute("INSERT INTO probe VALUES('newest')") }
+        val dbBefore = p.database.readBytes().contentHashCode(); val wal = File(p.database.path + "-wal")
+        assertTrue(wal.exists() && wal.length() > 0, "the newest data is in the -wal")
+        val walBefore = wal.readBytes().contentHashCode()
+        val cantOpen: (File, Boolean) -> String = { f, ro ->
+            if (ro && f == p.database) throw java.sql.SQLException("[SQLITE_CANTOPEN] Unable to open the database file (unable to open database file)")
+            org.sqlite.SQLiteConfig().apply { setReadOnly(ro) }.let { c -> java.sql.DriverManager.getConnection("jdbc:sqlite:${f.absolutePath}", c.toProperties()).use { k ->
+                k.createStatement().use { st -> st.executeQuery("PRAGMA quick_check").use { rs -> rs.next(); rs.getString(1) } } } } }
+        DatabaseBackup.requireHealthy(p, waitMs = 300, stepMs = 100, check = cantOpen) // no exception: not damaged
+        assertEquals(dbBefore, p.database.readBytes().contentHashCode(), "the original is untouched")
+        assertEquals(walBefore, wal.readBytes().contentHashCode(), "its log too")
+        // A file that can't be read at all is "in use", never "damaged", and no backup is suggested.
+        val unreadable = paths("unreadable"); unreadable.database.writeBytes(ByteArray(0)); unreadable.database.delete(); unreadable.database.mkdirs()
+        val e = assertFailsWith<DatabaseBackup.DatabaseUnavailableException> { DatabaseBackup.requireHealthy(unreadable, waitMs = 200, stepMs = 100) }
+        assertTrue("does not mean it is damaged" in e.message!! && "--restore-backup" !in e.message!!, e.message)
+        // A busy file that frees up within the wait is just opened.
+        var tries = 0
+        DatabaseBackup.requireHealthy(p, waitMs = 2_000, stepMs = 50) { f, ro -> if (++tries < 3) throw java.sql.SQLException("[SQLITE_CANTOPEN] busy") else cantOpen(f, false) }
+        assertTrue(tries >= 3)
+        raw.close(); host.stop()
+    }
 }

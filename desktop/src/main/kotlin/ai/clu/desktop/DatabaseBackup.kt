@@ -64,15 +64,60 @@ object DatabaseBackup {
         }
     } catch (e: Exception) { Verification(false, "cannot be opened: ${e.message?.lineSequence()?.firstOrNull()}", 0, 0) }
 
-    /** Throws [DatabaseDamagedException] (with the way out) if the live database fails a quick check; a missing file is fine (first start). */
-    fun requireHealthy(paths: DesktopPaths) {
+    /** The database could not be opened at all (in use, access denied): not damage, and restoring a backup is not the fix. */
+    class DatabaseUnavailableException(message: String) : Exception(message)
+
+    private fun quickCheck(file: File, readOnly: Boolean): String {
+        val cfg = org.sqlite.SQLiteConfig().apply { setReadOnly(readOnly) }
+        return DriverManager.getConnection("jdbc:sqlite:${file.absolutePath}", cfg.toProperties()).use { c ->
+            c.createStatement().use { st -> st.executeQuery("PRAGMA quick_check").use { rs -> buildList { while (rs.next()) add(rs.getString(1)) } }.joinToString("; ") }
+        }
+    }
+
+    /**
+     * Throws [DatabaseDamagedException] (with the way out) if the live database fails a quick check, or
+     * [DatabaseUnavailableException] if it can't be opened at all; a missing file is fine (first start).
+     *
+     * Measured on the owner's PC (0.15.1 after an update): the read-only check failed with SQLITE_CANTOPEN and CLU called
+     * the database damaged and offered an older backup. Reproduced: a read-only connection cannot open a WAL database
+     * whose `-wal` is present while its `-shm` can't be opened — what a CLU that was stopped abruptly, or is still
+     * closing, leaves behind. That is not damage, and the newest changes are in the `-wal`. So a database that can't be
+     * opened is retried for a few seconds (a CLU that is still closing lets go), then checked as a copy of the database
+     * and its `-wal`, opened normally (never the original, which stays untouched); only a failed check is damage.
+     */
+    fun requireHealthy(paths: DesktopPaths, waitMs: Long = 10_000, stepMs: Long = 500,
+                       check: (File, Boolean) -> String = { f, ro -> quickCheck(f, ro) }) {
         if (!paths.database.exists()) return
-        val problem = try {
-            val cfg = org.sqlite.SQLiteConfig().apply { setReadOnly(true) }
-            DriverManager.getConnection("jdbc:sqlite:${paths.database.absolutePath}", cfg.toProperties()).use { c ->
-                c.createStatement().use { st -> st.executeQuery("PRAGMA quick_check").use { rs -> buildList { while (rs.next()) add(rs.getString(1)) } }.joinToString("; ") }
-            }.takeIf { it != "ok" }
-        } catch (e: Exception) { "cannot be opened: ${e.message?.lineSequence()?.firstOrNull()}" }
+        val deadline = System.currentTimeMillis() + waitMs
+        var problem: String?
+        var unopened: String? = null
+        while (true) {
+            problem = try { check(paths.database, true).takeIf { it != "ok" }.also { unopened = null } }
+                catch (e: Exception) { unopened = e.message?.lineSequence()?.firstOrNull() ?: e::class.simpleName; null }
+            if (unopened == null || System.currentTimeMillis() >= deadline || Regex("(?i)NOTADB|CORRUPT|not a database|malformed").containsMatchIn(unopened!!)) break
+            Thread.sleep(stepMs)
+        }
+        if (unopened != null) {
+            // Check a copy (database + its write-ahead log), opened read-write so SQLite can replay the log.
+            val tmp = Files.createTempDirectory("clu-dbcheck").toFile()
+            val copyResult = try {
+                val copy = File(tmp, "clu.db")
+                Files.copy(paths.database.toPath(), copy.toPath())
+                File(paths.database.path + "-wal").takeIf { it.exists() }?.let { Files.copy(it.toPath(), File(tmp, "clu.db-wal").toPath()) }
+                runCatching { check(copy, false) }.getOrElse { e -> val m = e.message?.lineSequence()?.firstOrNull().orEmpty()
+                    // SQLite saying the file is not a database or is corrupt is damage; anything else is still "can't open"
+                    if (Regex("(?i)NOTADB|CORRUPT|not a database|malformed").containsMatchIn(m)) "cannot be read: $m" else null }
+            } catch (e: Exception) { null } finally { tmp.deleteRecursively() }
+            when {
+                copyResult == "ok" -> return // healthy: the file itself was only busy; CLU opens it normally and replays its log
+                copyResult == null -> throw DatabaseUnavailableException(
+                    "CLU couldn't open its database (${paths.database}): $unopened.\n" +
+                    "The file is in use or access to it was denied; this does not mean it is damaged, and nothing was changed. " +
+                    "Most often another CLU is still running or still closing: wait a few seconds and start CLU again, or end any " +
+                    "\"CLU\" or \"Java\" processes in Task Manager first. Do not restore a backup for this: backups are older than your data.")
+                else -> problem = copyResult
+            }
+        }
         if (problem == null) return
         val newest = list(paths.backups).firstOrNull { verify(it.file).ok }
         throw DatabaseDamagedException(

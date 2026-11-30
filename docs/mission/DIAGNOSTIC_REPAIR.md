@@ -183,3 +183,24 @@ text, generation, generated and hidden-reasoning tokens, delivery and anything e
 * Check 10 saves an explicit preference, deletes that conversation, and asks in a new one (the memory it saves is
   deleted afterwards). Restart: covered by the test; on the PC, restart CLU and ask in a new chat.
 * Each turn in the report lists its stage timings and any error text.
+
+# 0.15.2 — "database did not pass its integrity check (SQLITE_CANTOPEN)" after updating
+
+Reported: after installing 0.15.1, CLU stopped at start (code 3): the database "did not pass its integrity check
+(cannot be opened: [SQLITE_CANTOPEN] …)", with the advice to restore a backup from earlier that day.
+
+* **Cause (reproduced):** the start-up check opens the database read-only. A read-only SQLite connection cannot open a
+  WAL database whose `clu.db-wal` is present while `clu.db-shm` can't be opened (reproduced on Linux as an
+  unprivileged user with the same sqlite-jdbc 3.47.1: exactly this error). That is the state a CLU leaves while it is
+  still closing or after it was stopped abruptly — not damage. The newest changes live in the `-wal` until it is
+  checkpointed, so restoring the suggested backup would have gone back to older data.
+* **Why on an update:** the installer ran `clu.exe --quit`, which only *asked* CLU to quit and returned at once, then
+  waited a fixed 1.5 s. CLU stops its web server first and closes the database last, so a new CLU (or the installer's
+  next step) could start while the old one still held the database.
+* **Fixes:** `--quit` now waits (up to 25 s) until CLU no longer answers and its `-shm` is free. The start-up check
+  retries a database that can't be opened for up to 10 s, then checks a copy of the database and its `-wal` opened
+  normally (the original is never touched); a database that only couldn't be opened is reported as "in use", exit
+  code 4, with what to do, and no backup is suggested. Only a failed check, or SQLite saying the file is not a database
+  or corrupt, is called damage. Test: `MemoryReliabilityTest.aDatabaseThatCantBeOpenedReadOnlyIsNotCalledDamagedAndKeepsItsNewestData`
+  (a real `-wal` left by a connection that never closed; the read-only open made to fail as on the PC).
+* Not verified on Windows itself.

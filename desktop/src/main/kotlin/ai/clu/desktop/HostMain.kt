@@ -23,7 +23,7 @@ class RunningHost(val core: CluCore, val api: ApiServer, val governor: ResourceG
 }
 
 object Host {
-    const val VERSION = "0.15.1"
+    const val VERSION = "0.15.2"
 
     /**
      * Starts CLU on this PC: opens (and migrates) the database in [paths], starts the model service without loading a
@@ -194,7 +194,13 @@ fun main(args: Array<String>) {
     if (quit) {
         if (!alreadyRunning(p)) { println("CLU is not running."); return }
         runCatching { postJson(p, ApiToken.loadOrCreate(paths.token), "/v1/shell/quit") }.onFailure { System.err.println("Could not ask CLU to quit: ${it.message}"); exitProcess(2) }
-        println("CLU is quitting."); return
+        // Wait until it has really exited (its database closed), so the installer never replaces files or starts a new
+        // CLU while the old one is still closing (measured: the next start found the database still in use).
+        val until = System.currentTimeMillis() + 25_000
+        while (alreadyRunning(p) && System.currentTimeMillis() < until) Thread.sleep(300)
+        val lock = java.io.File(paths.database.path + "-shm")
+        while (lock.exists() && !runCatching { java.io.RandomAccessFile(lock, "rw").use { true } }.getOrDefault(false) && System.currentTimeMillis() < until) Thread.sleep(300)
+        println(if (alreadyRunning(p)) "CLU was asked to quit but is still running." else "CLU has quit."); return
     }
     if (backup) {
         if (alreadyRunning(p)) { System.err.println("CLU is running; use Settings > Backup in its window."); exitProcess(2) }
@@ -218,6 +224,7 @@ fun main(args: Array<String>) {
     val profile = File(paths.root, "window-profile")
     val windowMemory = WindowMemory(profile.absolutePath)
     val host = try { Host.start(paths, config, p, windowMemory = windowMemory) } catch (e: DatabaseDamagedException) { System.err.println(e.message); exitProcess(3) }
+        catch (e: DatabaseBackup.DatabaseUnavailableException) { System.err.println(e.message); exitProcess(4) }
     val log: (String) -> Unit = { host.hostLog?.write(it) ?: println(it) }
     Thread.setDefaultUncaughtExceptionHandler { t, e -> log("unexpected error in ${t.name}: ${e::class.simpleName}: ${e.message}") }
     host.api.openShell = {

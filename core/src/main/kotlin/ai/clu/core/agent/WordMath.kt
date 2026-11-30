@@ -28,14 +28,17 @@ object WordMath {
 
     private val SUBTRACT = r("\\b(?:uses?|used|using|takes?|took|taken|consumes?|consumed|spends?|spent|pays?|paid|costs?|eats?|ate|gives?|gave|given|loses?|lost|" +
         "needs?|occupies|occupied|minus|less|sells?|sold|removes?|removed|withdraws?|withdrew|deducts?|deducted|reserves?|reserved|keeps?|keep|set aside|sets aside|" +
-        "saves?|saved|allocates?|allocated|donates?|donated|subtract|off|discount|tax|lend|lent|drinks?|drank|wastes?|wasted|burns?|burned)\\b")
-    private val ADD = r("\\b(?:gets?|got|receives?|received|earns?|earned|adds?|added|plus|gains?|gained|finds?|found|deposits?|deposited|buys?|bought|increases?|increased|more)\\b")
+        "saves?|saved|allocates?|allocated|donates?|donated|subtract|off|discount|discounted|reduced|decreased|decreases?|drops?|dropped|falls?|fell|lowered|" +
+        "marked down|tax|lend|lent|drinks?|drank|wastes?|wasted|burns?|burned)\\b")
+    private val ADD = r("\\b(?:gets?|got|receives?|received|earns?|earned|adds?|added|plus|gains?|gained|finds?|found|deposits?|deposited|buys?|bought|increases?|increased|rises?|rose|raised|grows?|grew|marked up|goes up|went up|more)\\b")
+    private val COST = r("costs?|priced")
     private val BASE = r("\\b(?:has|have|had|with|total|totals|start(?:s|ed)? with|budget|is|are|comes with|contains?|holds|of)\\b")
     private val OF_REST = r("\\bof (?:the |what(?:'s| is) )?(?:remaining|remainder|rest|left|left ?over|leftover|what remains|free|available)\\b|\\bof (?:it|that)\\b")
     private val OF_TOTAL = r("\\bof (?:the |my |its |his |her )?(?:total|original|whole|full|entire|all)\\b")
     private val PORTION_ASKED = r("\\bhow much (?:is |do i |will i |would i |should i |does it )?(?:reserve|reserved|keep|set aside|save|saved|spend|spent)\\b|\\bhow much (?:goes|is) (?:to|for)\\b")
     private val CUE = r("\\b(?:calculate|calculation|compute|work out|how (?:much|many)|total|in total|left|remaining|remain|available|free|leftover|sum|difference|" +
-        "show (?:the |your )?(?:calculation|working|math|maths|steps))\\b")
+        "show (?:the |your )?(?:calculation|working|math|maths|steps)|final (?:price|amount|value|total|cost)|new (?:price|amount|value|total|cost)|" +
+        "what (?:is|was) the (?:price|cost|amount) (?:now|after))\\b")
     /** Not a word problem: the numbers belong to something to look up or to do. */
     private val NOT_MATH = r("\\b(?:latest|newest|current(?:ly)?|price of|stock|weather|news|release|version|remind|alarm|timer|schedule|calendar|meeting|appointment|busy|am i free|are you free|o'?clock|in \\d+ (?:minutes|hours|days))\\b|\\d{1,2}:\\d{2}|\\b\\d{1,2}\\s?(?:am|pm|a\\.m\\.|p\\.m\\.)(?!\\w)")
     private val TOTAL_ASK = r("\\b(?:in total|total|altogether|combined|all together|sum|add(?:ed)? up)\\b")
@@ -43,9 +46,13 @@ object WordMath {
 
     private data class Q(val value: Double, val unit: String, val percent: Boolean, val clause: Int, val start: Int, val raw: String)
 
+    /** The numbers belong to something to look up or to do (a release, a price to look up, a time), not to a calculation. */
+    fun notMath(text: String) = NOT_MATH.containsMatchIn(text)
+
     /** The message is a calculation from numbers it states (two or more), not a lookup or an action. */
     fun isCalculation(text: String): Boolean {
         if (NOT_MATH.containsMatchIn(text)) return false
+        if (percentForm(text) != null) return true
         val qs = quantities(text)
         return qs.size >= 2 && CUE.containsMatchIn(text)
     }
@@ -96,6 +103,8 @@ object WordMath {
 
     /** The worked solution, or null when the message isn't a calculation this can do without guessing. */
     fun solve(text: String): Solution? {
+        if (NOT_MATH.containsMatchIn(text)) return null
+        percentForm(text)?.let { return it }
         if (!isCalculation(text) || MULTIPLY.containsMatchIn(text)) return null
         val qs = quantities(text)
         val cl = clauses(text)
@@ -108,7 +117,8 @@ object WordMath {
         // The first amount is the starting one: in a clause saying so, before any verb that takes away or adds.
         val baseClause = text.substring(cl[base.clause].first, minOf(text.length, cl[base.clause].last + 1))
         val beforeBase = baseClause.substring(0, (base.start - cl[base.clause].first).coerceIn(0, baseClause.length))
-        if (SUBTRACT.containsMatchIn(beforeBase)) return null
+        // "A jacket costs 80 dollars": in the opening clause, "costs" states the starting amount, it doesn't take one away.
+        if (SUBTRACT.findAll(beforeBase).any { !(base.clause == 0 && COST.matches(it.value)) }) return null
         val sumAsked = TOTAL_ASK.containsMatchIn(text) && qs.none { it.percent }
         if (!BASE.containsMatchIn(baseClause) && base.clause != 0) return null
 
@@ -153,6 +163,37 @@ object WordMath {
         val answer = if (wantsPortion) "Answer: ${withUnit(value, unit)}." else "Answer: ${withUnit(value, unit)}${if (value < 0) " (more is used than there is)" else ""}."
         val body = "Calculation${if (unit.isNotEmpty()) " ($unit)" else ""}:\n" + steps.mapIndexed { i, s -> "${i + 1}. $s" }.joinToString("\n") + "\n\n" + answer
         return Solution(steps, value, unit, body)
+    }
+
+    private val PART_OF_WHOLE = listOf(
+        // "What percentage of 250 is 40?"
+        r("\\bwhat (?:percent(?:age)?|per cent|%) of $N\\s*(?:[a-z]+\\s+)?(?:is|are|was|were) $N\\b") to intArrayOf(2, 1),
+        // "40 is what percentage of 250?"
+        r("(?<![\\w.])$N\\s*(?:[a-z]+\\s+)?(?:is|are|was|were) what (?:percent(?:age)?|per cent|%) of $N\\b") to intArrayOf(1, 2),
+        // "I scored 42 out of 60. What percentage is that?"
+        r("(?<![\\w.])$N\\s+(?:out of|of|/)\\s+$N\\b.{0,80}\\bwhat (?:percent(?:age)?|per cent|%)\\b") to intArrayOf(1, 2))
+    // "If 30% of a number is 45, what is the number?"
+    private val WHOLE_FROM_PART = r("(?<![\\w.])$N\\s*(?:%|percent|per cent) of (?:a|an|the|some|this|that) (?:number|amount|value|total|price|sum)\\s+(?:is|was|equals|comes to) $N\\b")
+
+    /** "What percentage of A is B", "B out of A as a percentage", "P% of a number is B": one division, shown with its meaning. */
+    private fun percentForm(text: String): Solution? {
+        for ((re, idx) in PART_OF_WHOLE) re.find(text)?.let { m ->
+            val part = m.groupValues[idx[0]].replace(",", "").toDoubleOrNull() ?: return null
+            val whole = m.groupValues[idx[1]].replace(",", "").toDoubleOrNull()?.takeIf { it != 0.0 } ?: return null
+            val pct = part / whole * 100
+            val steps = listOf("The part is ${fmt(part)} and the whole is ${fmt(whole)}.",
+                "${fmt(part)} ÷ ${fmt(whole)} = ${fmt(part / whole)}", "${fmt(part / whole)} × 100 = ${fmt(pct)}%")
+            return Solution(steps, pct, "%", "Calculation:\n" + steps.mapIndexed { i, s -> "${i + 1}. $s" }.joinToString("\n") + "\n\nAnswer: ${fmt(pct)}%.")
+        }
+        WHOLE_FROM_PART.find(text)?.let { m ->
+            val p = m.groupValues[1].replace(",", "").toDoubleOrNull()?.takeIf { it != 0.0 } ?: return null
+            val part = m.groupValues[2].replace(",", "").toDoubleOrNull() ?: return null
+            val whole = part / (p / 100)
+            val steps = listOf("${fmt(p)}% of the number is ${fmt(part)}, so the number × ${fmt(p / 100)} = ${fmt(part)}.",
+                "number = ${fmt(part)} ÷ ${fmt(p / 100)} = ${fmt(whole)}", "Check: ${fmt(p)}% of ${fmt(whole)} = ${fmt(p / 100)} × ${fmt(whole)} = ${fmt(whole * p / 100)}")
+            return Solution(steps, whole, "", "Calculation:\n" + steps.mapIndexed { i, s -> "${i + 1}. $s" }.joinToString("\n") + "\n\nAnswer: ${fmt(whole)}.")
+        }
+        return null
     }
 
     /** The instruction for a calculation [solve] could not do: work it out from the message, step by step, with units. */

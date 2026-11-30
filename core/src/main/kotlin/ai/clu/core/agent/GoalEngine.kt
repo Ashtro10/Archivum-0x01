@@ -923,6 +923,9 @@ ws ::= [ \n]{0,3}
          * planning calls were the 26–40 s before the reply began ("model" in the turn timings), and a question planned
          * as a "lookup" ended in "I couldn't find available memory. Nothing was changed." for a sum it could do.
          */
+        /** A word that can mean "do something" on the device (see [ACTION_CUE]). */
+        fun actionCue(text: String) = ACTION_CUE.containsMatchIn(text)
+
         fun needsPlanner(text: String): Boolean {
             val t = text.trim()
             if (WordMath.isCalculation(t)) return false

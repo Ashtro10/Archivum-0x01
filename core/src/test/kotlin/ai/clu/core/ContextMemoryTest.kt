@@ -1,5 +1,6 @@
 package ai.clu.core
 
+import ai.clu.core.agent.AgentEvent
 import ai.clu.core.agent.TurnRequest
 import ai.clu.core.memory.*
 import ai.clu.core.util.ManualClock
@@ -68,6 +69,12 @@ class ContextMemoryTest {
     @Test fun deletedAndUpdatedMemoriesAreRespected() {
         val m = save(MemoryCategory.CORE_FACT, "Gym days", "Gym days: Tuesdays and Thursdays.")
         core.memories.save(m.copy(content = "Gym days: Mondays and Fridays."))
+        // Changed in 0.15.3: a question that clearly matches one memory the owner asked CLU to keep is answered from
+        // storage, without the model (it had timed out on the PC); the updated text is the one quoted.
+        val reply = runBlocking { core.agent.respond(TurnRequest(conv, "What are my gym days?", owner)).toList() }.filterIsInstance<AgentEvent.Done>().last().text
+        assertTrue("Mondays and Fridays" in reply && "Tuesdays" !in reply, reply)
+        // Through the model (a memory the owner didn't ask CLU to keep), the prompt has only the updated text.
+        core.memories.save(m.copy(content = "Gym days: Mondays and Fridays.", source = MemorySource.OWNER_SUPPLIED))
         ask("What are my gym days?")
         assertTrue(engine.lastSystem.contains("Mondays and Fridays") && !engine.lastSystem.contains("Tuesdays"))
         core.memories.delete(m.id)

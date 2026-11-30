@@ -200,8 +200,12 @@ object ResearchPolicy {
 
     private val EMBEDDED = Regex("(?i)^(?:who|what|which|where|when)\\s+(.+?)\\s+(?:is|are|was|were)$")
 
-    /** A lower-case leading article before a lower-case word ("the history of …"; "The Beatles" keeps its name). */
-    private val ARTICLE = Regex("^(?:the|a|an)\\s+(?=\\p{Ll})")
+    /**
+     * A lower-case leading article ("the history of …", "the Qwen model family" → "Qwen model family"); a capitalised
+     * one is part of a name ("The Beatles"). Search providers match every word, and "the" before a name narrowed
+     * the first query of "Research the Qwen model family" for nothing.
+     */
+    private val ARTICLE = Regex("^(?:the|a|an)\\s+")
 
     /** The distinctive part of a current-information query that results must mention: its names (or null: any result can be relevant). */
     fun keySubject(query: String): String? {

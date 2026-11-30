@@ -117,6 +117,10 @@ class ToolExecutor(
     private val db = store.db
 
     fun has(name: String) = registry[name] != null
+    /** Every registered tool (enabled or not), in registration order. */
+    fun all(): List<Tool> = registry.all()
+    /** Why [persona] may not use [t], or null when it may. */
+    fun refusalFor(persona: ActivePersona, t: Tool): String? = personaAllows(persona, t)
     /** A tool's description without the final period ("Delete an event from the calendar"), for confirmation questions. */
     fun describe(name: String) = registry[name]?.description?.trimEnd('.', ' ') ?: name
     fun tool(name: String): Tool? = registry[name]

@@ -33,7 +33,14 @@ class PipelineCostBench {
         val qs = listOf("Tell me the names of all the Primarchs and their Legions.", "From Warhammer 40K.", "What about the rest?",
             "What is the latest stable release of Ollama for Windows?",
             "My laptop has 32 GB of RAM. Windows uses 7 GB, Chrome uses 9 GB and CLU uses 3 GB. If I reserve 25% of the remaining memory for other apps, how much memory is left? Show the calculation in GB.",
-            "Summarise the benefits of walking in exactly three bullet points.", "Give me exactly four points on why sleep matters, numbered 1 to 4.", "Who wrote Pride and Prejudice?")
+            "Summarise the benefits of walking in exactly three bullet points.", "Give me exactly four points on why sleep matters, numbered 1 to 4.", "Who wrote Pride and Prejudice?",
+            // the capability benchmark (0.15.3): none of these may plan or search
+            "There are three boxes. All labels are wrong. You may take one fruit from one box. How can you label all boxes correctly?",
+            "This statement is false. Is the statement true or false? Explain your reasoning.",
+            "A jacket costs 80 dollars. It is discounted by 25%, then the sale price is increased by 25%. What is the final price?",
+            "Write a Python function that finds duplicate files in a folder.", "Now make it skip empty files.",
+            "Debug this Python function: def average(nums): return sum(nums) / len(nums). It crashes on an empty list.",
+            "Help me plan a two-week project to build a personal website.", "What can you do? What are your capabilities and limitations?")
         File(out).printWriter().use { w ->
             for (q in qs) {
                 calls.clear(); val t0 = System.nanoTime()
@@ -41,7 +48,7 @@ class PipelineCostBench {
                 val ms = (System.nanoTime() - t0) / 1e6
                 val tools = ev.filterIsInstance<AgentEvent.ToolStarted>().map { it.tool }
                 val reply = ev.filterIsInstance<AgentEvent.Done>().lastOrNull()?.text.orEmpty().replace("\n", " ").take(90).replace("\"", "'")
-                w.println("{\"q\":\"${q.take(50)}\",\"ms\":${ms.toLong()},\"calls\":${calls.size},\"structured\":${calls.count { it.kind == "structured" }},\"prompt\":${calls.sumOf { it.prompt }},\"fresh\":${calls.sumOf { it.fresh }},\"prefillMs\":${calls.sumOf { it.promptMs }.toLong()},\"genMs\":${calls.sumOf { it.genMs }.toLong()},\"tools\":\"${tools.joinToString()}\",\"reply\":\"$reply\"}")
+                w.println("{\"q\":\"${q.take(50)}\",\"intent\":\"${core.agent.lastIntent?.intent?.name ?: ""}\",\"ms\":${ms.toLong()},\"calls\":${calls.size},\"structured\":${calls.count { it.kind == "structured" }},\"prompt\":${calls.sumOf { it.prompt }},\"fresh\":${calls.sumOf { it.fresh }},\"prefillMs\":${calls.sumOf { it.promptMs }.toLong()},\"genMs\":${calls.sumOf { it.genMs }.toLong()},\"tools\":\"${tools.joinToString()}\",\"reply\":\"$reply\"}")
             }
         }
         real.release()

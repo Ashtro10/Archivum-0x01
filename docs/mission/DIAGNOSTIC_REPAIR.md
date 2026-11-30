@@ -204,3 +204,71 @@ Reported: after installing 0.15.1, CLU stopped at start (code 3): the database "
   or corrupt, is called damage. Test: `MemoryReliabilityTest.aDatabaseThatCantBeOpenedReadOnlyIsNotCalledDamagedAndKeepsItsNewestData`
   (a real `-wal` left by a connection that never closed; the read-only open made to fail as on the PC).
 * Not verified on Windows itself.
+
+# 0.15.3 — capability benchmark: routing and inference
+
+Reported from the owner's Windows run of 0.15.2: the self-reference paradox reached a contradictory conclusion; the
+three-box puzzle gave no usable answer; a percentage problem had the right number and a wrong explanation; an
+explicitly saved memory timed out in a new conversation; follow-ups got unrelated answers; "Python duplicate-file
+implementation" → "couldn't find duplicate file search" and the average-function debugging → "couldn't find average
+function definition"; Qwen research → `search_empty`; project planning and other reasoning requests failed or timed
+out; the weather lookup worked; the self-assessment invented capabilities and limitations.
+
+The raw report (per-turn routes and timings) was not available in this session: the causes below were reproduced
+with the production agent on the PC code path (a grammar-capable engine, so the planner is live) and, for model
+calls, on real llama.cpp with the tiny random-weights test model. **None of this is verified with the owner's model on
+Windows yet.** No new features, no UI changes (the only UI text changed is the check count in Tools → Conversation
+checks).
+
+## Causes found
+
+| # | Cause (reproduced) | Fix |
+|---|---|---|
+| 6, 8 | Every message not shaped like a question went to the **model planner** first. Its action words include "write", "file", "plan", "make", "create", so "Write a Python function that finds duplicate files", "Debug this function…", "Help me plan a project…" and the logic puzzle each cost 1–3 planner calls; the planner turned the coding requests into lookups ("I couldn't find duplicate file search") and the puzzle and the jacket-percentage problem into web searches. | `RequestIntent` (code, no model call) classifies every message first: coding, reasoning (maths and logic), planning/writing, research, memory, device action, self-assessment, factual, conversation. Coding, reasoning and planning never reach the planner, task splitter, tool commands or automatic research; a web.search the model proposes for them is refused ("answer it yourself"); the calculator stays available for maths. Device actions keep the planner exactly as before. Each intent adds its own short instruction to the turn (code in a fenced block; numbered steps, an "Answer:" line that agrees with them and saying so when the steps show a contradiction; a concrete plan without claiming anything was scheduled). |
+| 1, 2 | Same routing: the puzzle went to search; the paradox had no instruction to reconcile its conclusion with its steps. | Reasoning intent: no lookup; the instruction above. Answer quality still depends on the model — check 16/17 on the PC. |
+| 3 | `WordMath` didn't recognise "What is the final price?" (no calculation cue), "discounted" and "rises" (verbs), or "costs 80 dollars" as the starting amount; "what percentage of A is B", "B out of A as a percentage" and "P% of a number is B" were never solved by code, so the model explained them. | Those cues, verbs and forms are solved by code with every step shown (80 → −20 → 60 → +15 → 75 dollars; 40/250 = 16 %; 45 ÷ 0.3 = 150). The model is only used when code can't place every number; `WordMath.check` still re-computes the equations it writes. |
+| 4 | The memory was stored and retrieved (0.15.1 test), but answering needed a full model call over the whole prompt in a new conversation; on the CPU that ran into the 120 s first-token limit. | A question that clearly matches **one** memory the owner explicitly asked CLU to keep (source: owner instruction; all, or all but one of three or more, of the question's content words) is answered by quoting it from storage, without the model. Anything less certain goes to the model with the retrieved memories, as before. |
+| 5 | A coding or reasoning question right after a weather, hazard or research answer could be bound to that topic (pronouns like "it"); a follow-up of code ("Now make it skip empty files") contains "make" and went to the planner. | Coding/reasoning/planning requests are never bound to an earlier tool topic (pending questions are still answered). Their topics are stored as `coding`/`reasoning`/`planning`, which are never researched; a short follow-up that refers back inherits the intent (unless it asks for a device action). |
+| 7 | Not reproducible without the owner's turn data. In the keyless providers, the first query of "Research the Qwen model family" was `the Qwen model family` (a lower-case article before a name was kept); the research request also paid for a planner call. | Leading lower-case articles are dropped from search queries; explicit research requests skip the planner (unless they also ask for an action). If `search_empty` remains, the report's route now shows the queries tried and the stage timings show which provider answered. |
+| 8 | A generation with only hidden reasoning, an immediate stop or only markup was reported as an error and not retried. | It is a failed generation: asked again **once** for a direct answer ("[Retry] … start with the answer itself"), then reported with its measured cause as before. Recorded as `empty_retries` on the reply. The engine's own reasoning-overflow retry and the 2 max-token continuations are unchanged (all bounded). |
+| 8 | Code, worked solutions and plans hit the 400-token limit and needed continuations (each a further call). | Self-contained answers get 1024 tokens in one generation when the context has room (≥ 4096 tokens; below that the history would be pushed out — measured with the 2k test model). |
+| 10 | "What can you do?" was answered by the model from its general knowledge. | Generated from the tool registry and the `tool_runs` history, no model call: *available and tested here* (≥ 1 successful run), *available but untested here*, *available but failing so far* (with the last error), *unavailable* (turned off, persona or network policy, with the reason), and *planned but not implemented* — CLU has no list of planned features, so it says so instead of naming any. |
+
+Not changed: CLU has one local model; there is no separate coding model to route to. Coding requests go to the
+configured model with the coding instruction.
+
+## Measured here (real llama.cpp, tiny random-weights model; `PipelineCostBench`)
+
+| Request | Intent | Model calls | Planner calls | Tools |
+|---|---|---|---|---|
+| Three-box puzzle, paradox | reasoning | 1 | 0 | none |
+| Jacket 25 % / 25 % | reasoning | 0 (code) | 0 | none |
+| Duplicate files, "now make it skip empty files", average debugging | coding | 1 | 0 | none |
+| Two-week website plan | planning | 1 | 0 | none |
+| "What can you do?" | self-assessment | 0 | 0 | none |
+
+With the bench's own 48-token limit (small context) these become 3 calls each (2 bounded continuations); with the
+PC's 40k context the 1024-token budget applies. Before: 2–3 calls including 1 planner call, and searches for the
+puzzle, the percentage problem and the debugging request. Answer quality can't be judged with this model.
+
+## Diagnostic suite: checks 16–26 (the benchmark)
+
+Run on the PC: Tools → Conversation checks → Run checks (all 26), or `POST /v1/diagnostics/conversation` with
+`{"only":[16,17,18,19,20,21,22,23,24,25,26]}`. Each turn reports the final answer, pass/fail with the reason, the
+intent and route, tools, model calls (planning calls separately), first visible text, the engine's first token, and
+the total time.
+
+16 three-box puzzle · 17 paradox · 18 percentage · 19 memory (storage row, then a new conversation) · 20 follow-ups
+after a weather answer (code, then "now make it handle negative numbers and zero") · 21 duplicate files · 22 average
+debugging · 23 Qwen research · 24 weather · 25 project planning · 26 self-assessment. Memory after a restart: restart
+CLU and ask "What is my diagnostic test preference?" in a new chat after running check 10 — or check 19's question
+"What is my benchmark editor?" after saving it yourself; the restart path is covered by `CapabilityBenchmarkTest`.
+
+## Tests
+
+`CapabilityBenchmarkTest` (intent table; coding, logic, percentages and planning without planner or search; a model's
+search proposal refused for code; follow-ups after a weather answer; memory storage row → new conversation → restart;
+the Qwen query; the self-assessment against the registry; the empty-generation retry; checks 16–26 grading good and
+bad answers). Changed expectations, on purpose: `ContextMemoryTest.deletedAndUpdatedMemoriesAreRespected` (the
+owner-kept memory is now quoted from storage; the model path is checked with a memory the owner didn't ask to keep),
+`DiagnosticFollowUpTest.anEmptyReplyAlwaysSaysWhy` (one retry before the error).

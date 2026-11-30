@@ -91,6 +91,9 @@ class Turn internal constructor(val origin: TurnOrigin, val signal: CancelSignal
     internal var resolved: Resolved? = null
     internal var topicOut: Topic? = null
     internal var pendingOut: Pending? = null
+    /** What kind of request this is (RequestIntent.kt): decides planner, search and tool use before anything runs. */
+    internal var intent: IntentDecision? = null
+    internal var intentFor: String? = null
     /** Notes for the model about this turn only (a clarified question), added to its [Context] block. */
     internal val notes = mutableListOf<String>()
     /** The searches a research ran when it found nothing relevant (for an explanation that says what was tried). */
@@ -150,6 +153,13 @@ private const val HAZARD_FRESH_MS = 30 * 60_000L
 
 /** Correction attempts for a research answer that didn't hold up (each costs one more generation). */
 private const val MAX_REPAIRS = 1
+/** Question words that say nothing about which memory is meant. */
+private val MEMORY_STOP = setOf("what", "which", "who", "whom", "when", "where", "why", "how", "is", "are", "was", "were", "my", "mine", "the", "did", "does",
+    "you", "your", "remember", "recall", "tell", "told", "know", "about", "me", "again", "please", "clu", "still", "can", "could", "that", "this", "say", "said")
+/** A generation with no answer text is asked again at most this many times (then reported as an error with its cause). */
+private const val MAX_EMPTY_RETRIES = 1
+/** Room for code, worked solutions and plans in one generation (tokens). */
+private const val SELF_CONTAINED_MAX_TOKENS = 1024
 
 /** How a quoted result is introduced, so it is never mistaken for Clu's own explanation. */
 internal const val EXTRACT_PREFIX = "From what I found: "
@@ -384,6 +394,10 @@ class CluAgent(
     val trace = RequestTrace()
 
     /** The routes the most recent request took (Diagnostics → conversation checks). */
+    /** The intent of the latest request (for diagnostics and the turn report); the route trace itself is unchanged. */
+    @Volatile var lastIntent: IntentDecision? = null
+        private set
+
     fun lastRoute(): List<String> = trace.recent().maxByOrNull { it.id }?.events?.filter { it.name == TurnEvent.ROUTE || it.name == TurnEvent.LLM_CALL }
         ?.map { "${it.name.lowercase()}: ${it.detail}" }.orEmpty()
 
@@ -479,6 +493,7 @@ class CluAgent(
             emit(AgentEvent.Error("There was nothing to answer: the message was empty.", kind = "input"))
             return
         }
+        lastIntent = null
         val persona = personas.active()
         val userMsg = conversations.addMessage(req.conversationId, Role.USER, req.text,
             MessageMeta(attachments = req.attachments, speaker = req.actor.personId ?: (if (req.actor.role == PersonRole.OWNER) "" else "unknown"), personaId = persona.id))
@@ -512,7 +527,7 @@ class CluAgent(
         val recent = conversations.messages(req.conversationId).takeLast(12).dropLast(1).map { it.meta.interpreted?.takeIf { s -> s.isNotBlank() } ?: it.content }
         val topic = context?.get(req.conversationId)?.topic
         // A general chat topic ("Hello, Clue") is not a name; researched subjects and entities are.
-        val fromTopic = if (topic != null && topic.kind != "general") listOfNotNull(topic.subject) + topic.entities else topic?.entities.orEmpty()
+        val fromTopic = if (topic != null && topic.kind !in FollowUpResolver.CHAT) listOfNotNull(topic.subject) + topic.entities else topic?.entities.orEmpty()
         return (req.vocabulary + fromTopic + recent.flatMap { ProperNouns.namesIn(it) }).mapNotNull { ProperNouns.clean(it) }.filter { it.contains(' ') || it.length >= 4 }.distinct()
     }
 
@@ -612,7 +627,19 @@ class CluAgent(
                 finish(req, turn, r.spoken ?: r.summary, baseMeta.copy(source = "tool", tools = listOf(ai.clu.core.capability.CapabilityCommand.TOOL)), emit)
                 return
             }
+        // 3c'. INTENT: what kind of request this is, decided by code before the planner, search or tools see it.
+        val intent = RequestIntent.classify(text, state.topic?.takeIf { FollowUpResolver.topicUsable(state, now()) }?.kind)
+        turn.intent = intent; turn.intentFor = text; lastIntent = intent
+        // "What can you do? What are your limitations?": from the tool registry and its run history, never from the model.
+        if (intent.intent == Intent.SELF_ASSESSMENT && persona.isClu) {
+            finish(req, turn, capabilityReport(persona), baseMeta.copy(source = "template", tools = listOf("capability.registry")), emit); return
+        }
         if (tryRecall(text)) return
+        // "What is my favourite editor?": what the owner explicitly asked CLU to remember, quoted from storage.
+        if (owner && intent.intent == Intent.MEMORY && IntentRouter.route(text) == null) rememberedAnswer(text, persona)?.let { a ->
+            trace.record(turn.trace, TurnEvent.ROUTE, "memory answer (${a.second})")
+            finish(req, turn, a.first, baseMeta.copy(source = "template", tools = listOf("memory.search")), emit); return
+        }
         // A clarification of the previous question ("From Warhammer 40K."): that question again, about the domain named,
         // routed like a new question (so it is researched with the domain), with the model told the last answer was off.
         if (persona.isClu && context != null) Continuation.clarified(text, previousExchange(req.conversationId, text).first)?.let { q ->
@@ -630,7 +657,10 @@ class CluAgent(
             generateReply(req, turn, persona, ctx, baseMeta, emit, preToolResult = null); return
         }
         val command = IntentRouter.route(text)?.let { it.tool != "web.search" && tools.has(it.tool) } == true
-        val resolved = if (persona.isClu && context != null) FollowUpResolver.resolve(text, state, req.viaVoice, now(), command) else Resolved(Resolution.Standalone(text), text)
+        // Code, a puzzle or a plan is its own request: never bound to an earlier search, weather or tool topic (measured:
+        // follow-ups were answered with the previous subject's search results). Pending questions are still answered.
+        val resolved = if (persona.isClu && context != null) FollowUpResolver.resolve(text, state, req.viaVoice, now(), command || intent.selfContained)
+            else Resolved(Resolution.Standalone(text), text)
         turn.resolved = resolved
         resolved.corrected?.let { c ->
             diag?.i("agent", "speech re-interpreted from the conversation (raw transcript kept)")
@@ -655,6 +685,9 @@ class CluAgent(
         // with the tools there are; a goal with several steps or an action is carried out with durable state (GoalEngine).
         // Only an instruction may change anything: when the owner is thinking aloud, phrases below never trigger actions.
         var understood: Understanding? = null
+        val intent = turn.intent?.takeIf { text == req.text.trim() && turn.intentFor == text }
+            ?: RequestIntent.classify(text, state.topic?.takeIf { FollowUpResolver.topicUsable(state, now()) }?.kind).also { turn.intent = it; turn.intentFor = text; lastIntent = it }
+        RequestIntent.note(intent)?.let { if (it !in turn.notes) turn.notes += it }
         // 3c-. A calculation from numbers the message states: worked out by code (every step shown), never looked up.
         if (persona.isClu && WordMath.isCalculation(text)) {
             WordMath.solve(text)?.let { s ->
@@ -666,7 +699,10 @@ class CluAgent(
         }
         // An explicit "remember that …" is saved directly (step 4), without model calls first.
         val explicitRemember = IntentRouter.route(text)?.tool == "memory.remember"
-        if (persona.isClu && req.actor.role == PersonRole.OWNER && goals != null && !explicitRemember && (GoalEngine.needsPlanner(text) || TaskPlanner.isResume(text))) {
+        // The model planner only reads requests that may ask for an action: never code, maths, logic or plans to write
+        // (measured: each was turned into a lookup or a search, and cost 1–3 model calls before the answer started).
+        if (persona.isClu && req.actor.role == PersonRole.OWNER && goals != null && !explicitRemember && intent.mayPlan &&
+            (GoalEngine.needsPlanner(text) || TaskPlanner.isResume(text))) {
             if (TaskPlanner.isResume(text)) goals.resumable(req.conversationId)?.let { g ->
                 val engine = runCatching { inference.select() }.getOrNull()
                 runGoal(req, turn, persona, ctx, baseMeta, emit, g, engine, engine?.let { planFrame(req, persona, it) }); return }
@@ -699,7 +735,7 @@ class CluAgent(
         }
         val mayAct = understood == null || understood.kind == MessageKind.INSTRUCTION
         // 3c. Multi-step requests: a short plan run step by step with real results; "continue the task" resumes a recent one.
-        if (persona.isClu && req.actor.role == PersonRole.OWNER && mayAct) {
+        if (persona.isClu && req.actor.role == PersonRole.OWNER && mayAct && !intent.selfContained) {
             if (TaskPlanner.isResume(text)) {
                 val state = tasks[req.conversationId]?.takeIf { now() - it.createdAt < TASK_RESUME_MS && it.unfinished.isNotEmpty() }
                 if (state == null) { finish(req, turn, "I don't have a recent unfinished task in this conversation to continue, so I won't guess. Tell me what to do.",
@@ -711,7 +747,7 @@ class CluAgent(
         }
 
         // 4. Deterministic routing of explicit commands (lookups only, when the message was understood not to ask for an action).
-        val routed = IntentRouter.route(text)?.takeIf { mayAct || it.tool in GoalEngine.READ_ONLY }
+        val routed = IntentRouter.route(text)?.takeIf { mayAct || it.tool in GoalEngine.READ_ONLY }?.takeIf { !intent.selfContained || it.tool == "calc" }
         // "Search for cyclones near Chennai": a current hazard goes to the official source, not to web search.
         if (routed?.tool == "web.search" && persona.isClu) HazardPolicy.detect(routed.args.str("query") ?: text)?.let { need ->
             answerHazard(req, turn, baseMeta, emit, need, text, state); return }
@@ -754,10 +790,11 @@ class CluAgent(
         // 5. The agent controller decides whether to research before answering (AgentController.kt): current information,
         // people, characters and named subjects, and follow-ups about them are researched without being asked to; other
         // factual questions are answered from knowledge and researched only if the model can't answer; conversation isn't.
-        val researchable = persona.isClu && settings.string(Settings.SEARCH_AUTO) == "auto" && tools.has("web.search") && tools.isEnabled("web.search")
+        // Code, maths, logic and plans need nothing from the web: everything is in the message and the conversation.
+        val researchable = persona.isClu && !intent.selfContained && settings.string(Settings.SEARCH_AUTO) == "auto" && tools.has("web.search") && tools.isEnabled("web.search")
         // 5a. Current natural hazards and the weather: official or meteorological sources, not an encyclopedia.
         if (researchable) HazardPolicy.detect(text)?.let { need -> answerHazard(req, turn, baseMeta, emit, need, text, state); return }
-        val topic = state.topic?.takeIf { FollowUpResolver.topicUsable(state, now()) && it.kind != "general" }
+        val topic = state.topic?.takeIf { FollowUpResolver.topicUsable(state, now()) && it.kind !in FollowUpResolver.CHAT }
         val decision = if (researchable) ResearchPolicy.decide(text, now(), topic?.subject) else ResearchPolicy.Decision(ResearchPolicy.Kind.NONE)
         if (decision.kind == ResearchPolicy.Kind.RESEARCH) {
             diag?.d("agent", "research: ${decision.reason}")
@@ -767,7 +804,7 @@ class CluAgent(
 
         // 6. Model-driven reply (may propose tool calls, validated by the controller). A real question becomes the topic.
         if (ResearchPolicy.contentWords(text).size >= 2 || (text.endsWith("?") && ResearchPolicy.contentWords(text).isNotEmpty()))
-            turn.topicOut = Topic(text, kind = "general", subject = (decision.subject ?: ResearchPolicy.decide(text, now()).subject
+            turn.topicOut = Topic(text, kind = intent.intent.topicKind ?: "general", subject = (decision.subject ?: ResearchPolicy.decide(text, now()).subject
                 ?: ResearchPolicy.subjectOf(ResearchPolicy.focus(ai.clu.core.search.SearchTrigger.clean(text))))?.take(80))
         generateReply(req, turn, persona, ctx, baseMeta, emit, preToolResult = null,
             verify = decision.takeIf { it.kind == ResearchPolicy.Kind.VERIFY_IF_UNSURE })
@@ -1146,7 +1183,12 @@ class CluAgent(
             depth = ai.clu.core.persona.AnswerDepth.of(req.text).takeUnless { it == ai.clu.core.persona.AnswerDepth.Depth.EXPLAIN && settings.string(Settings.RESPONSE_LENGTH) == "brief" },
             turnNotes = turnNotes(req, turn, emit))
         val params = GenerationParams.from(settings, prefs, false).copy(stop = listOf("</tool>"),
-            reserveThreads = if (req.spokenOnDevice) SPEECH_RESERVED_THREADS else 0)
+            reserveThreads = if (req.spokenOnDevice) SPEECH_RESERVED_THREADS else 0).let { p ->
+                // Code, worked solutions and plans are longer than chat: room for them in one generation instead of continuations.
+                // Only where the context has room: reserving it in a small one would push the conversation out of the prompt
+                // (measured with a 2k-token test model: the follow-up "now make it skip empty files" lost the code it referred to).
+                if (turn.intent?.selfContained == true && !req.viaVoice && engine.contextSize().let { it <= 0 || it >= 4 * SELF_CONTAINED_MAX_TOKENS })
+                    p.copy(maxTokens = maxOf(p.maxTokens, SELF_CONTAINED_MAX_TOKENS)) else p }
         val history = conversations.messages(req.conversationId).filter { it.role == Role.USER || it.role == Role.ASSISTANT }.dropLast(1)
         val usedTools = baseMeta.tools.toMutableList()
         var usedNetwork = preToolResult?.second?.usedNetwork == true
@@ -1178,6 +1220,7 @@ class CluAgent(
         // A research answer whose opening doesn't hold up gets one correction attempt before Clu falls back to quoting
         // the best result (clearly attributed); repairs and quotes are recorded in the reply's stats.
         var repairs = 0
+        var emptyRetries = 0
         var extractive = false
         // After a search that failed or found nothing, the reply must say so; if its opening doesn't, Clu says it plainly.
         val honestyFallback: String? = if (preToolResult?.first == "web.search" && !preToolResult.second.success) when {
@@ -1284,6 +1327,9 @@ class CluAgent(
                 actionsRun += call.name + call.args.toString()
                 // Web text is untrusted: once it is in this turn, the model may search again (bounded) but not act.
                 val refusal = when {
+                    // Code, maths, logic and plans are answered from the message: no searching or tools (the calculator excepted).
+                    turn.intent?.selfContained == true && call.name != "calc" ->
+                        "Not run: this is a ${turn.intent?.intent?.name?.lowercase()} request. Answer it yourself from the message and the conversation, without tools or searching."
                     action is AgentAction.Rejected -> "Not run: ${action.reason}. Correct the call, or answer without it."
                     webRead && call.name != "web.search" ->
                         "Not run: actions can't be started after reading web content in the same reply. Tell the owner what you would do; they can ask for it directly."
@@ -1412,6 +1458,18 @@ class CluAgent(
             // A conversational answer: no citation markers or "according to …" (the sources stay on the message's cards).
             if (sources.isNotEmpty() || preToolResult?.first == "web.search") finalText = AnswerStyle.withoutSourceTalk(Citations.clean(finalText, sources.size, spoken = true))
             if (!ungrounded) note?.let { finalText = "$it $finalText" }
+            // A generation that produced no answer text (hidden reasoning only, an immediate stop, or only markup) is a
+            // failed generation, not a reply: asked again once, for a direct and simpler answer. Never more than once.
+            if (finalText.isBlank() && shown == 0 && emptyRetries < MAX_EMPTY_RETRIES && !turn.signal.isCancelled && sources.isEmpty() && honestyFallback == null) {
+                emptyRetries++
+                val why = if (turn.reasoned || stats.stopReason == "reasoning") "only hidden reasoning and no answer" else "no answer text"
+                diag?.w("agent", "empty generation ($why, stop=${stats.stopReason}); asking once more for a direct answer")
+                trace.record(turn.trace, TurnEvent.ROUTE, "retry after empty generation ($why)")
+                extra += ChatMessage("user", "[Retry] Your previous attempt produced $why. Answer my request now in plain text: start with the answer itself, " +
+                    "keep any working short, and don't think out loud.")
+                emit(AgentEvent.Status("Retrying…"))
+                continue
+            }
             if (prefix != null) finalText = (prefix + "\n\n" + finalText).trim()
             break
         }
@@ -1452,6 +1510,7 @@ class CluAgent(
                 + prefill
                 + (if (groundingFallback) mapOf("grounding_fallback" to 1.0) else emptyMap())
                 + (if (repairs > 0) mapOf("answer_repairs" to repairs.toDouble()) else emptyMap())
+                + (if (emptyRetries > 0) mapOf("empty_retries" to emptyRetries.toDouble()) else emptyMap())
                 + (if (extractive) mapOf("answer_extractive" to 1.0) else emptyMap())
                 + (if (usedNetwork) mapOf("network" to 1.0) else emptyMap()))
         val msg = finish(req, turn, finalText, meta, emit, alreadyStreamed = true)
@@ -1705,6 +1764,63 @@ class CluAgent(
 
     private fun standingInstructions(persona: ActivePersona): List<String> = if (!persona.isClu || !settings.bool(Settings.MEMORY_ENABLED)) emptyList()
         else memories.list(CLU_SCOPE, MemoryCategory.INSTRUCTION, limit = 12).sortedBy { it.updatedAt }.map { it.bodyForPrompt().take(300) }
+
+    /**
+     * The answer to "what can you do / what are your limitations?", generated from what is actually registered on this
+     * device and what has actually run here (the tool_runs table), never from the model (measured: the model's
+     * self-description invented capabilities and limitations). Every line names the tool it comes from.
+     */
+    internal fun capabilityReport(persona: ActivePersona): String {
+        val runs = runCatching { tools.reliability() }.getOrDefault(emptyList()).associateBy { it.tool }
+        fun desc(t: ai.clu.core.tools.Tool) = t.description.trim().substringBefore("\n").let { d -> d.substringBefore(". ").trimEnd('.').let { if (it.length > 90) it.take(87) + "…" else it } }
+        val tested = mutableListOf<String>(); val untested = mutableListOf<String>(); val failing = mutableListOf<String>(); val unavailable = mutableListOf<String>()
+        for (t in tools.all()) {
+            val blocked = when {
+                !tools.isEnabled(t.name) -> "turned off in Settings → Tools"
+                else -> tools.refusalFor(persona, t) ?: t.network?.let { network.check(it) }
+            }
+            val r = runs[t.name]
+            when {
+                blocked != null -> unavailable += "• ${t.name}: ${desc(t)} (unavailable: ${blocked.trimEnd('.')})"
+                r != null && r.runs > r.failures -> tested += "• ${t.name}: ${desc(t)} (${r.runs - r.failures} successful run${if (r.runs - r.failures == 1L) "" else "s"} here" +
+                    (if (r.failures > 0) ", ${r.failures} failed" else "") + ")"
+                r != null -> failing += "• ${t.name}: ${desc(t)} (every run here failed so far, ${r.runs} in all; last error: ${r.lastError?.take(80) ?: "not recorded"})"
+                else -> untested += "• ${t.name}: ${desc(t)}"
+            }
+        }
+        val model = inference.unavailableReason()?.let { "My language model is not available right now (${it.lineSequence().first().take(120)}), so conversation, writing, " +
+            "code and reasoning are unavailable until it loads." }
+            ?: "Conversation, explanations, writing, code, maths and logic are done by my local language model; they are not tools, so they have no run history here."
+        return buildString {
+            append("This comes from my tool registry on this device (${tools.all().size} tools) and their run history here. Nothing in it is guessed.\n\n")
+            append("Available and tested here (at least one successful run):\n").append(tested.ifEmpty { listOf("• none yet") }.joinToString("\n")).append("\n\n")
+            append("Available but untested here (never run on this device):\n").append(untested.ifEmpty { listOf("• none") }.joinToString("\n"))
+            if (failing.isNotEmpty()) append("\n\nAvailable but not working in its runs so far:\n").append(failing.joinToString("\n"))
+            append("\n\nUnavailable right now:\n").append(unavailable.ifEmpty { listOf("• none") }.joinToString("\n")).append("\n\n")
+            append("Planned but not implemented: I have no record of planned features, so I won't name any.\n\n")
+            append(model)
+        }
+    }
+
+    /**
+     * "What is my favourite editor?" answered from what the owner explicitly asked CLU to remember (source
+     * OWNER_INSTRUCTION), quoted as stored, when one memory clearly matches the question's words; null otherwise (the
+     * model then answers with the retrieved memories, as before). No model call, so it can't time out.
+     */
+    internal fun rememberedAnswer(text: String, persona: ActivePersona): Pair<String, String>? {
+        if (!settings.bool(Settings.MEMORY_ENABLED) || !settings.bool(Settings.MEMORY_RETRIEVAL)) return null
+        val asked = MEMORY_STOP.let { stop -> Regex("[\\p{L}\\p{N}]+").findAll(text.lowercase()).map { it.value }.filter { it.length >= 3 && it !in stop }.distinct().toList() }
+        if (asked.isEmpty()) return null
+        fun stem(w: String) = w.removeSuffix("s").removeSuffix("e").take(6)
+        val scored = runCatching { memories.rank(text, persona.readableScopes, 8) }.getOrDefault(emptyList())
+            .map { it.memory }.filter { !it.deleted && it.mergedInto == null && it.source == ai.clu.core.memory.MemorySource.OWNER_INSTRUCTION && it.category != MemoryCategory.INSTRUCTION }
+            .map { m -> val have = Regex("[\\p{L}\\p{N}]+").findAll(m.content.lowercase()).map { stem(it.value) }.toSet(); m to asked.count { stem(it) in have } }
+            .filter { (_, hits) -> hits == asked.size || (asked.size >= 3 && hits >= asked.size - 1) }
+            .sortedByDescending { it.second }
+        if (scored.isEmpty() || (scored.size > 1 && scored[0].second == scored[1].second)) return null
+        val m = scored[0].first
+        return "You asked me to remember: \u201c${m.content.trim().trimEnd('.')}.\u201d" to "memory ${m.id}"
+    }
 
     private fun toolsFor(persona: ActivePersona, text: String) = tools.available(persona).filter { t ->
         t.network == null || network.check(t.network!!) == null

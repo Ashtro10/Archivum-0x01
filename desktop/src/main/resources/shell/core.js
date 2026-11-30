@@ -606,7 +606,7 @@
     w.append(wr);
     // conversation checks: the 15-case diagnostic suite, run with the loaded model (ConversationDiagnostics)
     const dg = card("Conversation checks"); dg.classList.add("wide");
-    dg.append(note("Runs 15 checks (knowledge, follow-ups, search, arithmetic, formatting, memory, context, failures) through CLU with the loaded model, and grades what the answers say. Takes several minutes on a laptop; its test conversations are deleted afterwards."));
+    dg.append(note("Runs 26 checks (knowledge, follow-ups, search, arithmetic, logic, coding, planning, formatting, memory, context, failures, self-assessment) through CLU with the loaded model, and grades what the answers say. Takes several minutes on a laptop; its test conversations are deleted afterwards."));
     const dgOut = el("div", "cmdlist"); const dgRow = el("div", "wrow"); let dgMd = "";
     const dgShow = (r) => {
       if (!r) return; if (r.error) { dgOut.textContent = "The checks failed: " + r.error; return; }

@@ -19,7 +19,7 @@ data class Topic(
     val question: String,
     val subject: String? = null,
     val entities: List<String> = emptyList(),
-    /** general | entity | current | hazard | weather | memory (the owner's own archive) */
+    /** general | coding | reasoning | planning | entity | current | hazard | weather | memory (the owner's own archive) */
     val kind: String = "general",
     /** Clu could not answer yet (it deferred, the search failed, or an error happened): "look it up" refers to this. */
     val answered: Boolean = true,
@@ -113,7 +113,9 @@ data class Resolved(val resolution: Resolution, val heard: String, val corrected
  */
 object FollowUpResolver {
     /** Topics never looked up on the web: ordinary chat, and the owner's own memories (private people and events). */
-    private val PRIVATE = setOf("general", "memory")
+    /** Conversation the model answered itself (no research behind it): ordinary chat, code, maths and logic, plans. */
+    val CHAT = setOf("general", "coding", "reasoning", "planning")
+    private val PRIVATE = CHAT + "memory"
     const val TOPIC_TURNS = 6
     const val TOPIC_MS = 60 * 60_000L
     private const val PENDING_TURNS = 2
@@ -317,12 +319,12 @@ object ContextualCorrection {
         // Only a specific subject (a name, a storm, a place) is distinctive enough to re-hear words against; ordinary
         // chat ("first question" → "second question") is taken as said.
         val named = topic.entities.any { e -> e.any { it.isUpperCase() } } || Regex("(?<=\\S\\s)\\p{Lu}").containsMatchIn(topic.question)
-        if (topic.kind == "general" && !named) return null
+        if (topic.kind in FollowUpResolver.CHAT && !named) return null
         val tokens = FollowUpResolver.words(text)
         if (tokens.size > 14) return null
         val vocab = FollowUpResolver.words(topic.question + " " + (topic.subject ?: "") + " " + topic.entities.joinToString(" "))
         // In ordinary chat only names are worth re-hearing words against (never "hello" from "Hello, Clue": M8.5).
-        val names = if (topic.kind == "general") (ProperNouns.namesIn(topic.question) + topic.entities).flatMap { FollowUpResolver.words(it) }.toSet() else null
+        val names = if (topic.kind in FollowUpResolver.CHAT) (ProperNouns.namesIn(topic.question) + topic.entities).flatMap { FollowUpResolver.words(it) }.toSet() else null
         val topicTerms = vocab.filter { it.length >= 4 && it !in COMMON && it !in Grounding.FUNCTION && (names == null || it in names) }.distinct()
         if (topicTerms.isEmpty()) return null
         val unknown = tokens.filter { it.length >= 4 && it !in vocab && it !in COMMON && it !in Grounding.FUNCTION }

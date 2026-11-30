@@ -167,8 +167,10 @@ class DiagnosticFollowUpTest {
     }
 
     @Test fun anEmptyReplyAlwaysSaysWhy() {
-        model("")
+        // An empty generation is retried once (bounded), never more; still empty, it is an error with its cause.
+        val e0 = model("", "")
         val ev = say("Explain why the sky is blue.")
+        assertEquals(2, e0.prompts.size, "one retry, no more")
         val err = ev.filterIsInstance<AgentEvent.Error>().single()
         assertContains(err.text, "without writing anything")
         assertContains(ev.filterIsInstance<AgentEvent.Done>().last().meta.error, "ended its reply immediately")

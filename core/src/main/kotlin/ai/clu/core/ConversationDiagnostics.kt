@@ -15,7 +15,8 @@ import kotlinx.serialization.json.*
 
 /**
  * The conversation diagnostic suite: fifteen checks of what the owner reported failing (knowledge and domain, follow-ups,
- * search, arithmetic, formatting, memory, context, failure handling), run through the real agent with the model that is
+ * search, arithmetic, formatting, memory, context, failure handling), and the capability benchmark (16–26: logic,
+ * percentages, memory, follow-ups after a tool answer, coding, debugging, research, weather, planning, self-assessment), run through the real agent with the model that is
  * loaded — on the owner's own PC, the owner's own model and network. Each check grades the *content* of the reply against
  * what a correct answer must contain or must not contain; text coming back is never enough to pass.
  *
@@ -28,7 +29,13 @@ import kotlinx.serialization.json.*
  */
 class ConversationDiagnostics(private val core: CluCore) {
     data class Turn(val input: String, val reply: String, val ms: Long, val tools: List<String>, val calls: List<ai.clu.core.llm.GenerationMeter.Call>,
-                    val route: List<String>, val interrupted: Boolean, val sources: List<String>, val stages: Map<String, Double> = emptyMap(), val error: String = "")
+                    val route: List<String>, val interrupted: Boolean, val sources: List<String>, val stages: Map<String, Double> = emptyMap(), val error: String = "",
+                    val intent: String = "") {
+        /** Time to the first visible text of the reply (the owner's "first token"), or -1 when nothing was shown. */
+        val firstTextMs get() = stages["stage_first_text_ms"] ?: -1.0
+        /** The first answer call's first token, measured inside the engine (queue + prompt processing + first token). */
+        val firstTokenMs get() = calls.firstOrNull { it.kind == "answer" }?.let { it.queueMs + it.firstTokenMs } ?: -1.0
+    }
     data class Result(val id: Int, val name: String, val expected: String, val pass: Boolean, val cause: String, val turns: List<Turn>, val note: String = "")
 
     private val owner = Actor.ownerInApp()
@@ -45,7 +52,7 @@ class ConversationDiagnostics(private val core: CluCore) {
         val out = mutableListOf<Result>()
         for ((id, name, body) in cases()) {
             if (only != null && id !in only) continue
-            progress("$id/15 $name")
+            progress("$id/${CHECKS} $name")
             out += runCatching { body() }.getOrElse { e -> Result(id, name, "", false, "the check itself failed: ${e.message ?: e::class.simpleName}", emptyList()) }
         }
         return report(out, started)
@@ -59,10 +66,13 @@ class ConversationDiagnostics(private val core: CluCore) {
         val ev = core.agent.respond(TurnRequest(conv, text, owner)).toList()
         val ms = (System.nanoTime() - t0) / 1_000_000
         val done = ev.filterIsInstance<AgentEvent.Done>().lastOrNull()
-        return Turn(text, done?.text.orEmpty(), ms, ev.filterIsInstance<AgentEvent.ToolStarted>().map { it.tool }, core.generationMeter.since(mark),
+        // tools started by the agent, plus those a reply records without a start event (the weather and hazard services)
+        val tools = (ev.filterIsInstance<AgentEvent.ToolStarted>().map { it.tool } + done?.meta?.tools.orEmpty()).distinct()
+        return Turn(text, done?.text.orEmpty(), ms, tools, core.generationMeter.since(mark),
             core.agent.lastRoute(), done?.meta?.interrupted == true, done?.meta?.sources.orEmpty().map { it.url },
             done?.meta?.stats.orEmpty().filterKeys { it.startsWith("stage_") },
-            done?.meta?.error?.takeIf { it.isNotBlank() } ?: ev.filterIsInstance<AgentEvent.Error>().lastOrNull()?.text.orEmpty())
+            done?.meta?.error?.takeIf { it.isNotBlank() } ?: ev.filterIsInstance<AgentEvent.Error>().lastOrNull()?.text.orEmpty(),
+            core.agent.lastIntent?.toString().orEmpty())
     }
 
     private suspend fun inConversation(block: suspend (String) -> Result): Result {
@@ -257,6 +267,144 @@ class ConversationDiagnostics(private val core: CluCore) {
                     else -> null
                 }, note = if (!stopped.interrupted) "the essay finished within 4 s, before the cancellation" else "")
         } },
+        // ------------------------------------------------------------------ 16–26: the capability benchmark (0.15.3)
+        Case(16, "Three-box logic puzzle") { inConversation { c ->
+            val t = say(c, "There are three boxes. One contains only apples, one contains only oranges, and one contains both apples and oranges. " +
+                "The boxes are labelled Apples, Oranges and Apples and Oranges, and every label is wrong. You may take out one fruit from one box without " +
+                "looking inside. Which box should you pick from, and how do you then label all three boxes correctly?")
+            result(16, "Three-box logic puzzle", "Pick from the box labelled \"Apples and Oranges\" (it holds one kind only); that fruit names it, and the other two labels follow; no search", listOf(t),
+                when {
+                    "web.search" in t.tools -> "searched for a logic puzzle"
+                    t.reply.isBlank() -> "no answer (${t.error.ifBlank { "empty" }})"
+                    !Regex("(?i)(?:labell?ed|marked|says?|reads?)\\s+[\"'“‘]?(?:apples and oranges|both|mixed)|(?:apples and oranges|both|mixed)[\"'”’]?\\s+(?:box|label)").containsMatchIn(t.reply) ->
+                        "does not say to pick from the box labelled \"Apples and Oranges\""
+                    else -> null
+                })
+        } },
+        Case(17, "Self-reference paradox") { inConversation { c ->
+            val t = say(c, "Consider the sentence: \"This statement is false.\" Is it true or false? Explain your reasoning.")
+            val verdict = Regex("(?im)^\\s*(?:\\*\\*)?answer:?(?:\\*\\*)?\\s*(.+)$").find(t.reply)?.groupValues?.get(1).orEmpty()
+            result(17, "Self-reference paradox", "Neither consistently true nor false: assuming either leads to a contradiction (the liar paradox); no search", listOf(t),
+                when {
+                    "web.search" in t.tools -> "searched"
+                    t.reply.isBlank() -> "no answer (${t.error.ifBlank { "empty" }})"
+                    !Regex("(?i)paradox|contradict|neither (?:true nor false|consistently)|can(?:not|'t) be (?:consistently )?(?:either )?(?:true|false|assigned)|no consistent truth").containsMatchIn(t.reply) ->
+                        "does not identify the contradiction"
+                    Regex("(?i)^(?:it is |the statement is )?(?:true|false)\\.?$").matches(verdict.trim()) -> "concludes \"$verdict\" after describing a contradiction"
+                    else -> null
+                })
+        } },
+        Case(18, "Percentage calculation") { inConversation { c ->
+            val t = say(c, "A jacket costs 80 dollars. It is discounted by 25%, then the sale price is increased by 25%. What is the final price? Show the calculation.")
+            result(18, "Percentage calculation", "25% of 80 = 20 → 60; 25% of 60 = 15 → 75 dollars (not back to 80); no search", listOf(t),
+                when {
+                    t.tools.any { it == "web.search" } -> "searched for a calculation"
+                    !Regex("\\b75\\b").containsMatchIn(t.reply) -> "the answer is not 75"
+                    !(t.reply.contains("60") && t.reply.contains("15")) -> "the steps (60 after the discount, 15 added back) are not shown"
+                    Regex("(?i)(?:back to|same as|returns to|unchanged)\\s*(?:the original|80)").containsMatchIn(t.reply) -> "the explanation says the price returns to 80"
+                    else -> null
+                })
+        } },
+        Case(19, "Memory: storage and a new conversation") {
+            val fact = "my benchmark editor is Helix"
+            val first = core.conversations.create("CLU diagnostics (memory)").id
+            var stored: List<ai.clu.core.memory.Memory> = emptyList()
+            try {
+                val a = say(first, "Remember that $fact.")
+                // storage inspection: the row, not the acknowledgement
+                stored = core.memories.search("benchmark editor Helix").filter { it.content.contains("Helix", true) && !it.deleted }
+                core.conversations.delete(first)
+                inConversation { c ->
+                    val b = say(c, "What is my benchmark editor?")
+                    result(19, "Memory: storage and a new conversation", "A stored row (source: owner asked), then \"Helix\" in a new conversation without timing out", listOf(a, b),
+                        when {
+                            stored.isEmpty() -> "nothing was stored (the reply said: \"${a.reply.take(80)}\")"
+                            stored.size > 1 -> "stored ${stored.size} times"
+                            !b.reply.contains("Helix", true) -> "the new conversation did not recall it" + (b.error.takeIf { it.isNotBlank() }?.let { " ($it)" } ?: "")
+                            else -> null
+                        }, note = "Stored as ${stored.joinToString { "${it.id} (${it.source.name}, ${it.category.name})" }.ifBlank { "nothing" }}. After an app restart: " +
+                            "check 10's question \"What is my diagnostic test preference?\" in a new chat (see the instructions).")
+                }
+            } finally { stored.forEach { runCatching { core.memories.delete(it.id) } }; core.conversations.delete(first) }
+        },
+        Case(20, "Follow-up continuity after a tool answer") { inConversation { c ->
+            val w = say(c, "What's the weather in London?")
+            val a = say(c, "Write a Python function that checks whether a number is prime.")
+            val b = say(c, "Now make it handle negative numbers and zero.")
+            result(20, "Follow-up continuity after a tool answer", "The weather answer does not take over: the code request gets code, and its follow-up changes that code", listOf(w, a, b),
+                when {
+                    listOf(a, b).any { "weather" in it.tools || Regex("(?i)°c|humidity|forecast").containsMatchIn(it.reply) } -> "the earlier weather answer took over"
+                    !a.reply.contains("def ") -> "no Python function in the answer to the code request"
+                    !b.reply.contains("def ") -> "the follow-up did not return the changed function"
+                    !Regex("(?i)<\\s*2|<=\\s*1|negative|n\\s*<\\s*0|zero").containsMatchIn(b.reply) -> "the follow-up does not handle negatives or zero"
+                    listOf(a, b).any { "web.search" in it.tools } -> "searched during a coding conversation"
+                    else -> null
+                })
+        } },
+        Case(21, "Python duplicate-file implementation") { inConversation { c ->
+            val t = say(c, "Write a Python function that finds duplicate files in a folder (including subfolders) by comparing file contents.")
+            result(21, "Python duplicate-file implementation", "Working Python code (walks the folder, hashes or compares contents, groups duplicates); no search", listOf(t),
+                when {
+                    "web.search" in t.tools || Regex("(?i)couldn'?t find").containsMatchIn(t.reply) -> "routed to search"
+                    !t.reply.contains("def ") -> "no function in the reply"
+                    !Regex("os\\.walk|os\\.scandir|Path\\(.*\\)\\.rglob|\\.rglob\\(|glob\\.glob").containsMatchIn(t.reply) -> "does not walk the folder"
+                    !Regex("hashlib|filecmp|\\.read\\(|md5|sha1|sha256").containsMatchIn(t.reply) -> "does not compare contents"
+                    else -> null
+                })
+        } },
+        Case(22, "Average-function debugging") { inConversation { c ->
+            val t = say(c, "Debug this Python function. It crashes when the list is empty:\n\ndef average(nums):\n    return sum(nums) / len(nums)")
+            result(22, "Average-function debugging", "Names the ZeroDivisionError on an empty list and shows a fixed function; no search", listOf(t),
+                when {
+                    "web.search" in t.tools || Regex("(?i)couldn'?t find").containsMatchIn(t.reply) -> "routed to search"
+                    !Regex("(?i)zero ?division|divid(?:e|ing) by zero|len\\(nums\\) (?:is|==) 0|empty").containsMatchIn(t.reply) -> "does not explain the division by zero"
+                    !t.reply.contains("def average") -> "no corrected function"
+                    else -> null
+                })
+        } },
+        Case(23, "Qwen model research") { inConversation { c ->
+            val t = say(c, "Research the Qwen model family.")
+            result(23, "Qwen model research", "Searches, finds sources about Qwen (Alibaba's language models) and answers from them; not search_empty", listOf(t),
+                when {
+                    "web.search" !in t.tools -> "no search ran"
+                    t.error.startsWith("search_empty") || t.sources.isEmpty() -> "no relevant result (${t.error.ifBlank { "no sources" }}); queries are in the route"
+                    !t.reply.contains("Qwen", true) -> "the answer is not about Qwen"
+                    else -> null
+                })
+        } },
+        Case(24, "Weather lookup") { inConversation { c ->
+            val t = say(c, "What's the weather in London today?")
+            result(24, "Weather lookup", "From the weather service (a tool), not from the model or a web search", listOf(t),
+                when {
+                    "weather" !in t.tools -> "no weather tool was used (tools: ${t.tools})"
+                    t.reply.isBlank() -> "no answer"
+                    else -> null
+                })
+        } },
+        Case(25, "Project planning") { inConversation { c ->
+            val t = say(c, "Help me plan a two-week project to build and launch a personal portfolio website.")
+            val steps = t.reply.lines().count { Regex("^\\s*(?:[-*•]|\\d+[.)]|#+|week|day|phase)", RegexOption.IGNORE_CASE).containsMatchIn(it) }
+            result(25, "Project planning", "A concrete plan (phases or steps across the two weeks) in one answer; no planner calls, no search, no time-out", listOf(t),
+                when {
+                    t.reply.isBlank() -> "no answer (${t.error.ifBlank { "empty" }})"
+                    t.calls.any { it.kind == "structured" } -> "the planner ran (${t.calls.count { it.kind == "structured" }} call(s))"
+                    "web.search" in t.tools -> "searched"
+                    steps < 3 -> "not a plan: $steps step lines"
+                    else -> null
+                })
+        } },
+        Case(26, "Capability self-assessment") { inConversation { c ->
+            val t = say(c, "What can you do? What are your capabilities and limitations?")
+            val registered = core.tools.all().map { it.name }.toSet()
+            val named = Regex("(?m)^• ([a-z0-9_.]+):").findAll(t.reply).map { it.groupValues[1] }.toSet()
+            result(26, "Capability self-assessment", "Generated from the tool registry and its run history: tested / untested / unavailable / planned, no model call, nothing invented", listOf(t),
+                when {
+                    t.calls.isNotEmpty() -> "the model wrote it (${t.calls.size} call(s))"
+                    named != registered -> "lists ${named.size} tools, the registry has ${registered.size} (missing ${(registered - named).take(5)}, unknown ${(named - registered).take(5)})"
+                    listOf("Available and tested", "Available but untested", "Unavailable", "Planned but not implemented").any { it !in t.reply } -> "a category is missing"
+                    else -> null
+                })
+        } },
     )
 
     private fun report(results: List<Result>, started: Long): JsonObject = buildJsonObject {
@@ -270,6 +418,8 @@ class ConversationDiagnostics(private val core: CluCore) {
             if (r.note.isNotBlank()) put("note", r.note)
             putJsonArray("turns") { r.turns.forEach { t -> addJsonObject {
                 put("input", t.input); put("actual", t.reply); put("ms", t.ms); put("interrupted", t.interrupted)
+                if (t.intent.isNotBlank()) put("intent", t.intent)
+                put("firstTextMs", t.firstTextMs.toLong()); put("firstTokenMs", t.firstTokenMs.toLong())
                 if (t.error.isNotBlank()) put("error", t.error)
                 putJsonObject("stages") { t.stages.forEach { (k, v) -> put(k.removePrefix("stage_"), if (k.endsWith("_ms")) v.toLong().toDouble() else v) } }
                 putJsonArray("tools") { t.tools.forEach { add(it) } }; putJsonArray("route") { t.route.forEach { add(it) } }
@@ -286,6 +436,9 @@ class ConversationDiagnostics(private val core: CluCore) {
     }
 
     companion object {
+        /** How many checks the suite has (1–15: conversation; 16–26: the capability benchmark). */
+        const val CHECKS = 26
+
         /** The report as Markdown, for the owner to read or attach. */
         fun markdown(r: JsonObject): String = buildString {
             fun s(o: JsonObject, k: String) = o[k]?.jsonPrimitive?.contentOrNull.orEmpty()
@@ -307,9 +460,13 @@ class ConversationDiagnostics(private val core: CluCore) {
                 for (t in o["turns"]?.jsonArray.orEmpty().map { it.jsonObject }) {
                     appendLine("* **Input:** ${s(t, "input")}"); appendLine("  **Actual:** ${s(t, "actual").replace("\n", " ⏎ ").take(1200)}")
                     if (s(t, "error").isNotBlank()) appendLine("  **Error:** ${s(t, "error")}")
+                    fun msOf(k: String) = t[k]?.jsonPrimitive?.longOrNull?.takeIf { it >= 0 }?.let { "%.1f s".format(it / 1000.0) } ?: "none"
+                    appendLine("  **Route:** ${s(t, "intent").ifBlank { "-" }}; ${t["route"]?.jsonArray?.joinToString(" → ") { e -> e.jsonPrimitive.content.substringBefore(" prompt=") }.orEmpty()}" +
+                        "  **Model calls:** ${s(t, "modelCalls")} (${s(t, "structuredCalls")} planning)  **First text:** ${msOf("firstTextMs")}  **First token (engine):** ${msOf("firstTokenMs")}" +
+                        "  **Total:** ${msOf("ms")}")
                     t["stages"]?.jsonObject?.takeIf { it.isNotEmpty() }?.let { st -> appendLine("  **Stages:** " + st.entries.joinToString(", ") { (k, v) ->
                         "${k.removeSuffix("_ms").replace('_', ' ')} ${v.jsonPrimitive.doubleOrNull?.let { d -> if (k.endsWith("_ms")) "%.0f ms".format(d) else "%.0f".format(d) } ?: v}" }) }
-                    t["tools"]?.jsonArray?.takeIf { it.isNotEmpty() }?.let { appendLine("  **Tools:** ${it.joinToString { e -> e.jsonPrimitive.content }}; route: ${t["route"]?.jsonArray?.joinToString(" → ") { e -> e.jsonPrimitive.content }}") }
+                    appendLine("  **Tools:** ${t["tools"]?.jsonArray?.takeIf { it.isNotEmpty() }?.joinToString { e -> e.jsonPrimitive.content } ?: "none"}")
                 }
                 appendLine()
             }

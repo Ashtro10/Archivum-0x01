@@ -1,7 +1,8 @@
 # CLU 2 end-to-end checks with free, local models only (no API keys, nothing paid):
 #   Ollama runs a small open model on the runner's CPU; the bundled Free Claude Code routes to it (the primary); the same
-#   model straight from Ollama is the backup. The real sidecar is asked tests A–F (CLU-2/showcase/tauri/sidecar/e2e),
-#   and the research pipeline is probed on the live web on its own. Results: the job log and the e2e-results artifact.
+#   model straight from Ollama is the backup. Each part runs on its own runner, in parallel: the research pipeline on the
+#   live web (no model), the model's latency, and each of tests A–F through the real sidecar
+#   (CLU-2/showcase/tauri/sidecar/e2e). Results: each job's log and its e2e-<part> artifact.
 name: CLU 2 end-to-end (local models)
 
 on:
@@ -10,9 +11,6 @@ on:
       model:
         description: Ollama model (must take images and tool calls)
         default: qwen3-vl:4b
-      only:
-        description: Tests to run (e.g. A,B), empty for all
-        default: ''
   push:
     paths:
       - 'CLU-2/showcase/tauri/sidecar/**'
@@ -27,10 +25,16 @@ concurrency:
 
 jobs:
   e2e:
+    name: ${{ matrix.part }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 300
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [research, bench, A, B, C, D, E, F]
     env:
       MODEL: ${{ inputs.model || 'qwen3-vl:4b' }}
+      PART: ${{ matrix.part }}
     defaults:
       run:
         shell: bash
@@ -46,18 +50,28 @@ jobs:
         working-directory: CLU-2/showcase/tauri/sidecar
         run: npm ci
 
+      - name: Research pipeline on the live web (no model)
+        if: matrix.part == 'research'
+        working-directory: CLU-2/showcase/tauri/sidecar
+        run: |
+          node e2e/research-probe.mjs --out "$RUNNER_TEMP/research.json"
+          python3 - "$RUNNER_TEMP/research.json" <<'PY'
+          import json, sys
+          for r in json.load(open(sys.argv[1])):
+              print(f"\n===== RESEARCH {r['test']}: {r['query']} ({r['seconds']} s) =====")
+              print(f"SOURCE: {r['source']} (search engine results: {r['engineResults']} from {r['engine']}; reference-wiki fallback results: {r['wikiResults']})")
+              print("RANKED:"); [print('  ' + l) for l in r['ranked']]
+              print(f"PAGES READ: {r['pagesRead']}\nFACTS IN EXCERPTS: {r['facts']}\nEXCERPTS (first 1500 chars):\n{r['sample']}")
+          PY
+
       - name: Bundle Free Claude Code (as the app does)
+        if: matrix.part != 'research'
         run: |
           python3 -m pip install "uv>=0.13.7"
           ./fetch-fcc.sh
 
-      - name: Research pipeline on the live web (no model)
-        working-directory: CLU-2/showcase/tauri/sidecar
-        run: |
-          node e2e/research-probe.mjs --out "$RUNNER_TEMP/research.json"
-          cat "$RUNNER_TEMP/research.json"
-
       - name: Start Ollama with a free local model
+        if: matrix.part != 'research'
         run: |
           curl -fsSL https://ollama.com/install.sh | sh
           sudo systemctl stop ollama || true
@@ -65,9 +79,11 @@ jobs:
           OLLAMA_CONTEXT_LENGTH=32768 OLLAMA_KEEP_ALIVE=-1 nohup ollama serve > "$RUNNER_TEMP/ollama.log" 2>&1 &
           for i in $(seq 1 60); do curl -sf http://127.0.0.1:11434/api/version && break; sleep 1; done
           ollama pull "$MODEL"
-          ollama show "$MODEL" | sed -n '1,40p'
+          ollama show "$MODEL" | sed -n '1,30p'
+          nproc; free -m
 
       - name: Start Free Claude Code, routing to Ollama
+        if: matrix.part != 'research'
         run: |
           # The settings CLU 2 starts it with (src-tauri/src/fcc.rs), and Ollama as its model.
           export HOST=127.0.0.1 PORT=8082 FCC_OPEN_BROWSER=false MODEL_FALLBACKS="" PROVIDER_MAX_ATTEMPTS=2
@@ -75,62 +91,62 @@ jobs:
           nohup src-tauri/fcc/python/bin/python3 -I -c "from free_claude_code.cli.entrypoints import serve; serve(['--auto-started'])" > "$RUNNER_TEMP/fcc.log" 2>&1 &
           echo "FCC_PID=$!" >> "$GITHUB_ENV"
           for i in $(seq 1 60); do curl -sf http://127.0.0.1:8082/health && break; sleep 1; done
-          curl -s "http://127.0.0.1:8082/v1/models?view=messages" | tee "$RUNNER_TEMP/fcc-models.json"
-          ID=$(python3 -c "import json,sys; d=json.load(open('$RUNNER_TEMP/fcc-models.json')); print(d.get('default_model_id') or d['data'][0]['id'])")
+          # The model ids FCC exposes (what CLU 2 lists and picks).
+          curl -s "http://127.0.0.1:8082/v1/models?view=messages" | tee "$RUNNER_TEMP/fcc-models.json"; echo
+          ID=$(python3 -c "import json; d=json.load(open('$RUNNER_TEMP/fcc-models.json')); print(d.get('default_model_id') or d['data'][0]['id'])")
+          echo "FCC model id: $ID"
           echo "E2E_PRIMARY=local/fcc/$ID" >> "$GITHUB_ENV"
 
       - name: Latency of the local model (Ollama directly and through FCC)
+        if: matrix.part == 'bench'
         working-directory: CLU-2/showcase/tauri/sidecar
         run: |
+          ( while true; do echo "$(date -u +%H:%M:%S) $(ps -eo rss,args --no-headers | awk '/ollama (serve|runner)/ && !/awk/ {o+=$1} /free_claude_code/ && !/awk/ {f+=$1} END {printf "ollama=%d fcc=%d", o/1024, f/1024}') used=$(free -m | awk '/Mem:/ {print $3}')"; sleep 2; done ) > "$RUNNER_TEMP/memory.log" 2>&1 &
           node e2e/bench.mjs --model "$MODEL" --fcc-model "${E2E_PRIMARY#local/fcc/}" --out "$RUNNER_TEMP/bench.json"
           ollama ps
-          free -m
+          echo "== memory (MB), max:"; awk '{for(i=2;i<=NF;i++){split($i,a,"="); if(a[2]+0>m[a[1]]) m[a[1]]=a[2]+0}} END {for(k in m) print k, m[k]}' "$RUNNER_TEMP/memory.log"
 
-      - name: Sample memory while the tests run
-        run: |
-          # Every 5 s: resident memory (MB) of Ollama and its model runner, FCC's Python, and the sidecar's Node.
-          ( while true; do
-              echo "$(date -u +%H:%M:%S) $(ps -eo rss,args --no-headers | awk '/ollama (serve|runner)/ && !/awk/ {o+=$1} /free_claude_code/ && !/awk/ {f+=$1} /sidekick.mjs/ && !/awk/ {n+=$1} END {printf "ollama=%d fcc=%d sidecar=%d", o/1024, f/1024, n/1024}') used=$(free -m | awk '/Mem:/ {print $3}')"
-              sleep 5
-            done ) > "$RUNNER_TEMP/memory.log" 2>&1 &
-
-      - name: Tests A–F through the real sidecar
+      - name: Test ${{ matrix.part }} through the real sidecar
+        if: contains(fromJSON('["A","B","C","D","E","F"]'), matrix.part)
         working-directory: CLU-2/showcase/tauri/sidecar
         env:
           E2E_BACKUP: local/ollama/${{ inputs.model || 'qwen3-vl:4b' }}
-          E2E_TEST_TIMEOUT_MS: '1800000'
+          E2E_TEST_TIMEOUT_MS: '2700000'
         run: |
-          export E2E_OLLAMA_LOG="$RUNNER_TEMP/ollama.log"
-          export E2E_FCC_PID="$FCC_PID"
-          node e2e/run.mjs --out "$RUNNER_TEMP/e2e-results.json" ${{ inputs.only && format('--only {0}', inputs.only) || '' }}
+          ( while true; do echo "$(date -u +%H:%M:%S) $(ps -eo rss,args --no-headers | awk '/ollama (serve|runner)/ && !/awk/ {o+=$1} /free_claude_code/ && !/awk/ {f+=$1} /sidekick.mjs/ && !/awk/ {n+=$1} END {printf "ollama=%d fcc=%d sidecar=%d", o/1024, f/1024, n/1024}') used=$(free -m | awk '/Mem:/ {print $3}')"; sleep 5; done ) > "$RUNNER_TEMP/memory.log" 2>&1 &
+          export E2E_FCC_PID="$FCC_PID" E2E_OLLAMA_LOG="$RUNNER_TEMP/ollama.log"
+          node e2e/run.mjs --out "$RUNNER_TEMP/e2e-results.json" --only "$PART"
           python3 - "$RUNNER_TEMP/e2e-results.json" <<'PY'
           import json, sys
           r = json.load(open(sys.argv[1]))
           print('primary', r['primary'], 'backup', r['backup'], 'fcc connected', r.get('fccConnected'))
           for t in r['tests']:
-              print(f"\n===== TEST {t['name']} ({t['ms']//1000} s, first text {t.get('firstTextMs')} ms, ollama requests {t.get('ollamaRequests')}, timed out {t.get('timedOut')}) =====\nQ: {t['question']}\nMODELS: {t['models']}\nTOOLS: {json.dumps(t['tools'])[:2000]}\nTOOL RESULTS: {json.dumps(t['toolResults'])[:3000]}\nREQUEST STATS: {t.get('requestStats')}\nFALLBACK NOTICES: {t.get('fallbackNotices')}\nROUTES: {t['routes']}\nERRORS: {t['errors']}\nCHECKS: {json.dumps(t['checks'])[:4000]}\nREPLY:\n{t['reply']}\nTOOL TEXT (first 6000 chars):\n{t.get('toolText','')[:6000]}")
+              print(f"\n===== TEST {t['name']} ({t['ms']//1000} s, first text {t.get('firstTextMs')} ms, ollama requests {t.get('ollamaRequests')}, timed out {t.get('timedOut')}) =====")
+              print(f"Q: {t['question']}\nMODELS: {t['models']}\nTOOLS: {json.dumps(t['tools'])[:3000]}\nTOOL RESULTS: {json.dumps(t['toolResults'])[:4000]}")
+              print(f"REQUEST STATS: {t.get('requestStats')}\nFALLBACK NOTICES: {t.get('fallbackNotices')}\nROUTES: {t['routes']}\nERRORS: {t['errors']}")
+              print(f"CHECKS: {json.dumps(t['checks'])[:6000]}\nREPLY:\n{t['reply']}\nTOOL TEXT (first 8000 chars):\n{t.get('toolText','')[:8000]}")
+          print('\nSIDECAR STDERR (tail):\n' + r.get('sidecarStderrTail', '')[-4000:])
           PY
+          echo "== memory (MB), max per process:"; awk '{for(i=2;i<=NF;i++){split($i,a,"="); if(a[2]+0>m[a[1]]) m[a[1]]=a[2]+0}} END {for(k in m) print k, m[k]}' "$RUNNER_TEMP/memory.log"
 
       - name: Logs
-        if: always()
+        if: always() && matrix.part != 'research'
         run: |
-          tail -50 "$RUNNER_TEMP/fcc.log" || true
-          tail -30 "$RUNNER_TEMP/ollama.log" || true
-          echo "== memory (MB), max per process:"
-          awk '{for(i=2;i<=NF;i++){split($i,a,"="); if(a[2]+0>m[a[1]]) m[a[1]]=a[2]+0}} END {for(k in m) print k, m[k]}' "$RUNNER_TEMP/memory.log" || true
-          echo "== Ollama chat requests:"; grep -cE '\| POST +"/(v1/chat/completions|api/chat)"' "$RUNNER_TEMP/ollama.log" || true
-          grep -E 'POST +"/(v1/chat/completions|api/chat)"' "$RUNNER_TEMP/ollama.log" | tail -80 || true
+          echo "== FCC log (tail)"; tail -40 "$RUNNER_TEMP/fcc.log" || true
+          echo "== Ollama chat requests: $(grep -cE '\| POST +"/(v1/chat/completions|api/chat)"' "$RUNNER_TEMP/ollama.log" || true)"
+          grep -E 'POST +"/(v1/chat/completions|api/chat)"' "$RUNNER_TEMP/ollama.log" | tail -60 || true
+          echo "== Ollama log (tail)"; tail -40 "$RUNNER_TEMP/ollama.log" || true
 
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: e2e-results
+          name: e2e-${{ matrix.part }}
           path: |
             ${{ runner.temp }}/e2e-results.json
             ${{ runner.temp }}/research.json
-            ${{ runner.temp }}/fcc.log
-            ${{ runner.temp }}/fcc-models.json
             ${{ runner.temp }}/bench.json
             ${{ runner.temp }}/memory.log
+            ${{ runner.temp }}/fcc.log
+            ${{ runner.temp }}/fcc-models.json
             ${{ runner.temp }}/ollama.log
           if-no-files-found: ignore

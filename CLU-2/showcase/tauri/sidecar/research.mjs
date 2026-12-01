@@ -35,14 +35,12 @@ export function hostOf(url) {
   try { return new URL(url).hostname.toLowerCase().replace(/^www\./, ''); } catch { return ''; }
 }
 
-/** 1 (official) … 6 (unreliable) for a URL. A site whose name is the subject being asked about counts as official. */
-export function tierOf(url, query = '') {
+/** 1 (official) … 6 (unreliable) for a URL, from the lists above only: a site isn't called official because its name
+ * matches the subject (mount-everest.org isn't an authority on Everest). */
+export function tierOf(url) {
   const host = hostOf(url);
   if (!host) return 5;
   for (const [tier, pats] of TIERS) if (pats.some((p) => p.test(host))) return tier;
-  // "games workshop" → games-workshop.com; a bare blog host stays where it is.
-  const words = tokens(query), core = host.split('.').slice(-2, -1)[0] ?? '';
-  if (core.length >= 4 && words.length && core.split('-').every((w) => words.includes(w)) && !/blog|news|wiki/.test(core)) return 1;
   return 5;
 }
 
@@ -60,10 +58,10 @@ export function parseResults(text) {
 }
 
 /** Results best-first: by tier, then the engine's order. Same page (or site, past two) only once. */
-export function rankResults(results, query) {
+export function rankResults(results) {
   const perSite = new Map(), seen = new Set();
   return results
-    .map((r) => ({ ...r, tier: tierOf(r.url, query) }))
+    .map((r) => ({ ...r, tier: tierOf(r.url) }))
     .sort((a, b) => a.tier - b.tier || a.rank - b.rank)
     .filter((r) => {
       const key = r.url.replace(/#.*$/, '').replace(/\/$/, '');
@@ -163,18 +161,29 @@ export const WIKIS = [
 const UA = 'CLU2-desktop-research/1.0 (open-source desktop assistant)';
 const stripTags = (h) => String(h ?? '').replace(/<[^>]*>/g, '').replace(/&quot;/g, '"').replace(/&amp;/g, '&').replace(/&#0?39;/g, "'").replace(/&[a-z]+;/g, ' ').replace(/\s+/g, ' ').trim();
 
+/** A question's key words for a wiki's search: its longest few content words ("primarchs warhammer"), or ''. */
+export const keyTerms = (query, n = 3) => {
+  const words = [...new Set(tokens(query))].filter((w) => !/^\d+$/.test(w) && !['list', 'twenty', 'known', 'name', 'find', 'data', 'since'].includes(w));
+  return words.sort((a, b) => b.length - a.length).slice(0, n).join(' ');
+};
+
 /** Results from the reference wikis for this question: [{ title, url, snippet, rank }]. Failures give none. */
 export async function wikiSearch(query, { signal, fetchImpl = fetch, perWiki = 4, guard = async () => null } = {}) {
   const wikis = WIKIS.filter((w) => !w.topic || w.topic.test(query));
+  // MediaWiki search wants every word to match: a long question finds nothing, so it's tried again with its key words.
+  const key = keyTerms(query);
   const lists = await Promise.all(wikis.map(async (w) => {
-    const url = `${w.api}?action=query&list=search&format=json&srlimit=${perWiki}&srsearch=${encodeURIComponent(query)}`;
-    try {
-      if (await guard(url)) return [];
-      const res = await fetchImpl(url, { signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(6000)]) : AbortSignal.timeout(6000), headers: { 'user-agent': UA, accept: 'application/json' } });
-      if (!res.ok) return [];
-      const hits = (await res.json())?.query?.search ?? [];
-      return hits.map((h) => ({ title: `${h.title} - ${w.name}`, url: `${w.page}${encodeURIComponent(String(h.title).replace(/ /g, '_'))}`, snippet: stripTags(h.snippet) }));
-    } catch { return []; }
+    for (const q of key && key !== query ? [query, key] : [query]) {
+      const url = `${w.api}?action=query&list=search&format=json&srlimit=${perWiki}&srsearch=${encodeURIComponent(q)}`;
+      try {
+        if (await guard(url)) return [];
+        const res = await fetchImpl(url, { signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(6000)]) : AbortSignal.timeout(6000), headers: { 'user-agent': UA, accept: 'application/json' } });
+        if (!res.ok) return [];
+        const hits = (await res.json())?.query?.search ?? [];
+        if (hits.length) return hits.map((h) => ({ title: `${h.title} - ${w.name}`, url: `${w.page}${encodeURIComponent(String(h.title).replace(/ /g, '_'))}`, snippet: stripTags(h.snippet) }));
+      } catch { return []; }
+    }
+    return [];
   }));
   return lists.flat().map((r, i) => ({ ...r, rank: 100 + i }));
 }
@@ -195,12 +204,12 @@ export function withResearch(searchTool, fetchTool, { budgetMs = READ_BUDGET_MS,
       if (!results.length && raw && typeof raw === 'object' && !/^No search results/.test(String(text))) return raw;
       let footer = /\n\(\d+ results? from [^\n]*\)\s*$/.exec(text)?.[0]?.trim() ?? '';
       // Nothing from the engines, or nothing better than community pages: the reference wikis too.
-      if (!results.length || Math.min(...results.map((r) => tierOf(r.url, query))) > 2) {
+      if (!results.length || Math.min(...results.map((r) => tierOf(r.url))) > 2) {
         const extra = await wikis(query, { signal: context?.signal, ...(guard ? { guard } : {}) });
         if (extra.length) { results = [...results, ...extra]; footer = `${footer ? `${footer} ` : ''}(and ${extra.length} from reference wikis' own search)`.trim(); }
       }
       if (!results.length) return raw;
-      const ranked = rankResults(results, query).slice(0, shown);
+      const ranked = rankResults(results).slice(0, shown);
       const targets = pagesToRead(ranked, pages);
       let read = [];
       if (targets.length && fetchTool) {

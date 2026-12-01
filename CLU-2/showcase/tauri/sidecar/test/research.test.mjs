@@ -1,6 +1,6 @@
 // CLU 2: web research (research.mjs): ranking by source, reading the top pages, keeping what answers. Run: npm test
 import assert from 'node:assert/strict';
-import { HOW_TO_USE, pagesToRead, parseResults, rankResults, relevantPassages, splitPages, tierOf, wikiSearch, withResearch } from '../research.mjs';
+import { HOW_TO_USE, keyTerms, pagesToRead, parseResults, rankResults, relevantPassages, splitPages, tierOf, wikiSearch, withResearch } from '../research.mjs';
 
 // Tiers: official, reference, encyclopedia, community, other, unreliable.
 assert.equal(tierOf('https://www.warhammer-community.com/en-gb/articles/x'), 1);
@@ -13,7 +13,7 @@ assert.equal(tierOf('https://warhammer40k.fandom.com/wiki/Primarchs'), 4);
 assert.equal(tierOf('https://random-seo-site.net/top-10-primarchs'), 5);
 assert.equal(tierOf('https://www.quora.com/Who-are-the-primarchs'), 6);
 assert.equal(tierOf('https://www.pinterest.com/pin/1'), 6);
-assert.equal(tierOf('https://www.openai.com/x', 'openai pricing'), 1, 'a site named for the subject asked about is official');
+assert.equal(tierOf('https://mount-everest.org/height/', 'height of mount everest'), 5, 'a site named after the subject is not official for it (found on the live web)');
 assert.equal(tierOf('not a url'), 5);
 
 // web_search's own format → results → ranked best first, one page per site past two.
@@ -34,12 +34,12 @@ const engine = `Web search results for: "primarchs warhammer 40k"
 const results = parseResults(engine);
 assert.equal(results.length, 5);
 assert.deepEqual(results[2], { rank: 3, title: 'Primarchs - Warhammer 40k - Lexicanum', url: 'https://wh40k.lexicanum.com/wiki/Primarchs', snippet: 'The Primarchs were the twenty superhuman sons of the Emperor...' });
-const ranked = rankResults(results, 'primarchs warhammer 40k');
+const ranked = rankResults(results);
 assert.deepEqual(ranked.map((r) => r.tier), [1, 2, 4, 5, 6]);
 assert.equal(ranked[0].url, 'https://www.warhammer-community.com/en-gb/primarchs/');
 assert.deepEqual(pagesToRead(ranked).map((r) => r.tier), [1, 2, 4], 'the three best, never the Quora page while better ones are there');
-assert.deepEqual(pagesToRead(rankResults([{ rank: 1, title: 'q', url: 'https://www.quora.com/a', snippet: '' }], 'x')).length, 1, 'a poor page is read when it is all there is');
-assert.equal(rankResults([...results, { ...results[2], rank: 9 }], 'x').filter((r) => r.url.includes('lexicanum')).length, 1, 'the same page once');
+assert.deepEqual(pagesToRead(rankResults([{ rank: 1, title: 'q', url: 'https://www.quora.com/a', snippet: '' }])).length, 1, 'a poor page is read when it is all there is');
+assert.equal(rankResults([...results, { ...results[2], rank: 9 }]).filter((r) => r.url.includes('lexicanum')).length, 1, 'the same page once');
 
 // The passages that answer the question, not the menus and cookie banners.
 const page = `Cookie settings: we use cookies.
@@ -105,6 +105,13 @@ assert.equal(pages.get('https://a.org/x'), 'Page A text');
   assert.equal(asked.length, 1, 'Lexicanum only for its own field');
   assert.deepEqual(await wikiSearch('x', { fetchImpl: async () => { throw new Error('offline'); } }), [], 'a wiki that fails gives nothing');
   assert.deepEqual(await wikiSearch('x', { fetchImpl, guard: async () => 'Blocked for safety' }), [], 'the safety check applies');
+  // A long question finds nothing in a wiki's search (every word must match): it's asked again with its key words.
+  const tries = [];
+  const picky = async (url) => { const q = decodeURIComponent(url.split('srsearch=')[1]); tries.push(q); return { ok: true, json: async () => ({ query: { search: q.split(' ').length > 3 ? [] : [{ title: 'Primarchs', snippet: '' }] } }) }; };
+  assert.equal(keyTerms('Warhammer 40k twenty Primarchs list missing Primarchs II and XI'), 'warhammer primarchs missing');
+  const again = await wikiSearch('Warhammer 40k twenty Primarchs list missing Primarchs II and XI', { fetchImpl: picky });
+  assert.ok(tries.includes('warhammer primarchs missing'), 'retried with the key words');
+  assert.ok(again.length >= 1);
 
   const empty = { name: 'web_search', description: 'Search.', parameters: {}, execute: async () => 'No search results found for: "everest". All search engines were unavailable or returned no results.' };
   const fetchTool = { execute: async (a) => a.urls.map((u) => `## ${u}\nIn 2020, China and Nepal announced the height of Mount Everest as 8,848.86 m.`).join('\n\n') };

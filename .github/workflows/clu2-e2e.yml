@@ -145,7 +145,7 @@ jobs:
           for t in r['tests']:
               print(f"\n===== TEST {t['name']} ({t['ms']//1000} s, first text {t.get('firstTextMs')} ms, ollama requests {t.get('ollamaRequests')}, timed out {t.get('timedOut')}) =====")
               print(f"Q: {t['question']}\nMODELS: {t['models']}\nTOOLS: {json.dumps(t['tools'])[:3000]}\nTOOL RESULTS: {json.dumps(t['toolResults'])[:4000]}")
-              print(f"REQUEST STATS: {t.get('requestStats')}\nOLLAMA TIMINGS: {json.dumps(t.get('ollamaTimings'))}\nFALLBACK NOTICES: {t.get('fallbackNotices')}\nROUTES: {t['routes']}\nERRORS: {t['errors']}")
+              print(f"TOOL TIME TOTAL: {t.get('toolMsTotal')} ms\nREQUEST STATS: {t.get('requestStats')}\nOLLAMA TIMINGS: {json.dumps(t.get('ollamaTimings'))}\nFALLBACK NOTICES: {t.get('fallbackNotices')}\nROUTES: {t['routes']}\nERRORS: {t['errors']}")
               print(f"CHECKS: {json.dumps(t['checks'])[:6000]}\nREPLY:\n{t['reply']}\nTOOL TEXT (first 8000 chars):\n{t.get('toolText','')[:8000]}")
           print('\nSIDECAR STDERR (tail):\n' + r.get('sidecarStderrTail', '')[-4000:])
           PY

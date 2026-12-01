@@ -192,6 +192,8 @@ function ask(name, question) {
         models: logs.filter((l) => l.kind === 'model').map((l) => l.data.model),
         routes: logs.filter((l) => ['route', 'limit', 'retry', 'reply_failed', 'stalled'].includes(l.kind)).map((l) => ({ kind: l.kind, ...l.data })),
         tools, toolResults: done,
+        // Time spent running tools (searching, reading pages, writing files), apart from the model's own time.
+        toolMsTotal: done.reduce((n, d) => n + (Number(d.ms) || 0), 0),
         timedOut: t.timedOut ?? false,
       });
     };

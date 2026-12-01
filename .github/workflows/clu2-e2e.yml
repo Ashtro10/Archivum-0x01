@@ -79,12 +79,28 @@ jobs:
           ID=$(python3 -c "import json,sys; d=json.load(open('$RUNNER_TEMP/fcc-models.json')); print(d.get('default_model_id') or d['data'][0]['id'])")
           echo "E2E_PRIMARY=local/fcc/$ID" >> "$GITHUB_ENV"
 
+      - name: Latency of the local model (Ollama directly and through FCC)
+        working-directory: CLU-2/showcase/tauri/sidecar
+        run: |
+          node e2e/bench.mjs --model "$MODEL" --fcc-model "${E2E_PRIMARY#local/fcc/}" --out "$RUNNER_TEMP/bench.json"
+          ollama ps
+          free -m
+
+      - name: Sample memory while the tests run
+        run: |
+          # Every 5 s: resident memory (MB) of Ollama and its model runner, FCC's Python, and the sidecar's Node.
+          ( while true; do
+              echo "$(date -u +%H:%M:%S) $(ps -eo rss,args --no-headers | awk '/ollama (serve|runner)/ && !/awk/ {o+=$1} /free_claude_code/ && !/awk/ {f+=$1} /sidekick.mjs/ && !/awk/ {n+=$1} END {printf "ollama=%d fcc=%d sidecar=%d", o/1024, f/1024, n/1024}') used=$(free -m | awk '/Mem:/ {print $3}')"
+              sleep 5
+            done ) > "$RUNNER_TEMP/memory.log" 2>&1 &
+
       - name: Tests A–F through the real sidecar
         working-directory: CLU-2/showcase/tauri/sidecar
         env:
           E2E_BACKUP: local/ollama/${{ inputs.model || 'qwen3-vl:4b' }}
           E2E_TEST_TIMEOUT_MS: '1800000'
         run: |
+          export E2E_OLLAMA_LOG="$RUNNER_TEMP/ollama.log"
           export E2E_FCC_PID="$FCC_PID"
           node e2e/run.mjs --out "$RUNNER_TEMP/e2e-results.json" ${{ inputs.only && format('--only {0}', inputs.only) || '' }}
           python3 - "$RUNNER_TEMP/e2e-results.json" <<'PY'
@@ -92,7 +108,7 @@ jobs:
           r = json.load(open(sys.argv[1]))
           print('primary', r['primary'], 'backup', r['backup'], 'fcc connected', r.get('fccConnected'))
           for t in r['tests']:
-              print(f"\n===== TEST {t['name']} ({t['ms']//1000} s) =====\nQ: {t['question']}\nMODELS: {t['models']}\nTOOLS: {[x['name'] for x in t['tools']]}\nROUTES: {t['routes']}\nERRORS: {t['errors']}\nCHECKS: {json.dumps(t['checks'])[:3000]}\nREPLY:\n{t['reply']}")
+              print(f"\n===== TEST {t['name']} ({t['ms']//1000} s, first text {t.get('firstTextMs')} ms, ollama requests {t.get('ollamaRequests')}, timed out {t.get('timedOut')}) =====\nQ: {t['question']}\nMODELS: {t['models']}\nTOOLS: {json.dumps(t['tools'])[:2000]}\nTOOL RESULTS: {json.dumps(t['toolResults'])[:3000]}\nREQUEST STATS: {t.get('requestStats')}\nFALLBACK NOTICES: {t.get('fallbackNotices')}\nROUTES: {t['routes']}\nERRORS: {t['errors']}\nCHECKS: {json.dumps(t['checks'])[:4000]}\nREPLY:\n{t['reply']}\nTOOL TEXT (first 6000 chars):\n{t.get('toolText','')[:6000]}")
           PY
 
       - name: Logs
@@ -100,6 +116,10 @@ jobs:
         run: |
           tail -50 "$RUNNER_TEMP/fcc.log" || true
           tail -30 "$RUNNER_TEMP/ollama.log" || true
+          echo "== memory (MB), max per process:"
+          awk '{for(i=2;i<=NF;i++){split($i,a,"="); if(a[2]+0>m[a[1]]) m[a[1]]=a[2]+0}} END {for(k in m) print k, m[k]}' "$RUNNER_TEMP/memory.log" || true
+          echo "== Ollama chat requests:"; grep -cE '\| POST +"/(v1/chat/completions|api/chat)"' "$RUNNER_TEMP/ollama.log" || true
+          grep -E 'POST +"/(v1/chat/completions|api/chat)"' "$RUNNER_TEMP/ollama.log" | tail -80 || true
 
       - uses: actions/upload-artifact@v4
         if: always()
@@ -110,4 +130,7 @@ jobs:
             ${{ runner.temp }}/research.json
             ${{ runner.temp }}/fcc.log
             ${{ runner.temp }}/fcc-models.json
+            ${{ runner.temp }}/bench.json
+            ${{ runner.temp }}/memory.log
+            ${{ runner.temp }}/ollama.log
           if-no-files-found: ignore

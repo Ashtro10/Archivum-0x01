@@ -28,10 +28,15 @@ for (const q of QUERIES) {
     text = typeof r === 'string' ? r : r?.content ?? '';
   } catch (e) { error = String(e?.message ?? e); }
   const excerpts = text.includes('Read from the top sources:') ? text.split('Read from the top sources:')[1] : '';
+  // Where the results came from: the general search engines, or only the reference wikis' own search (the fallback).
+  const engineCount = Number(/\((\d+) results? from ([^)]*)\)/.exec(text)?.[1] ?? 0), engineName = /\(\d+ results? from ([^)]*)\)/.exec(text)?.[1] ?? null;
+  const wikiCount = Number(/\(and (\d+) from reference wikis/.exec(text)?.[1] ?? 0);
   const row = { test: q.test, query: q.query, seconds: Math.round((Date.now() - t0) / 100) / 10, error,
+    source: engineCount ? (wikiCount ? 'search engine + wiki fallback' : 'search engine') : wikiCount ? 'wiki fallback only (no search engine results)' : 'nothing',
+    engineResults: engineCount, engine: engineName, wikiResults: wikiCount,
     ranked: text.split('\n').filter((l) => /^\d+\. \[/.test(l)), pagesRead: (excerpts.match(/^\[[^\]]+\]/gm) ?? []),
     facts: q.facts(excerpts), excerptChars: excerpts.length, head: text.slice(0, 300), sample: excerpts.slice(0, 1500) };
   out.push(row);
-  console.error(`[research] ${q.test} ${row.seconds}s read ${row.pagesRead.join(' ')} facts ${JSON.stringify(row.facts)}`);
+  console.error(`[research] ${q.test} ${row.seconds}s source=${row.source} engine=${row.engineResults} wiki=${row.wikiResults} read ${row.pagesRead.join(' ')} facts ${JSON.stringify(row.facts)}`);
 }
 writeFileSync(arg('out', 'research.json'), JSON.stringify(out, null, 2));

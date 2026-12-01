@@ -67,7 +67,7 @@ function onMessage(m) {
   }
   if (msg.kind !== 'agent' || !current) return;
   const e = msg.e ?? {};
-  if (e.type === 'text') current.text += e.text ?? '';
+  if (e.type === 'text') { if (!current.text && current.firstTextMs == null) current.firstTextMs = Date.now() - current.t0; current.text += e.text ?? ''; }
   if (e.type === 'draw') {
     current.draws.push(e.beats);
     send({ type: 'draw_started', id: e.id, seg: e.seg ?? 0 });
@@ -105,6 +105,35 @@ function settled(since) {
   const last = lines.map((l) => l.kind).lastIndexOf('model');
   return last >= 0 && lines.slice(last + 1).some((l) => ['request_done', 'reply_failed', 'stalled'].includes(l.kind));
 }
+/** How many chat requests Ollama has logged so far (E2E_OLLAMA_LOG). */
+function ollamaRequests() {
+  const f = process.env.E2E_OLLAMA_LOG;
+  if (!f || !existsSync(f)) return null;
+  return (readFileSync(f, 'utf8').match(/\| POST\s+"\/(?:v1\/chat\/completions|api\/chat)"/g) ?? []).length;
+}
+/** Everything the tools returned in this question's turns (the session file keeps it whole): what the reply's
+ * claims can be checked against. */
+function toolEvidence(question) {
+  const dir = path.join(data, 'CLU 2', 'Data', 'sessions');
+  if (!existsSync(dir)) return '';
+  const files = readdirSync(dir).filter((f) => f.endsWith('.json')).map((f) => path.join(dir, f));
+  const texts = [];
+  for (const f of files) {
+    let sess; try { sess = JSON.parse(readFileSync(f, 'utf8')); } catch { continue; }
+    const msgs = sess.messages ?? [];
+    const from = msgs.findLastIndex((m) => m.role === 'user' && JSON.stringify(m.content).includes(question.slice(0, 40)));
+    if (from < 0) continue;
+    for (const m of msgs.slice(from)) if (m.role === 'tool') for (const r of m.content ?? []) texts.push(typeof r.content === 'string' ? r.content : JSON.stringify(r.content));
+  }
+  return texts.join('\n\n');
+}
+const norm = (s) => String(s).replace(/(\d),(?=\d{3}\b)/g, '$1');
+/** Numbers in the reply (3+ digits, or with decimals) and whether each is in what the tools returned. */
+function numbersSupported(reply, evidence) {
+  const ev = norm(evidence);
+  const nums = [...new Set((norm(reply).match(/\b\d{3,}(?:\.\d+)?\b|\b\d+\.\d+\b/g) ?? []))];
+  return { checked: nums.length, supported: nums.filter((n) => ev.includes(n)), unsupported: nums.filter((n) => !ev.includes(n)) };
+}
 async function waitForLog(kind, pred, ms) {
   const t0 = new Date(Date.now() - 60_000).toISOString(), end = Date.now() + ms;
   while (Date.now() < end) {
@@ -117,7 +146,8 @@ async function waitForLog(kind, pred, ms) {
 function ask(name, question) {
   return new Promise((resolve) => {
     const since = new Date().toISOString(), t0 = Date.now();
-    current = { name, question, since, text: '', draws: [], errors: [], asks: [], ends: [], settle: null };
+    const ollamaBefore = ollamaRequests();
+    current = { name, question, since, t0, text: '', draws: [], errors: [], asks: [], ends: [], settle: null, firstTextMs: null };
     const finish = () => {
       if (!current || current.name !== name) return;
       clearTimeout(timer); clearTimeout(current.settle);
@@ -125,8 +155,14 @@ function ask(name, question) {
       const logs = logLines(since);
       const tools = logs.filter((l) => l.kind === 'tool').map((l) => ({ name: l.data.name, args: l.data.args }));
       const done = logs.filter((l) => l.kind === 'tool_done' || l.kind === 'tool_error').map((l) => ({ ok: l.kind === 'tool_done', ms: l.data.ms, result: l.data.result }));
+      const evidence = toolEvidence(question);
       resolve({
-        name, question, ms: Date.now() - t0, reply: t.text.trim(), errors: t.errors, asksAnswered: t.asks, draws: t.draws,
+        name, question, ms: Date.now() - t0, firstTextMs: t.firstTextMs,
+        // Model calls that reached Ollama (FCC's and the backup's alike): duplicates and retries show up here.
+        ollamaRequests: ollamaRequests() - ollamaBefore,
+        requestStats: logs.filter((l) => l.kind === 'request_done').map((l) => l.data),
+        fallbackNotices: logs.filter((l) => l.kind === 'fallback_notice').map((l) => l.data),
+        toolText: evidence, reply: t.text.trim(), errors: t.errors, asksAnswered: t.asks, draws: t.draws,
         models: logs.filter((l) => l.kind === 'model').map((l) => l.data.model),
         routes: logs.filter((l) => ['route', 'limit', 'retry', 'reply_failed', 'stalled'].includes(l.kind)).map((l) => ({ kind: l.kind, ...l.data })),
         tools, toolResults: done,
@@ -147,20 +183,28 @@ const TESTS = {
     check: (r) => {
       const found = PRIMARCHS.filter((n) => r.reply.toLowerCase().includes(n.toLowerCase()));
       return { primarchsNamed: `${found.length}/18`, missing: PRIMARCHS.filter((n) => !found.includes(n)),
+        namesAlsoInSources: found.filter((n) => r.toolText.toLowerCase().includes(n.toLowerCase())),
         mentionsIIandXI: /\bII\b[^]*\bXI\b|\bXI\b[^]*\bII\b|second[^]*eleventh|eleventh[^]*second/i.test(r.reply),
         searchedTheWeb: r.tools.some((t) => t.name === 'web_search' || t.name === 'web_fetch') };
     } },
   B: { q: 'What is the height of Mount Everest in metres?',
-    check: (r) => ({ says8848_86: /8[,.\s]?848[.,]86/.test(r.reply) }) },
+    check: (r) => ({ says8848_86: /8[,.\s]?848[.,]86/.test(r.reply), searchedTheWeb: r.tools.some((t) => t.name === 'web_search' || t.name === 'web_fetch'),
+      numbers: numbersSupported(r.reply, r.toolText) }) },
   C: { q: 'How many people have climbed Mount Everest since 1982? Find reliable historical data and explain your counting methodology.',
     check: (r) => ({ searchedTheWeb: r.tools.some((t) => t.name === 'web_search' || t.name === 'web_fetch'),
       sourcesNamed: [...new Set((r.reply.match(/[a-z0-9-]+\.(?:com|org|gov|edu|net|int)\b/gi) ?? []).map((s) => s.toLowerCase()))],
-      explainsMethod: /summit|ascent|count|record|database|individual|unique|repeat/i.test(r.reply) }) },
+      explainsMethod: /summit|ascent|count|record|database|individual|unique|repeat/i.test(r.reply),
+      numbers: numbersSupported(r.reply, r.toolText) }) },
   D: { q: 'Create a graph showing Everest climbing statistics since 1982.',
     check: (r) => {
       const marks = r.draws.flat().flatMap((b) => b?.marks ?? []);
       const graphs = marks.filter((m) => m.kind === 'graph' || m.kind === 'bars');
-      return { drewAGraph: graphs.length > 0, graphs, hasSourcesCard: marks.some((m) => m.kind === 'sources'),
+      // Every plotted value: is it in what the tools returned (a value with no source is made up)?
+      const ev = norm(r.toolText);
+      const values = graphs.flatMap((g) => [...(g.plots ?? []).flatMap((p) => p.points.map(([x, y]) => ({ x, y }))), ...(g.bars ?? []).map((b) => ({ x: b.label, y: b.value }))]);
+      const sourced = values.filter((v) => ev.includes(String(v.y)));
+      return { drewAGraph: graphs.length > 0, graphs, values: values.length, valuesFoundInSources: sourced.length, valuesNotInSources: values.filter((v) => !sourced.includes(v)),
+        hasSourcesCard: marks.some((m) => m.kind === 'sources'),
         searchedTheWeb: r.tools.some((t) => t.name === 'web_search' || t.name === 'web_fetch') };
     } },
   E: { q: 'Create a small text file named clu2-e2e.txt in your folder containing exactly the line: alpha. Then change the file so it contains exactly the line: beta. Then read the file back and tell me exactly what it contains.',
@@ -173,7 +217,7 @@ const TESTS = {
       if (pid) { try { process.kill(pid, 'SIGKILL'); } catch { /* gone */ } }
       await sleep(2000);
     },
-    check: (r) => ({ primaryStopped: !!process.env.E2E_FCC_PID, answeredBy: r.models.at(-1) ?? null, backupAnswered: !!BACKUP && r.models.at(-1) === BACKUP,
+    check: (r) => ({ primaryStopped: !!process.env.E2E_FCC_PID, appShowedFallback: r.fallbackNotices.length > 0, replyStartsWithNotice: /isn't available, so .* is answering/.test(r.reply.split('\n')[0] ?? ''), answeredBy: r.models.at(-1) ?? null, backupAnswered: !!BACKUP && r.models.at(-1) === BACKUP,
       says51: /\b51\b/.test(r.reply), retries: r.routes.filter((x) => x.kind === 'retry').length, seconds: Math.round(r.ms / 1000), underFiveMinutes: r.ms < 300_000 }) },
 };
 

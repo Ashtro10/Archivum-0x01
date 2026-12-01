@@ -55,4 +55,11 @@ assert.match(handoffNote({ userName: 'Ken', assistant: 'JARVIS', reason: 'back',
 assert.equal(askedLine('Ken', 'tidy my downloads'), 'Ken asked, in their words: “tidy my downloads”');
 assert.equal(askedLine('Ken', ''), '');
 
+// CLU 2: when the app has already shown that a backup is answering, the model is told not to say it again.
+{
+  const told = handoffNote({ userName: 'Ken', assistant: 'CLU', reason: 'unavailable', from: 'Free Claude Code', words: 'hi', told: true });
+  assert.match(told, /already been shown that you're covering: don't say it again/);
+  assert.ok(!/Open your reply/.test(told));
+  assert.match(handoffNote({ userName: 'Ken', assistant: 'CLU', reason: 'unavailable', from: 'X', words: 'hi' }), /Open your reply with one short sentence/, 'unchanged without it');
+}
 console.log('quote tests: passed');

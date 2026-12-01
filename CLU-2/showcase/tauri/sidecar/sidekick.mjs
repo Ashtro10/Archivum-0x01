@@ -1562,6 +1562,11 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     const turn = nextTurn();
     requestNo = turn;
     logLine('request', { turn, model: config.model, chars: text.length, image: !!image, session: session?.id });
+    // CLU 2: a backup answering is said by the app itself, first thing in the reply, not left to the model (a small one
+    // may not say it): the selected model never changes out of sight.
+    const covering = handoff && (handoff.reason === 'unavailable' || handoff.reason === 'limit')
+      ? `${handoff.from} ${handoff.reason === 'limit' ? 'is at its usage limit' : "isn't available"}${handoff.because ? ` (${handoff.because})` : ''}, so ${modelName(config.model)} is answering.` : '';
+    if (covering) { reply.push(`${covering}\n\n`); logLine('fallback_notice', { turn, model: config.model, from: handoff.from, reason: handoff.reason }); }
     const use = { t: Date.now(), model: config.model, calls: 0, tools: 0, in: 0, cacheRead: 0, cacheWrite: 0, out: 0 };
     learn = { ok: 0, bad: 0, saved: false }; // for the skill pass: tools that worked, ones that failed
     const soon = frontSoon; frontSoon = null;
@@ -1575,7 +1580,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     const stamped = `[${stampNow()}] ${text}${onScreen ? `\n(${onScreen})` : ''}${along}`;
     const nudge = !agentish && !intro && !news && !handoff ? delegateNote(text, crewNow(), config.delegate) : '';
     const toAgent = agentish ? `${stamped}\n(They asked for an agent: call send_agent.)` : nudge ? `${stamped}\n${nudge}` : stamped;
-    const asked = handoff ? `${toAgent}\n${handoffNote({ userName, assistant: lookName(), reason: handoff.reason, from: handoff.from, kind: handoff.kind, words: turnWords, untilText: handoff.untilText, because: handoff.because, fix: handoff.fix })}` : toAgent;
+    const asked = handoff ? `${toAgent}\n${handoffNote({ userName, assistant: lookName(), reason: handoff.reason, from: handoff.from, kind: handoff.kind, words: turnWords, untilText: handoff.untilText, because: handoff.because, fix: handoff.fix, told: !!covering })}` : toAgent;
     const sent = brief ? `${asked}\n(${brief.note})` : asked;
     // An area snap rides along as an image in the same message.
     const content = image ? [{ type: 'text', text: `${sent}\n(Attached: the area of the screen I ${note ? 'marked' : 'selected'}.${note ? ` ${note}` : ''})` }, image] : sent;

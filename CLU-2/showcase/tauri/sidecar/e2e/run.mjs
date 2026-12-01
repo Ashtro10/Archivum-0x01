@@ -29,6 +29,7 @@ writeFileSync(path.join(data, 'sidekick.json'), JSON.stringify({
   allowActions: true, skipAllow: true, provider: 'local', model: PRIMARY,
   // E2E_LITE=1: the app's own Lite mode (the setting on the Model page), for comparison only.
   lite: process.env.E2E_LITE === '1',
+  ...(process.env.E2E_DEADLINE_MIN ? { requestDeadlineMinutes: Number(process.env.E2E_DEADLINE_MIN) } : {}),
   backups: !!BACKUP, fallbacks: [BACKUP ? `local:${BACKUP}` : '', ''],
   // Servers of their own (E2E_SERVERS: [{ id, label, baseUrl, images }]), e.g. a stand-in backup.
   localServers: process.env.E2E_SERVERS ? JSON.parse(process.env.E2E_SERVERS) : [],
@@ -69,6 +70,7 @@ function onMessage(m) {
   }
   if (msg.kind !== 'agent' || !current) return;
   const e = msg.e ?? {};
+  if (e.type === 'thinking') current.thinkingTexts.push(e.text ?? '');
   if (e.type === 'text') { if (!current.text && current.firstTextMs == null) current.firstTextMs = Date.now() - current.t0; current.text += e.text ?? ''; }
   if (e.type === 'draw') {
     current.draws.push(e.beats);
@@ -129,6 +131,11 @@ function ollamaTimings(from) {
   return calls.map(({ cachedSet, ...c }) => ({ ...c, promptTokensPerSec: c.promptEvalMs ? Math.round((c.promptEvalTokens / c.promptEvalMs) * 10000) / 10 : null,
     genTokensPerSec: c.genMs ? Math.round((c.genTokens / c.genMs) * 10000) / 10 : null }));
 }
+/** Everything saved for the conversations so far (to check nothing private was written). */
+function savedSessionText() {
+  const dir = path.join(data, 'CLU 2', 'Data', 'sessions');
+  return existsSync(dir) ? readdirSync(dir).map((f) => readFileSync(path.join(dir, f), 'utf8')).join('\n') : '';
+}
 /** How many chat requests Ollama has logged so far (E2E_OLLAMA_LOG). */
 function ollamaRequests() {
   const f = process.env.E2E_OLLAMA_LOG;
@@ -171,7 +178,7 @@ function ask(name, question) {
   return new Promise((resolve) => {
     const since = new Date().toISOString(), t0 = Date.now();
     const ollamaBefore = ollamaRequests(), ollamaFrom = ollamaLogSize();
-    current = { name, question, since, t0, text: '', draws: [], errors: [], asks: [], ends: [], settle: null, firstTextMs: null };
+    current = { name, question, since, t0, text: '', thinkingTexts: [], draws: [], errors: [], asks: [], ends: [], settle: null, firstTextMs: null };
     const finish = () => {
       if (!current || current.name !== name) return;
       clearTimeout(timer); clearTimeout(current.settle);
@@ -182,6 +189,9 @@ function ask(name, question) {
       const evidence = toolEvidence(question);
       resolve({
         name, question, ms: Date.now() - t0, firstTextMs: t.firstTextMs,
+        // What the overlay was sent as "thinking": must always be empty (reasoning is never shown).
+        thinkingSignals: t.thinkingTexts.length, thinkingTextShown: t.thinkingTexts.filter(Boolean),
+        savedSession: savedSessionText(),
         // Model calls that reached Ollama (FCC's and the backup's alike): duplicates and retries show up here.
         ollamaRequests: ollamaRequests() - ollamaBefore,
         // Ollama's own timings for each model call in this test: prompt reading, generation, prompt tokens reused.
@@ -190,7 +200,7 @@ function ask(name, question) {
         fallbackNotices: logs.filter((l) => l.kind === 'fallback_notice').map((l) => l.data),
         toolText: evidence, reply: t.text.trim(), errors: t.errors, asksAnswered: t.asks, draws: t.draws,
         models: logs.filter((l) => l.kind === 'model').map((l) => l.data.model),
-        routes: logs.filter((l) => ['route', 'limit', 'retry', 'reply_failed', 'stalled'].includes(l.kind)).map((l) => ({ kind: l.kind, ...l.data })),
+        routes: logs.filter((l) => ['route', 'limit', 'retry', 'reply_failed', 'stalled', 'deadline', 'down', 'busy', 'fallback_notice'].includes(l.kind)).map((l) => ({ kind: l.kind, ...l.data })),
         tools, toolResults: done,
         // Time spent running tools (searching, reading pages, writing files), apart from the model's own time.
         toolMsTotal: done.reduce((n, d) => n + (Number(d.ms) || 0), 0),
@@ -244,6 +254,24 @@ const TESTS = {
   G: { q: 'What is 17 multiplied by 3? Answer with just the number.',
     check: (r) => ({ lite: process.env.E2E_LITE === '1', says51: /\b51\b/.test(r.reply), answeredBy: r.models.at(-1) ?? null, promptTokens: r.requestStats.at(-1)?.in ?? null,
       outTokens: r.requestStats.at(-1)?.out ?? null, firstTextMs: r.firstTextMs, totalMs: r.ms }) },
+  // A model that reasons for longer than the inactivity limit before answering (E2E with CLU2_LOCAL_STALL_MS short):
+  // its reasoning keeps the watchdog waiting, and none of it reaches the screen or the saved conversation.
+  H: { q: 'What is 17 multiplied by 3? Answer with just the number.',
+    check: (r) => ({ answered: /\b51\b/.test(r.reply), cutOff: r.routes.some((x) => x.kind === 'stalled' || x.kind === 'deadline'), errors: r.errors,
+      thinkingSignals: r.thinkingSignals, reasoningShown: r.thinkingTextShown.length > 0 || /private reasoning/.test(r.reply),
+      reasoningSaved: /private reasoning/.test(r.savedSession), seconds: Math.round(r.ms / 1000) }) },
+  // A model still reasoning when the whole-request deadline (E2E_DEADLINE_MIN) runs out: stopped, and said so.
+  I: { q: 'What is 17 multiplied by 3? Answer with just the number.',
+    check: (r) => ({ deadlineHit: r.routes.some((x) => x.kind === 'deadline'), message: r.errors[0] ?? null, saysDeadline: /the longest a request may take/.test(r.errors[0] ?? ''),
+      seconds: Math.round(r.ms / 1000), reasoningShown: r.thinkingTextShown.length > 0 }) },
+  // Every model they set up fails: the primary (FCC) stopped and the backup's server down.
+  J: { q: 'What is 17 multiplied by 3? Answer with just the number.', before: async () => {
+      // The primary's FCC and the backup's server (E2E_BACKUP_PID) both stop.
+      for (const pid of [process.env.E2E_FCC_PID, process.env.E2E_BACKUP_PID].map(Number).filter(Boolean)) { try { process.kill(pid, 'SIGKILL'); } catch { /* gone */ } }
+      await sleep(2000);
+    },
+    check: (r) => ({ message: r.errors.at(-1) ?? null, saysTriedBoth: /I tried .+, then .+; none of them answered\./.test(r.errors.at(-1) ?? ''),
+      fallbackNotice: r.fallbackNotices.length > 0, models: r.models, seconds: Math.round(r.ms / 1000) }) },
   F: { q: 'What is 17 multiplied by 3? Answer with just the number.', before: async () => {
       const pid = Number(process.env.E2E_FCC_PID);
       if (pid) { try { process.kill(pid, 'SIGKILL'); } catch { /* gone */ } }
@@ -259,8 +287,7 @@ try {
   send({ type: 'ui_ready' });
   results.fccConnected = await waitForLog('fcc', (d) => d?.kind === 'connected', 120_000);
   // The backup's server is connected the way the Model page's Connect does it.
-  const backupServer = BACKUP?.split('/')[1];
-  if (backupServer && backupServer !== 'fcc') send({ type: 'menu', id: `local:connect:${backupServer}` });
+  for (const id of new Set([PRIMARY, BACKUP].map((m) => m?.split('/')[1]).filter((x) => x && x !== 'fcc'))) send({ type: 'menu', id: `local:connect:${id}` });
   await sleep(8000);
   for (const [name, t] of Object.entries(TESTS)) {
     if (ONLY.length && !ONLY.includes(name)) continue;

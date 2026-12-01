@@ -1,0 +1,6 @@
+[
+  { "part": "research", "model": "none" },
+  { "part": "A-lite", "model": "qwen3-vl:4b-instruct" },
+  { "part": "B-lite", "model": "qwen3-vl:4b-instruct" },
+  { "part": "C-lite", "model": "qwen3-vl:4b-instruct" }
+]

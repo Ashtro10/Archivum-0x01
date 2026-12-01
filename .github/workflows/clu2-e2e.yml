@@ -24,19 +24,27 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Which parts run: CLU-2/showcase/tauri/sidecar/e2e/parts.json, a list of { part, model }. Parts: research, bench,
+  # A–G (real model, Full mode), A-lite… (Lite mode), G-full, G-lite, and H, I, J (watchdog, deadline and failure
+  # checks against reasoning stand-in models, no real model).
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      parts: ${{ steps.p.outputs.parts }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: p
+        run: echo "parts=$(python3 -c "import json; print(json.dumps(json.load(open('CLU-2/showcase/tauri/sidecar/e2e/parts.json'))))")" >> "$GITHUB_OUTPUT"
+
   e2e:
+    needs: plan
     name: ${{ matrix.part }} (${{ matrix.model }})
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
-        part: [research, bench, A, B, C, D, E, F, G-full, G-lite]
-        model: ['${{ inputs.model || ''qwen3-vl:4b'' }}']
-        include:
-          # The trivial calculation on Qwen3-VL's non-thinking (Instruct) edition too, to compare.
-          - part: G-full
-            model: qwen3-vl:4b-instruct
+        include: ${{ fromJSON(needs.plan.outputs.parts) }}
     env:
       MODEL: ${{ matrix.model }}
       PART: ${{ matrix.part }}
@@ -130,15 +138,15 @@ jobs:
           echo "== memory (MB), max:"; awk '{for(i=2;i<=NF;i++){split($i,a,"="); if(a[2]+0>m[a[1]]) m[a[1]]=a[2]+0}} END {for(k in m) print k, m[k]}' "$RUNNER_TEMP/memory.log"
 
       - name: Test ${{ matrix.part }} through the real sidecar
-        if: contains(fromJSON('["A","B","C","D","E","F","G-full","G-lite"]'), matrix.part)
+        if: contains(fromJSON('["A","B","C","D","E","F","G-full","G-lite","A-lite","B-lite","C-lite"]'), matrix.part)
         working-directory: CLU-2/showcase/tauri/sidecar
         env:
-          E2E_BACKUP: local/ollama/${{ inputs.model || 'qwen3-vl:4b' }}
+          E2E_BACKUP: local/ollama/${{ matrix.model }}
           E2E_TEST_TIMEOUT_MS: '2700000'
         run: |
           ( while true; do echo "$(date -u +%H:%M:%S) $(ps -eo rss,args --no-headers | awk '/ollama (serve|runner)/ && !/awk/ {o+=$1} /free_claude_code/ && !/awk/ {f+=$1} /sidekick.mjs/ && !/awk/ {n+=$1} END {printf "ollama=%d fcc=%d sidecar=%d", o/1024, f/1024, n/1024}') used=$(free -m | awk '/Mem:/ {print $3}')"; sleep 5; done ) > "$RUNNER_TEMP/memory.log" 2>&1 &
           export E2E_FCC_PID="$FCC_PID" E2E_OLLAMA_LOG="$RUNNER_TEMP/ollama.log"
-          case "$PART" in G-lite) export E2E_LITE=1; T=G ;; G-full) T=G ;; *) T="$PART" ;; esac
+          case "$PART" in G-lite) export E2E_LITE=1; T=G ;; G-full) T=G ;; *-lite) export E2E_LITE=1; T="${PART%-lite}" ;; *) T="$PART" ;; esac
           node e2e/run.mjs --out "$RUNNER_TEMP/e2e-results.json" --only "$T"
           python3 - "$RUNNER_TEMP/e2e-results.json" <<'PY'
           import json, sys

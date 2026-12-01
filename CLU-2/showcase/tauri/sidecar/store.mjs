@@ -99,7 +99,7 @@ export async function archiveFolded(id, messages) {
   if (!messages.length || !/^\d{8}-\d{6}-[a-z0-9]{6}$/.test(id)) return;
   await fs.mkdir(SESSIONS, { recursive: true, mode: 0o700 });
   const at = Date.now();
-  await fs.appendFile(path.join(SESSIONS, `${id}.folded.jsonl`), messages.map((m) => JSON.stringify({ at, ...m })).join('\n') + '\n', { mode: 0o600 });
+  await fs.appendFile(path.join(SESSIONS, `${id}.folded.jsonl`), messages.map(withoutReasoning).map((m) => JSON.stringify({ at, ...m })).join('\n') + '\n', { mode: 0o600 });
 }
 
 // Screenshots stay in memory for the current turn only: never written to disk. The marker says the
@@ -107,13 +107,16 @@ export async function archiveFolded(id, messages) {
 const SHOT = "[A screenshot was here and you did see it when you answered; the image was removed afterwards to save space, so its absence doesn't mean you didn't see it. The screen has likely changed since: look again before describing or pointing at what's on it now.]";
 const stripImages = (content) =>
   Array.isArray(content) ? content.map((p) => (p?.type === 'image' ? { type: 'text', text: SHOT } : p)) : content;
+// CLU 2: a model's hidden reasoning is never saved: its reasoning blocks leave the reply before it's written (a reply
+// that was only reasoning stays, empty, so turns keep alternating). Providers don't need earlier turns' reasoning.
+export const withoutReasoning = (m) => (m.role === 'assistant' && Array.isArray(m.content) ? { ...m, content: m.content.filter((p) => p?.type !== 'thinking') } : m);
 export function forDisk(messages) {
   return messages
     .filter((m) => m.role !== 'system')
     .map((m) => {
       if (m.role === 'tool') return { ...m, content: m.content.map((r) => ({ ...r, content: stripImages(r.content) })) };
       if (m.role === 'user') return { ...m, content: stripImages(m.content) };
-      return m;
+      return withoutReasoning(m);
     });
 }
 

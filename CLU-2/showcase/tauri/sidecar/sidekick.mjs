@@ -9,7 +9,7 @@ import { Agent } from '@kenkaiiii/gg-agent';
 import { ClaudeCodeAgent, claudeCodeInstaller, closeSpare } from './claudecode.mjs';
 import { SAFE, checkDrawAction, checkLink, checkMcpCall, checkOpen, checkRead, checkWrite, isYes, redactArgs } from './safety.mjs';
 import { agentsRoot, createAgents, holdAfterLaunch, newsDesk, wantsAgent } from './agents.mjs';
-import { agentEvents, retryBudget, stallWatch } from './agentstream.mjs';
+import { agentEvents, deadlineMs, modelTransport, retryBudget, stallWatch, watchReasoning } from './agentstream.mjs';
 import { CATALOG_PROVIDERS, createCatalogs } from './catalogs.mjs';
 import {
   AUTH_PROVIDERS, AuthStorage, CHATGPT_USAGE_URL, OPENAI_CHATGPT_KEY, apiKeyStorageKeys, claudeCodeEnv, dualAuthProvider, ensureClaudeCodeBinary, getAuthStorageKeys, getContextWindow, getDefaultModel, getModel,
@@ -1046,8 +1046,13 @@ function makeAgent(cc) {
       return { apiKey: c.accessToken, ...(c.accountId !== undefined ? { accountId: c.accountId } : {}) };
     },
     baseUrl: credsBaseUrl,
+    // CLU 2: a model on this computer or through Free Claude Code may reason for minutes before its first word; the
+    // stream is watched so that counts as activity for the watchdog (agentstream.mjs; the reasoning itself is never kept).
+    ...(config.provider === 'local' ? { fetch: localTransport } : {}),
   });
 }
+let onModelActivity = null; // set for the request under way: reasoning seen in the model's stream
+const localTransport = watchReasoning(modelTransport(), () => onModelActivity?.());
 let credsBaseUrl;
 
 // One run at a time: a new request waits for (or interrupts) the current one. Folding waits until none is left.
@@ -1532,7 +1537,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
   turnVoice = voice;
   if (voice && intro) guideVoices.add(voice.id);
   const spoken = voice && new SpeechText((t) => voice.say(t), speech.localOpts?.());
-  let stalled = false, gaveUp = null, watch = null, learnAfter = false, rated = false, learn = null;
+  let stalled = false, gaveUp = null, deadlineHit = false, deadline = null, watch = null, learnAfter = false, rated = false, learn = null;
   try {
     // Voice: a short first line before a tool ("On it, checking Paris.") is a beat: it's spoken, but not
     // shown, so the card or bubble starts with the answer. It shows after all if no tool follows.
@@ -1600,6 +1605,10 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     };
     const ctl = controller;
     watch = stallWatch(stallLimit(), () => { stalled = true; logLine('stalled', { turn, ms: Date.now() - use.t }); ctl.abort(); });
+    // CLU 2: reasoning in the stream is the model working (the watchdog waits on); a keep-alive ping isn't.
+    onModelActivity = () => watch?.event({ type: 'model_activity' });
+    // And a limit on the whole request, apart from the inactivity limits: settings.json requestDeadlineMinutes (30).
+    deadline = setTimeout(() => { stalled = true; deadlineHit = true; logLine('deadline', { turn, ms: Date.now() - use.t }); ctl.abort(); }, deadlineMs(config.requestDeadlineMinutes));
     const retries = retryBudget();
     logLine('model', { turn, model: config.model, slot: routed?.slot ?? 'default' });
     for await (const e of agentEvents(agent.prompt(content))) {
@@ -1632,7 +1641,8 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
         use.calls++; use.in += u.inputTokens ?? 0; use.cacheRead += u.cacheRead ?? 0; use.cacheWrite += u.cacheWrite ?? 0; use.out += u.outputTokens ?? 0;
         if (process.env.ROAMIES_USAGE) console.error(`[usage] in=${u.inputTokens ?? '?'} cacheRead=${u.cacheRead ?? 0} cacheWrite=${u.cacheWrite ?? 0} out=${u.outputTokens ?? '?'}`);
       }
-      else if (e.type === 'thinking_delta') ui({ kind: 'agent', e: { type: 'thinking', text: e.text } });
+      // CLU 2: a model's reasoning is never shown: the overlay gets the thinking signal (its usual indicator), no text.
+      else if (e.type === 'thinking_delta') ui({ kind: 'agent', e: { type: 'thinking', text: '' } });
       // The opening line's last sentence waits for more text before it's spoken; a tool call starting means none is
       // coming, so say it now rather than once the call has fully streamed (a drawing can take 15 s on some models).
       else if (e.type === 'toolcall_delta') {
@@ -1685,7 +1695,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     autoTurn = listen ? turn : null;
     rated = !stalled && !controller.signal.aborted && !!turnWords && learn.ok + learn.bad > 0;
     const rate = rated && learningOn();
-    ui({ kind: 'agent', e: stalled ? { type: 'error', message: stallMessage(), speech: voice?.id ?? null } : { type: 'done', speech: voice?.id ?? null, ...(listen ? { listen } : {}), ...(rate ? { rate } : {}) } });
+    ui({ kind: 'agent', e: stalled ? { type: 'error', message: deadlineHit ? deadlineMessage() : stallMessage(), speech: voice?.id ?? null } : { type: 'done', speech: voice?.id ?? null, ...(listen ? { listen } : {}), ...(rate ? { rate } : {}) } });
     logUsage({ ...use, ms: Date.now() - use.t });
     learnAfter = !config.lite && shouldLearn({ on: config.learnSkills !== false, okTools: learn.ok, errors: learn.bad, aborted: stalled || controller.signal.aborted, system: !turnWords, saved: learn.saved });
     logLine('request_done', { turn, ms: Date.now() - use.t, calls: use.calls, tools: use.tools, in: use.in, cacheRead: use.cacheRead, cacheWrite: use.cacheWrite, out: use.out });
@@ -1717,13 +1727,14 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
       // the last of the models they set up, which ones were tried.
       const tried = [...(retrying?.tried ?? []), modelName(config.model)];
       const all = tried.length > 1 ? ` I tried ${tried.join(', then ')}; none of them answered.` : '';
-      const msg = stalled ? stallMessage() : stopped ? 'Okay, stopping.' : aloud(problem('reply', err, { who: whoFailed(err), local: failedHere(err) })) + all;
+      const msg = stalled ? (deadlineHit ? deadlineMessage() : stallMessage()) : stopped ? 'Okay, stopping.' : aloud(problem('reply', err, { who: whoFailed(err), local: failedHere(err) })) + all;
       logLine('reply_failed', { model: config.model, who: whoFailed(err), tried });
       console.error('prompt failed', err);
       ui({ kind: 'agent', e: { type: 'error', message: msg, speech: voice?.id ?? null } });
     }
   } finally {
     watch?.stop();
+    clearTimeout(deadline); onModelActivity = null;
     busy = false; turnVoice = null; turnImage = null;
     if (controller.signal.aborted) holdWake(false); // stopped: let go of the wake hold now, not when the reply would have ended
     stir(); saidCap = setTimeout(() => { saidPending = false; holdWake(false); stir(); }, 90_000);
@@ -1752,11 +1763,11 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     enqueue(r.text, { image: r.image, note: r.note, byVoice: r.byVoice, listenAfter: r.listenAfter, news: r.news });
   }
 }
-const STALL_MS = 120_000;
+const STALL_MS = Number(process.env.CLU2_STALL_MS) || 120_000; // tests set it shorter
 // CLU 2: a model running on this computer's processor can take minutes to read a long prompt before its first word;
 // two minutes of quiet there isn't a hung connection. Models on this computer (Ollama, LM Studio, a server of their own
 // on this computer, or one Free Claude Code reaches on it) get ten.
-const LOCAL_STALL_MS = 600_000;
+const LOCAL_STALL_MS = Number(process.env.CLU2_LOCAL_STALL_MS) || 600_000; // tests set it shorter
 const onThisComputer = (model = config.model) => {
   if (config.provider !== 'local') return false;
   const s = serverFor(servers(), model);
@@ -1765,7 +1776,9 @@ const onThisComputer = (model = config.model) => {
   return !s.custom || /\/\/(127\.0\.0\.1|localhost|\[::1\])[:/]/.test(s.baseUrl ?? '');
 };
 const stallLimit = () => (onThisComputer() ? LOCAL_STALL_MS : STALL_MS);
-const stallMessage = () => `${whoFailed(null) ?? 'The AI'} stopped answering for ${stallLimit() / 60_000} minutes, so I gave up on that one. Ask me again?`;
+const spell = (ms) => (ms >= 60_000 ? `${Math.round(ms / 60_000)} minute${ms >= 120_000 ? 's' : ''}` : `${Math.round(ms / 1000)} seconds`);
+const deadlineMessage = () => `${whoFailed(null) ?? 'The AI'} was still working after ${spell(deadlineMs(config.requestDeadlineMinutes))}, the longest a request may take, so I stopped it. Ask me again?`;
+const stallMessage = () => `${whoFailed(null) ?? 'The AI'} stopped answering for ${spell(stallLimit())}, so I gave up on that one. Ask me again?`;
 /** CLU 2: who to name when a reply fails: the provider, or for a local model its server ("Ollama"), and for Free Claude
  * Code the provider it was reaching ("Free Claude Code (nvidia_nim)") unless FCC itself couldn't be reached. Before,
  * every one of those was "Local models", whatever had really failed. */

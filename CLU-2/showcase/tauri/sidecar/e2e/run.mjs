@@ -76,9 +76,12 @@ function onMessage(m) {
   if (e.type === 'done' || e.type === 'error') {
     if (e.type === 'error') current.errors.push(e.message ?? '');
     current.ends.push({ type: e.type, at: Date.now() });
-    // A failed request moved to the next model shows "done" first and runs again: wait for the last one.
+    // A failed request moved to the next model shows "done" first and runs again: it's over once the last model that
+    // took it has finished or failed (the sidecar's log says so).
     clearTimeout(current.settle);
-    current.settle = setTimeout(() => current?.finish(), 6000);
+    const t = current;
+    const check = () => { if (current !== t) return; if (settled(t.since)) t.finish(); else t.settle = setTimeout(check, 3000); };
+    t.settle = setTimeout(check, 3000);
   }
 }
 
@@ -96,6 +99,12 @@ function logLines(sinceIso) {
   }
   return out;
 }
+/** Whether the request asked at `since` is over: after its last "model" line, a request_done, reply_failed or stalled. */
+function settled(since) {
+  const lines = logLines(since);
+  const last = lines.map((l) => l.kind).lastIndexOf('model');
+  return last >= 0 && lines.slice(last + 1).some((l) => ['request_done', 'reply_failed', 'stalled'].includes(l.kind));
+}
 async function waitForLog(kind, pred, ms) {
   const t0 = new Date(Date.now() - 60_000).toISOString(), end = Date.now() + ms;
   while (Date.now() < end) {
@@ -108,7 +117,7 @@ async function waitForLog(kind, pred, ms) {
 function ask(name, question) {
   return new Promise((resolve) => {
     const since = new Date().toISOString(), t0 = Date.now();
-    current = { name, question, text: '', draws: [], errors: [], asks: [], ends: [], settle: null };
+    current = { name, question, since, text: '', draws: [], errors: [], asks: [], ends: [], settle: null };
     const finish = () => {
       if (!current || current.name !== name) return;
       clearTimeout(timer); clearTimeout(current.settle);

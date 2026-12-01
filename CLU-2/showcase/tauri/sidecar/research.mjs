@@ -153,8 +153,34 @@ export function researchText(query, ranked, read, engineFooter = '') {
   return `${out}\n${HOW_TO_USE}`;
 }
 
+// Reference wikis searched directly (their own MediaWiki search API: free, no key) when the search engines return
+// nothing (they often refuse requests from servers, and sometimes from home connections too) or nothing better than
+// community pages. Wikipedia always; a specialist wiki when the question is in its field.
+export const WIKIS = [
+  { name: 'Wikipedia', api: 'https://en.wikipedia.org/w/api.php', page: 'https://en.wikipedia.org/wiki/', topic: null },
+  { name: 'Lexicanum', api: 'https://wh40k.lexicanum.com/mediawiki/api.php', page: 'https://wh40k.lexicanum.com/wiki/', topic: /warhammer|40k|40,000|primarch|horus heresy|space marine|adeptus|imperium of man|black library|astartes|chaos god/i },
+];
+const UA = 'CLU2-desktop-research/1.0 (open-source desktop assistant)';
+const stripTags = (h) => String(h ?? '').replace(/<[^>]*>/g, '').replace(/&quot;/g, '"').replace(/&amp;/g, '&').replace(/&#0?39;/g, "'").replace(/&[a-z]+;/g, ' ').replace(/\s+/g, ' ').trim();
+
+/** Results from the reference wikis for this question: [{ title, url, snippet, rank }]. Failures give none. */
+export async function wikiSearch(query, { signal, fetchImpl = fetch, perWiki = 4, guard = async () => null } = {}) {
+  const wikis = WIKIS.filter((w) => !w.topic || w.topic.test(query));
+  const lists = await Promise.all(wikis.map(async (w) => {
+    const url = `${w.api}?action=query&list=search&format=json&srlimit=${perWiki}&srsearch=${encodeURIComponent(query)}`;
+    try {
+      if (await guard(url)) return [];
+      const res = await fetchImpl(url, { signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(6000)]) : AbortSignal.timeout(6000), headers: { 'user-agent': UA, accept: 'application/json' } });
+      if (!res.ok) return [];
+      const hits = (await res.json())?.query?.search ?? [];
+      return hits.map((h) => ({ title: `${h.title} - ${w.name}`, url: `${w.page}${encodeURIComponent(String(h.title).replace(/ /g, '_'))}`, snippet: stripTags(h.snippet) }));
+    } catch { return []; }
+  }));
+  return lists.flat().map((r, i) => ({ ...r, rank: 100 + i }));
+}
+
 /** web_search, ranked and read. `searchTool` and `fetchTool`: GG Coder's tools (fetchTool keeps its safety checks). */
-export function withResearch(searchTool, fetchTool, { budgetMs = READ_BUDGET_MS, pages = READ_PAGES } = {}) {
+export function withResearch(searchTool, fetchTool, { budgetMs = READ_BUDGET_MS, pages = READ_PAGES, wikis = wikiSearch, guard } = {}) {
   return {
     ...searchTool,
     description: `${searchTool.description} Results come ranked (official and reference sources first) with excerpts read from the top pages.`,
@@ -164,9 +190,16 @@ export function withResearch(searchTool, fetchTool, { budgetMs = READ_BUDGET_MS,
       const shown = Math.min(args?.max_results ?? 6, 10);
       const raw = await searchTool.execute({ ...args, max_results: Math.max(shown, 8) }, context);
       const text = typeof raw === 'string' ? raw : raw?.content;
-      const results = parseResults(text);
-      if (!results.length) return raw; // no results, or a side search's own answer
-      const footer = /\n\(\d+ results? from [^\n]*\)\s*$/.exec(text)?.[0]?.trim() ?? '';
+      let results = parseResults(text);
+      // A side search's own answer (Claude Code's) is already researched: as it was.
+      if (!results.length && raw && typeof raw === 'object' && !/^No search results/.test(String(text))) return raw;
+      let footer = /\n\(\d+ results? from [^\n]*\)\s*$/.exec(text)?.[0]?.trim() ?? '';
+      // Nothing from the engines, or nothing better than community pages: the reference wikis too.
+      if (!results.length || Math.min(...results.map((r) => tierOf(r.url, query))) > 2) {
+        const extra = await wikis(query, { signal: context?.signal, ...(guard ? { guard } : {}) });
+        if (extra.length) { results = [...results, ...extra]; footer = `${footer ? `${footer} ` : ''}(and ${extra.length} from reference wikis' own search)`.trim(); }
+      }
+      if (!results.length) return raw;
       const ranked = rankResults(results, query).slice(0, shown);
       const targets = pagesToRead(ranked, pages);
       let read = [];

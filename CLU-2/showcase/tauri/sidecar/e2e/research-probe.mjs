@@ -30,7 +30,7 @@ for (const q of QUERIES) {
   const excerpts = text.includes('Read from the top sources:') ? text.split('Read from the top sources:')[1] : '';
   const row = { test: q.test, query: q.query, seconds: Math.round((Date.now() - t0) / 100) / 10, error,
     ranked: text.split('\n').filter((l) => /^\d+\. \[/.test(l)), pagesRead: (excerpts.match(/^\[[^\]]+\]/gm) ?? []),
-    facts: q.facts(excerpts), excerptChars: excerpts.length, sample: excerpts.slice(0, 1500) };
+    facts: q.facts(excerpts), excerptChars: excerpts.length, head: text.slice(0, 300), sample: excerpts.slice(0, 1500) };
   out.push(row);
   console.error(`[research] ${q.test} ${row.seconds}s read ${row.pagesRead.join(' ')} facts ${JSON.stringify(row.facts)}`);
 }

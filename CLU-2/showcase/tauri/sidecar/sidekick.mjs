@@ -1594,7 +1594,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
       if (h) { reply.push(h); lastReply = h; fresh = false; }
     };
     const ctl = controller;
-    watch = stallWatch(STALL_MS, () => { stalled = true; logLine('stalled', { turn, ms: Date.now() - use.t }); ctl.abort(); });
+    watch = stallWatch(stallLimit(), () => { stalled = true; logLine('stalled', { turn, ms: Date.now() - use.t }); ctl.abort(); });
     const retries = retryBudget();
     logLine('model', { turn, model: config.model, slot: routed?.slot ?? 'default' });
     for await (const e of agentEvents(agent.prompt(content))) {
@@ -1748,7 +1748,19 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
   }
 }
 const STALL_MS = 120_000;
-const stallMessage = () => `${whoFailed(null) ?? 'The AI'} stopped answering for two minutes, so I gave up on that one. Ask me again?`;
+// CLU 2: a model running on this computer's processor can take minutes to read a long prompt before its first word;
+// two minutes of quiet there isn't a hung connection. Models on this computer (Ollama, LM Studio, a server of their own
+// on this computer, or one Free Claude Code reaches on it) get ten.
+const LOCAL_STALL_MS = 600_000;
+const onThisComputer = (model = config.model) => {
+  if (config.provider !== 'local') return false;
+  const s = serverFor(servers(), model);
+  if (!s) return false;
+  if (s.id === FCC.id) return /^(ollama|lmstudio|llamacpp)\//.test(parseLocalModelId(model ?? '')?.rawId ?? '');
+  return !s.custom || /\/\/(127\.0\.0\.1|localhost|\[::1\])[:/]/.test(s.baseUrl ?? '');
+};
+const stallLimit = () => (onThisComputer() ? LOCAL_STALL_MS : STALL_MS);
+const stallMessage = () => `${whoFailed(null) ?? 'The AI'} stopped answering for ${stallLimit() / 60_000} minutes, so I gave up on that one. Ask me again?`;
 /** CLU 2: who to name when a reply fails: the provider, or for a local model its server ("Ollama"), and for Free Claude
  * Code the provider it was reaching ("Free Claude Code (nvidia_nim)") unless FCC itself couldn't be reached. Before,
  * every one of those was "Local models", whatever had really failed. */

@@ -3,8 +3,8 @@
 // No Dock icon (LSUIElement + Accessory policy) and no taskbar entries on Windows/Linux.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-#[cfg(target_os = "macos")]
 mod fcc;
+#[cfg(target_os = "macos")]
 mod fullscreen;
 #[cfg(target_os = "linux")]
 mod linux;

@@ -59,3 +59,16 @@ Left as they are, on purpose:
 | File | Change |
 | --- | --- |
 | `.github/workflows/clu2-windows.yml` (repository root, new) | Builds `CLU-2-Setup.exe` on `windows-latest`, writes its SHA-256, uploads both, then installs and smoke-tests it. |
+
+## 4. Agent file tools: `edit_file` and `find_files`
+
+| File | Change |
+| --- | --- |
+| `showcase/tauri/sidecar/filetools.mjs` (new) | The bounded file walk and glob matching for `find_files`; edit planning (exact, unique target), encoding detection, the backed-up atomic write and the per-file lock for `edit_file`. |
+| `showcase/tauri/sidecar/tools.mjs` | The two tool definitions, routed through `safety.mjs`; `write_file` and `search_files` descriptions point to them. |
+| `showcase/tauri/sidecar/safety.mjs` | `checkFind` (`checkRead` plus the workspace rule); `edit_file` arguments logged as lengths only. |
+| `showcase/tauri/sidecar/agents.mjs` | `find_files` for every agent type; `edit_file` for makers only (Builder, Writer). |
+| `showcase/tauri/sidecar/sidekick.mjs`, `route.mjs` | The companion's "editing" / "finding" labels; `edit_file` counts as code work for routing. |
+| `showcase/tauri/sidecar/test/edittools.test.mjs` (new) | Edits, targets, discovery, exclusions, traversal, symlinks, credentials, unauthorized writes, rollback, parallel agents. |
+
+See `TEST-REPORT.md`, "Agent file tools".

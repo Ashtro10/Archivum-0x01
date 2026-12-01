@@ -93,6 +93,8 @@ export function redactArgs(name, args = {}) {
   // text too, and reading them as a list crashed the request before the tool could say what was wrong.
   if (name === 'act_in_app') return { ...args, steps: Array.isArray(args.steps) ? args.steps.map((s) => (['type', 'set', 'fill'].includes(s?.do) ? { ...s, text: len(s.text) } : s)) : args.steps == null ? [] : `[${typeof args.steps}, ${len(typeof args.steps === 'string' ? args.steps : JSON.stringify(args.steps)).slice(1)}` };
   if (name === 'write_file') return { path: args.path, content: len(args.content) };
+  // edit_file: where and how, never the text found or put in.
+  if (name === 'edit_file') return { path: args.path, action: args.action, target: len(args.target), ...(args.text != null ? { text: len(args.text) } : {}) };
   // What goes to a connected app, a skill's steps and a job's brief can hold their words too.
   if (name === 'use_connection') return { ...args, args: len(args.args) };
   if (name === 'save_skill') return { ...args, steps: len(args.steps) };
@@ -111,6 +113,22 @@ export function checkRead(p, home, { recursive = false } = {}) {
     return { ...verdict(BLOCK, `Searching all of ${p} reaches into other apps' data${mac ? ' and sets off macOS privacy prompts' : ''}. Pick a specific folder (like Documents or Downloads)${mac ? ', or use Spotlight (mdfind) to find files by name' : ''}.`), path: abs };
   }
   return { ...verdict(SAFE), path: abs };
+}
+
+/** find_files: checkRead for a recursive search, kept to the workspace (`workspace`: the agent's own folder, or the
+ *  folder the chat works in). Elsewhere in the home folder (or the temp folder) needs a yes; outside them, never. */
+export function checkFind(p, home, { workspace = null } = {}) {
+  const v = checkRead(p, home, { recursive: true });
+  if (v.level === BLOCK) return v;
+  home = slash(home);
+  const abs = v.path, all = bothOf(abs);
+  const ws = workspace ? norm(workspace, home) : home, wsAll = [ws, realOf(ws)];
+  if (all.every((a) => wsAll.some((w) => a === w || a.startsWith(w + '/')))) return v;
+  const realHome = realOf(home), tmp = (a) => /^\/(private\/)?tmp(\/|$)/.test(a) || /^[a-z]:\/Users\/[^/]+\/AppData\/Local\/Temp(\/|$)/i.test(a);
+  if (all.every((a) => [home, realHome].some((h) => a.startsWith(h + '/')) || tmp(a))) {
+    return { ...verdict(ASK, `Search ${rel(abs, home) || abs}, outside the folder I'm working in?`), path: abs };
+  }
+  return { ...verdict(BLOCK, `${p} is outside your home folder, so I won't search it.`), path: abs };
 }
 
 /** write_file. Existing files need a yes; secrets, startup files and system folders never. `own`: a folder that is

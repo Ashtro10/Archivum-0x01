@@ -9,7 +9,9 @@ import { fileURLToPath } from 'node:url';
 import { createWebFetchTool, createWebSearchTool, runSideWebSearch, runSideWebSearchViaClaudeCode } from '@kenkaiiii/ggcoder/web';
 import { z } from 'zod';
 import { parseSipsSize, readProblem, rematch, sameBounds, shotFits, shotMap, shotProblem, shotUnits, snapRect, toScreen } from './pointing.mjs';
-import { ASK, BLOCK, checkDrawAction, checkFetch, checkOpen, checkRead, checkWrite, classifyCommand, isRiskyClick, isYes, riskyKind } from './safety.mjs';
+import { ASK, BLOCK, checkDrawAction, checkFetch, checkFind, checkOpen, checkRead, checkWrite, classifyCommand, isRiskyClick, isYes, riskyKind } from './safety.mjs';
+import { EDIT_ACTIONS, EDIT_MAX_BYTES, FIND_LIMIT, FIND_MAX_LIMIT, decodeFile, encodeFile, findFiles, findText, hashOf, planEdit, safeWrite, withFileLock } from './filetools.mjs';
+import { roamiesDir } from './datadir.mjs';
 import { CARDS, DrawArgs, drawModelSchema, LIMITS, checkDraw, createLists, createParts, createPhotos, describeParts, faviconFor, pickTextMatch, quizNote, readSecs, resolveTargets, unjson } from './draw.mjs';
 import { plain } from './intro.mjs';
 import { withResearch } from './research.mjs';
@@ -296,7 +298,7 @@ export function oneYesNoAtATime(ask) {
   };
 }
 
-export function createTools({ allowActions, ui, ask, openUrl, onCommitments, focus = null, firedReminders = () => [], showList, fmtWhen, commitmentsText, userName, onPlan = () => {}, speak = () => false, onHandoff = () => {}, watchClicks = () => {}, onInkGone = () => {}, askShell = async () => ({ ok: false, error: 'Roamies isn\'t running.' }), workdir = HOME, own = null, sideSearch = async () => null, pointScale = () => 'pixels', skipAllow = () => false, jobs = null, skills = null, saveAvatarPin = () => {} }) {
+export function createTools({ allowActions, ui, ask, openUrl, onCommitments, focus = null, firedReminders = () => [], showList, fmtWhen, commitmentsText, userName, onPlan = () => {}, speak = () => false, onHandoff = () => {}, watchClicks = () => {}, onInkGone = () => {}, askShell = async () => ({ ok: false, error: 'Roamies isn\'t running.' }), workdir = HOME, own = null, sideSearch = async () => null, pointScale = () => 'pixels', skipAllow = () => false, jobs = null, skills = null, saveAvatarPin = () => {}, editBackupDir = null }) {
   const webFetch = createWebFetchTool(undefined, { guardUrl: guardFetch });
   // Relative paths (and run_command) start in workdir: ~/Roamies for the chat, its own folder for an agent.
   const at = (p) => { const s = String(p ?? ''); return /^~(?=$|\/|\\)/.test(s) || path.isAbsolute(s) || /^[a-z]:[\\/]/i.test(s) ? s : path.join(workdir, s); };
@@ -380,6 +382,8 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, foc
   }
   // A yes/no in an input bubble. Stop (or the turn ending) counts as no.
   // Only the yes/no is skipped (skipAllow: the user turned "Skip Allow prompts" on). BLOCK verdicts never reach here.
+  // edit_file's undo: the backup of the last edit to each file, while the file is still as that edit left it.
+  const undoable = new Map();
   async function confirm(question, ctx) {
     if (skipAllow()) return true;
     const answer = await ask({ placeholder: question, choices: ['Allow', "Don't allow"] }, ctx?.signal);
@@ -1061,7 +1065,7 @@ A drawing stays until it's cleared, the window changes or the next one replaces 
       },
     },
     {
-      name: 'search_files', description: `Search file contents under a specific folder for a text pattern (regex). Not your whole home folder: that trips macOS privacy prompts. To find files by name anywhere, use run_command with ${process.platform === 'darwin' ? 'mdfind' : LINUX ? 'find or locate' : 'dir /s'}.`,
+      name: 'search_files', description: `Search file contents under a specific folder for a text pattern (regex). Not your whole home folder: that trips macOS privacy prompts. To find files by name, use find_files.`,
       parameters: z.object({ pattern: z.string(), dir: z.string() }),
       execute: async ({ pattern, dir }) => {
         const d = allowed(checkRead(at(dir), HOME, { recursive: true }));
@@ -1069,7 +1073,7 @@ A drawing stays until it's cleared, the window changes or the next one replaces 
       },
     },
     {
-      name: 'write_file', description: "Create or overwrite a text file (missing folders are made). Use this, not run_command, to create or change files: a new file needs no yes, overwriting asks. Several files: one call each, in the same turn (a shell loop that makes files has to ask).",
+      name: 'write_file', description: "Create or overwrite a text file (missing folders are made). Use this, not run_command, to create or change files: a new file needs no yes, overwriting asks. For a change to part of an existing file, use edit_file. Several files: one call each, in the same turn (a shell loop that makes files has to ask).",
       parameters: z.object({ path: z.string(), content: z.string() }), executionMode: 'sequential',
       execute: async ({ path: p, content }, ctx) => {
         if (!allowActions()) throw new Error(actionsOff);
@@ -1081,6 +1085,69 @@ A drawing stays until it's cleared, the window changes or the next one replaces 
         await fs.mkdir(path.dirname(f), { recursive: true });
         await fs.writeFile(f, content);
         return `Wrote ${content.length} characters to ${f}.`;
+      },
+    },
+    {
+      name: 'edit_file', description: 'Change part of an existing text file without rewriting it: replace, delete, or insert before/after one exact piece of text (target) that must appear exactly once; copy it from read_file, spaces included. Missing or repeated targets change nothing. The old file is backed up; action "undo" puts back the last edit_file change to that file. To make a new file or rewrite a whole one, use write_file.',
+      parameters: z.object({
+        path: z.string(),
+        action: z.enum([...EDIT_ACTIONS, 'undo']),
+        target: z.string().optional().describe('The exact text to find (must occur once). Not used by undo.'),
+        text: z.string().optional().describe('The new text, for replace and insert_before/insert_after.'),
+      }), executionMode: 'sequential',
+      execute: async ({ path: p, action, target, text }, ctx) => {
+        if (!allowActions()) throw new Error(actionsOff);
+        p = at(p);
+        const st = await fs.stat(expand(p)).catch(() => null);
+        if (!st) throw new Error(`${p} doesn't exist, so nothing was changed. edit_file only changes existing files; to make one, use write_file.`);
+        if (!st.isFile()) throw new Error(`${p} isn't a file, so nothing was changed.`);
+        if (st.size > EDIT_MAX_BYTES) throw new Error(`${p} is over ${EDIT_MAX_BYTES >> 20} MB, too big for edit_file.`);
+        // The same check write_file makes (keys, startup files, outside home: never; an existing file outside the
+        // agent's own folder: a yes). It also covers where a symlink really leads; the real file is what gets written.
+        const v = checkWrite(p, HOME, { exists: true, own });
+        const f = await fs.realpath(allowed(v));
+        const backups = editBackupDir ?? path.join(roamiesDir(), 'Edit Backups');
+        return withFileLock(path.join(backups, 'locks'), f, async () => {
+          const before = await fs.readFile(f);
+          if (action === 'undo') {
+            const last = undoable.get(f);
+            if (!last) throw new Error(`There's no edit_file change to ${p} to undo in this session.`);
+            if (hashOf(before) !== last.hash) throw new Error(`${p} has changed since that edit, so undo would lose those changes; nothing was changed.`);
+            if (v.level === ASK && !(await confirm(`Undo the last edit to ${path.basename(f)}?`, ctx))) throw new Error(`${userName} said no, so ${p} wasn't changed.`);
+            await safeWrite(f, before, await fs.readFile(last.backup), { backupDir: backups });
+            undoable.delete(f);
+            return `Undid the last edit to ${f}: it is back as it was before.`;
+          }
+          const file = decodeFile(before);
+          const plan = planEdit(file.text, { action, target, text });
+          const what = `${action.replace('_', ' ')}${plan.removed ? ` ${plan.removed} line${plan.removed === 1 ? '' : 's'}` : ''} at line ${plan.line}`;
+          if (v.level === ASK && !(await confirm(`Edit ${path.basename(f)} (${what})?`, ctx))) throw new Error(`${userName} said no, so ${p} wasn't changed.`);
+          const bytes = encodeFile(plan.text, file);
+          const { backup, hash } = await safeWrite(f, before, bytes, { backupDir: backups });
+          undoable.set(f, { backup, hash });
+          return `Edited ${f}: ${what}${plan.added ? `, ${plan.added} line${plan.added === 1 ? '' : 's'} in` : ''}. The file is now ${bytes.length} bytes (${file.encoding}${file.bom ? ' with BOM' : ''}${plan.text.includes('\r\n') ? ', CRLF' : ''}, as before). Backed up first; edit_file with action "undo" reverts it. Read it back to check the change.`;
+        });
+      },
+    },
+    {
+      name: 'find_files', description: `Find files and folders by name or glob pattern ("*.md", "report*.pdf", "src/**/*.test.js") under one folder (default: the folder you work in). Skips node_modules, .git, build output and caches, and hidden files unless hidden is true; include lists skipped folder names to search anyway. Returns each path with its type, size and when it changed, at most limit (default ${FIND_LIMIT}).`,
+      parameters: z.object({
+        pattern: z.string(),
+        dir: z.string().optional(),
+        limit: z.number().int().min(1).max(FIND_MAX_LIMIT).optional(),
+        hidden: z.boolean().optional(),
+        include: z.array(z.string()).max(10).optional(),
+      }),
+      execute: async ({ pattern, dir, limit, hidden = false, include = [] }, ctx) => {
+        const v = checkFind(at(dir ?? '.'), HOME, { workspace: own ?? workdir });
+        const root = allowed(v);
+        if (v.level === ASK && !(await confirm(v.reason, ctx))) throw new Error(`${userName} said no, so I didn't search ${root}.`);
+        const st = await fs.stat(root).catch(() => null);
+        if (!st?.isDirectory()) throw new Error(`${root} isn't a folder.`);
+        // Each folder entered and each result goes through the same read check as read_file: key and password files
+        // and other apps' private data are left out, also when a symlink leads there.
+        const allowEntry = (abs) => checkRead(abs, HOME).level !== BLOCK;
+        return clip(findText(root, pattern, await findFiles(root, pattern, { limit, hidden, include, allowEntry })), 40_000);
       },
     },
     {

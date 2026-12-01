@@ -30,10 +30,11 @@ for (const t of ['what is an AI agent?', 'how do I create an agent in LangChain'
   assert.ok(!wantsAgent(t), `not a request for one: ${t}`);
 
 // Tools: never the screen or the user's lists.
-const all = ['take_screenshot', 'read_file', 'write_file', 'run_command', 'web_search', 'web_fetch', 'list_files', 'search_files', 'draw', 'act_in_app', 'open', 'remember_commitment'].map((name) => ({ name }));
+const all = ['take_screenshot', 'read_file', 'write_file', 'run_command', 'web_search', 'web_fetch', 'list_files', 'search_files', 'find_files', 'edit_file', 'draw', 'act_in_app', 'open', 'remember_commitment'].map((name) => ({ name }));
 for (const type of AGENT_TYPES) {
   const names = toolsFor(type, all).map((t) => t.name);
-  assert.deepEqual(names.sort(), ['list_files', 'read_file', 'run_command', 'search_files', 'web_fetch', 'web_search', 'write_file']);
+  const extra = type === 'maker' ? ['edit_file', 'find_files'] : ['find_files'];
+  assert.deepEqual(names.sort(), ['list_files', 'read_file', 'run_command', 'search_files', 'web_fetch', 'web_search', 'write_file', ...extra].sort());
   assert.ok(!names.some((n) => SCREEN_TOOLS.includes(n)));
 }
 assert.deepEqual(toolsFor('hacker', all), [], 'an unknown type gets nothing');

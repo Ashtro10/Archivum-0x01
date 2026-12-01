@@ -1,0 +1,260 @@
+# CLU 2: builds the Windows installer (CLU-2-Setup.exe) on a Windows runner and tests it the way a user installs it:
+# silent install, every part in place, first launch (the sidecar and the Free Claude Code proxy start), a chat stream
+# and a tool call through the proxy against a local mock provider, settings kept across a restart, the proxy ending
+# with the app, and a silent uninstall. Adapted from the Windows leg of Roamies' release.yml.
+name: CLU 2 Windows installer
+
+on:
+  push:
+    paths:
+      - 'CLU-2/**'
+      - '.github/workflows/clu2-windows.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 150
+    defaults:
+      run:
+        shell: bash
+        working-directory: CLU-2/showcase/tauri
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: CLU-2/showcase/tauri/sidecar/package-lock.json
+
+      - name: Install sidecar dependencies
+        working-directory: CLU-2/showcase/tauri/sidecar
+        run: npm ci
+
+      - name: Test sidecar
+        working-directory: CLU-2/showcase/tauri/sidecar
+        run: npm test
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            CLU-2/showcase/tauri/src-tauri -> target
+            CLU-2/showcase/tauri/src-tauri/voice-win -> target
+            CLU-2/showcase/tauri/src-tauri/hands-win -> target
+          key: clu2-x86_64-pc-windows-msvc
+
+      - name: Install the Tauri CLI
+        run: cargo install tauri-cli --version "^2" --locked
+
+      # fetch-fcc.sh uses uv to fetch CPython and install Free Claude Code from its own lock file.
+      - name: Install uv
+        run: python -m pip install "uv>=0.13.7"
+
+      # Same NSIS prefetch as Roamies' release.yml (the bundler's own GitHub download can time out).
+      - name: Prefetch NSIS for the Windows installer
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $dir = Join-Path $env:LOCALAPPDATA 'tauri'; $tmp = Join-Path $env:RUNNER_TEMP 'nsis'
+          New-Item -ItemType Directory -Force $dir, $tmp | Out-Null
+          try {
+            gh release download nsis-3.13 -R tauri-apps/binary-releases -p nsis-3.13.zip -D $tmp --clobber
+            if ($LASTEXITCODE) { throw 'NSIS download failed' }
+            gh release download nsis_tauri_utils-v0.5.3 -R tauri-apps/nsis-tauri-utils -p nsis_tauri_utils.dll -D $tmp --clobber
+            if ($LASTEXITCODE) { throw 'nsis_tauri_utils download failed' }
+            if ((Get-FileHash (Join-Path $tmp 'nsis-3.13.zip') -Algorithm SHA1).Hash -ne 'DB14F8AF2EA346B786C6AE19343F61AAF5E09B8E') { throw 'NSIS hash mismatch' }
+            if ((Get-FileHash (Join-Path $tmp 'nsis_tauri_utils.dll') -Algorithm SHA1).Hash -ne '75197FEE3C6A814FE035788D1C34EAD39349B860') { throw 'nsis_tauri_utils hash mismatch' }
+            Remove-Item -Recurse -Force (Join-Path $dir 'NSIS'), (Join-Path $dir 'nsis-3.13') -ErrorAction SilentlyContinue
+            Expand-Archive (Join-Path $tmp 'nsis-3.13.zip') -DestinationPath $dir
+            Rename-Item (Join-Path $dir 'nsis-3.13') 'NSIS'
+            $add = Join-Path $dir 'NSIS/Plugins/x86-unicode/additional'
+            New-Item -ItemType Directory -Force $add | Out-Null
+            Copy-Item (Join-Path $tmp 'nsis_tauri_utils.dll') $add
+            Write-Host "NSIS ready in $dir"
+          } catch { Write-Host "Couldn't prefetch NSIS ($_); the bundler will download it itself." }
+
+      - name: Build the installer
+        id: build
+        env:
+          TAURI_BUNDLES: nsis
+        run: ./build.sh release --target x86_64-pc-windows-msvc
+
+      - name: Name the installer and checksum it
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem "src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*-setup.exe" | Select-Object -First 1
+          if (-not $setup) { throw 'No installer was built' }
+          New-Item -ItemType Directory -Force out | Out-Null
+          Copy-Item $setup.FullName out/CLU-2-Setup.exe
+          $hash = (Get-FileHash out/CLU-2-Setup.exe -Algorithm SHA256).Hash.ToLower()
+          "$hash  CLU-2-Setup.exe" | Out-File -Encoding ascii out/CLU-2-Setup.exe.sha256
+          $size = [math]::Round((Get-Item out/CLU-2-Setup.exe).Length / 1MB, 1)
+          "Built from $($setup.Name): $size MB"
+          Write-Host "::notice title=CLU-2-Setup.exe SHA-256::$hash ($size MB)"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CLU-2-Setup
+          path: |
+            CLU-2/showcase/tauri/out/CLU-2-Setup.exe
+            CLU-2/showcase/tauri/out/CLU-2-Setup.exe.sha256
+          if-no-files-found: error
+
+      # Each check below prints a "RESULT <name>: PASS|FAIL" line and an annotation, so the test report can quote them.
+      - name: Smoke test the installed app
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $results = [ordered]@{}
+          function Result($name, $ok, $detail = '') {
+            $results[$name] = $ok
+            $word = if ($ok) { 'PASS' } else { 'FAIL' }
+            Write-Host "RESULT ${name}: $word $detail"
+            if ($ok) { Write-Host "::notice title=${name}::PASS $detail" } else { Write-Host "::error title=${name}::FAIL $detail" }
+          }
+          function Health { try { (Invoke-WebRequest -UseBasicParsing -TimeoutSec 2 http://127.0.0.1:8082/health).StatusCode -eq 200 } catch { $false } }
+          function FccPythons { @(Get-CimInstance Win32_Process -Filter "Name = 'python.exe'" | Where-Object { $_.ExecutablePath -like '*CLU 2*' }) }
+
+          # 1. Install, silently and per user, as Roamies' release smoke test does.
+          $p = Start-Process -FilePath (Resolve-Path out/CLU-2-Setup.exe) -ArgumentList '/S' -Wait -PassThru
+          $app = Get-ChildItem (Join-Path $env:LOCALAPPDATA 'CLU 2'), (Join-Path $env:ProgramFiles 'CLU 2') -Filter clu-2.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+          Result 'install' ((-not $p.ExitCode) -and $app) "exit $($p.ExitCode), app at $($app.FullName)"
+          if (-not $app) { exit 1 }
+          $dir = $app.DirectoryName
+          $missing = @('roamies-node.exe', 'roamies-voice.exe', 'roamies-hands.exe', 'sidecar/sidekick.mjs', 'msvcp140.dll', 'vcruntime140.dll', 'onnxruntime.dll', 'fcc/python/python.exe') | Where-Object { -not (Test-Path (Join-Path $dir $_)) }
+          Result 'installed-files' (-not $missing) "missing: $($missing -join ', ')"
+          $lnk = @(Get-ChildItem (Join-Path $env:APPDATA 'Microsoft/Windows/Start Menu/Programs') -Recurse -Filter '*.lnk' -ErrorAction SilentlyContinue | Where-Object { $_.Name -like 'CLU 2*' })
+          Result 'start-menu-shortcut' ($lnk.Count -gt 0) "$($lnk.FullName -join ', ')"
+          $uninst = Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall', 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall' -ErrorAction SilentlyContinue | ForEach-Object { Get-ItemProperty $_.PSPath } | Where-Object { $_.DisplayName -eq 'CLU 2' } | Select-Object -First 1
+          Result 'apps-and-features-entry' ([bool]$uninst) "DisplayName=$($uninst.DisplayName) Publisher=$($uninst.Publisher)"
+
+          # 2. The Windows helpers start from where they were installed.
+          & (Join-Path $dir 'roamies-hands.exe') --self-test
+          Result 'hands-helper-self-test' (-not $LASTEXITCODE)
+          $ort = & (Join-Path $dir 'roamies-voice.exe') --test-ort
+          Result 'voice-helper-onnx-runtime' (-not $LASTEXITCODE) "$ort"
+          $perms = & (Join-Path $dir 'roamies-voice.exe') --perms
+          Result 'voice-helper-starts' ([bool]($perms -match '"type":"perms"'))
+
+          # 3. The bundled FCC runs on its own and answers (version check, no network needed).
+          $ver = & (Join-Path $dir 'fcc/python/python.exe') -I -c "from free_claude_code.cli.entrypoints import serve; serve(['--version'])"
+          Result 'bundled-fcc-version' ([bool]($ver -match 'free-claude-code 6\.19\.65')) "$ver"
+
+          # 4. First launch: a mock OpenAI-style provider stands in for a real one (no API key in CI). FCC reads these
+          #    two settings from the app's environment, which it inherits; nothing is saved to FCC's config.
+          $mock = Join-Path $env:RUNNER_TEMP 'mock_openai.py'
+          @'
+          import json, sys, time
+          from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+          class H(BaseHTTPRequestHandler):
+              def log_message(self, *a): pass
+              def do_GET(self):
+                  b = json.dumps({"object": "list", "data": [{"id": "mock-vision", "object": "model", "context_length": 131072}]}).encode()
+                  self.send_response(200); self.send_header("Content-Type", "application/json"); self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
+              def do_POST(self):
+                  body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
+                  tools = body.get("tools") or []
+                  has_tool = any(m.get("role") == "tool" for m in body.get("messages", []))
+                  self.send_response(200); self.send_header("Content-Type", "text/event-stream"); self.end_headers()
+                  def ev(d): self.wfile.write(b"data: " + json.dumps(d).encode() + b"\n\n"); self.wfile.flush()
+                  base = {"id": "c1", "object": "chat.completion.chunk", "created": int(time.time()), "model": body.get("model")}
+                  if tools and not has_tool:
+                      ev(base | {"choices": [{"index": 0, "delta": {"role": "assistant", "tool_calls": [{"index": 0, "id": "call_1", "type": "function", "function": {"name": tools[0]["function"]["name"], "arguments": "{}"}}]}}]})
+                      ev(base | {"choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}]})
+                  else:
+                      for w in ["Hello ", "from ", "the ", "mock."]:
+                          ev(base | {"choices": [{"index": 0, "delta": {"content": w}}]})
+                      ev(base | {"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]})
+                  self.wfile.write(b"data: [DONE]\n\n")
+          ThreadingHTTPServer(("127.0.0.1", 9911), H).serve_forever()
+          '@ | Set-Content -Encoding utf8 $mock
+          # The runner's own Python runs the mock, so the bundled python.exe count below is FCC's alone.
+          $mockProc = Start-Process -FilePath (Get-Command python).Source -ArgumentList @('-I', $mock) -PassThru -WindowStyle Hidden
+          $prov = 'custom_0123456789abcdef0123456789abcdef'
+          $env:FCC_CUSTOM_PROVIDERS = "[{`"provider_id`":`"$prov`",`"display_name`":`"Mock`",`"base_url`":`"http://127.0.0.1:9911/v1`",`"api_keys`":[`"mock`"],`"api_format`":`"openai_chat`",`"model_ids`":[`"mock-vision`"]}]"
+          $env:MODEL = "$prov/mock-vision"
+          # Voice off so the first run doesn't download the voice model; onboarded so the setup guide doesn't open.
+          $data = Join-Path $env:RUNNER_TEMP 'clu2-installed'
+          New-Item -ItemType Directory -Force $data | Out-Null
+          Set-Content (Join-Path $data 'sidekick.json') '{"onboarded":true,"setupVersion":2,"voice":false}'
+          $env:ROAMIES_DATA_DIR = $data
+          $logs = Join-Path $data 'CLU 2/Data/logs'
+          $settings = Join-Path $data 'CLU 2/Data/settings.json'
+          function Launch { Start-Process -FilePath $app.FullName -PassThru }
+          function WaitFor($cond, $secs) { for ($i = 0; $i -lt $secs; $i++) { if (& $cond) { return $true }; Start-Sleep -Seconds 1 }; return $false }
+          function LogHas($pat) { [bool](Get-ChildItem $logs -Filter *.log -ErrorAction SilentlyContinue | Select-String -Pattern $pat -Quiet) }
+          function Model { try { (Get-Content $settings -Raw | ConvertFrom-Json).model } catch { $null } }
+
+          $run = Launch
+          $sidecar = WaitFor { LogHas ' start ' } 90
+          Result 'first-launch-sidecar-starts' ($sidecar -and -not $run.HasExited)
+          $fccUp = WaitFor { Health } 90
+          Result 'fcc-proxy-starts-with-app' $fccUp "127.0.0.1:8082/health"
+          $listen = @(Get-NetTCPConnection -LocalPort 8082 -State Listen -ErrorAction SilentlyContinue)
+          Result 'fcc-listens-on-localhost-only' (($listen.Count -gt 0) -and -not ($listen | Where-Object { $_.LocalAddress -notin @('127.0.0.1') })) "addresses: $($listen.LocalAddress -join ', ')"
+          $connected = WaitFor { LogHas ' fcc \{"kind":"connected"' } 90
+          Result 'sidecar-connects-fcc' $connected
+          $picked = WaitFor { (Model) -like 'local/fcc/*' } 60
+          Result 'fcc-model-picked-by-default' $picked "model: $(Model)"
+
+          # 5. A chat through the proxy the app started: streamed, then a tool call (Chat Completions, as the sidecar sends).
+          $b1 = Join-Path $env:RUNNER_TEMP 'chat.json'; $b2 = Join-Path $env:RUNNER_TEMP 'tool.json'
+          '{"model":"claude-sonnet-5-5","stream":true,"messages":[{"role":"user","content":"hi"}]}' | Set-Content -NoNewline -Encoding ascii $b1
+          '{"model":"claude-sonnet-5-5","stream":true,"messages":[{"role":"user","content":"time?"}],"tools":[{"type":"function","function":{"name":"get_time","description":"time","parameters":{"type":"object","properties":{}}}}]}' | Set-Content -NoNewline -Encoding ascii $b2
+          $chat = (curl.exe -sN http://127.0.0.1:8082/v1/chat/completions -H 'content-type: application/json' --data-binary "@$b1") -join "`n"
+          $deltas = ([regex]::Matches($chat, '"content"')).Count
+          Result 'fcc-streaming-chat' (($deltas -ge 2) -and ($chat -match '\[DONE\]')) "$deltas content chunks"
+          $tool = (curl.exe -sN http://127.0.0.1:8082/v1/chat/completions -H 'content-type: application/json' --data-binary "@$b2") -join "`n"
+          Result 'fcc-tool-call' ([bool]($tool -match 'get_time') -and [bool]($tool -match 'tool_calls')) ''
+
+          # 6. Restart: the app is ended outright (as a crash would be); its FCC must end with it, and the next launch
+          #    keeps the settings and model and starts FCC again.
+          $before = Model
+          Stop-Process -Id $run.Id -Force
+          $fccGone = WaitFor { -not (Health) -and (FccPythons).Count -eq 0 } 20
+          Result 'fcc-ends-with-app' $fccGone "python.exe left: $((FccPythons).Count)"
+          $run = Launch
+          $again = WaitFor { Health } 90
+          $kept = WaitFor { (Model) -eq $before } 30
+          Result 'restart-fcc-starts-again' $again
+          Result 'restart-settings-and-model-kept' ($kept -and $before) "before: $before after: $(Model)"
+          Stop-Process -Id $run.Id -Force
+          WaitFor { (FccPythons).Count -eq 0 } 20 | Out-Null
+          Stop-Process -Id $mockProc.Id -Force -ErrorAction SilentlyContinue
+
+          # 7. Uninstall, silently: the app's folder and its Apps & features entry go; the user's data stays.
+          $un = Get-ChildItem $dir -Filter 'uninstall.exe' | Select-Object -First 1
+          $u = Start-Process -FilePath $un.FullName -ArgumentList '/S' -Wait -PassThru
+          $gone = WaitFor { -not (Test-Path (Join-Path $dir 'clu-2.exe')) } 60
+          $entry = Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall', 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall' -ErrorAction SilentlyContinue | ForEach-Object { Get-ItemProperty $_.PSPath } | Where-Object { $_.DisplayName -eq 'CLU 2' }
+          Result 'uninstall' ($gone -and -not $entry -and -not $u.ExitCode) "exit $($u.ExitCode); app files left: $(-not $gone); entry left: $([bool]$entry)"
+          Result 'user-data-kept-after-uninstall' (Test-Path $settings)
+
+          if (-not $results['install'] -or -not $results['first-launch-sidecar-starts']) {
+            Get-Content (Join-Path $env:USERPROFILE 'CLU 2/Data/logs/sidekick.log') -ErrorAction SilentlyContinue | Select-Object -Last 40
+          }
+          # The app's own logs (Rust side) go under the real home folder, not ROAMIES_DATA_DIR.
+          Get-Content (Join-Path $env:USERPROFILE 'CLU 2/Data/logs/fcc.log') -ErrorAction SilentlyContinue | Select-Object -Last 30
+          $failed = @($results.Keys | Where-Object { -not $results[$_] })
+          if ($failed) { throw "Failed: $($failed -join ', ')" }
+          'All smoke checks passed'
+
+      # The shell's unit tests, including fcc.rs (needs the files build.sh made: dist/, the bundled FCC and Node).
+      - name: Rust tests (app shell)
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        working-directory: CLU-2/showcase/tauri/src-tauri
+        run: cargo test --locked

@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Roamies",
+  "productName": "CLU 2",
   "version": "0.1.54",
-  "identifier": "com.kenkai.roamies",
+  "identifier": "com.clu2.desktop",
   "build": {
     "frontendDist": "../dist"
   },
@@ -25,15 +25,19 @@
       "icons/icon.ico"
     ],
     "resources": {
-      "../sidecar/dist/": "sidecar/"
+      "../sidecar/dist/": "sidecar/",
+      "fcc/": "fcc/"
     },
     "macOS": {
       "minimumSystemVersion": "13.5"
     },
-    "createUpdaterArtifacts": true,
+    "createUpdaterArtifacts": false,
     "externalBin": [
       "binaries/roamies-node"
-    ]
+    ],
+    "publisher": "CLU 2",
+    "shortDescription": "CLU 2: AI desktop companion",
+    "copyright": "CLU 2 is a fork of Roamies by Ken Kai. AGPL-3.0-only."
   },
   "plugins": {
     "updater": {
@@ -46,5 +50,6 @@
         "installMode": "passive"
       }
     }
-  }
+  },
+  "mainBinaryName": "clu-2"
 }

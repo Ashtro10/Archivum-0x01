@@ -4,6 +4,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 #[cfg(target_os = "macos")]
+mod fcc;
 mod fullscreen;
 #[cfg(target_os = "linux")]
 mod linux;
@@ -845,7 +846,7 @@ fn show_panel(app: &AppHandle, rect: Option<tauri::Rect>, toggle: bool) {
         Some(w) => w,
         None => {
             let b = WebviewWindowBuilder::new(app, PANEL_LABEL, WebviewUrl::App("panel/index.html".into()))
-                .title("Roamies")
+                .title("CLU 2")
                 .inner_size(PANEL_W, PANEL_H)
                 .resizable(false)
                 .maximizable(false)
@@ -1005,7 +1006,7 @@ fn open_onboarding(app: &AppHandle, mode: Option<&str>) {
     }
     let url = if chat { "onboarding/index.html?mode=chat" } else { "onboarding/index.html" };
     let mut b = WebviewWindowBuilder::new(app, ONBOARDING_LABEL, WebviewUrl::App(url.into()))
-        .title(if chat { "Get to know you" } else { "Welcome to Roamies" })
+        .title(if chat { "Get to know you" } else { "Welcome to CLU 2" })
         .inner_size(780.0, 540.0)
         .resizable(false)
         .maximizable(false)
@@ -1367,7 +1368,7 @@ fn build_overlays(app: &AppHandle) -> tauri::Result<()> {
         #[cfg(not(target_os = "linux"))]
         let unmanaged = false;
         let b = WebviewWindowBuilder::new(app, label, WebviewUrl::App("desktop.html".into()))
-            .title("Roamies")
+            .title("CLU 2")
             .visible(!unmanaged)
             .transparent(true)
             .decorations(false)
@@ -1839,8 +1840,8 @@ fn fallback_menu(app: &AppHandle, status: &str) {
     set_menu(app, &[
         json!({ "id": "status", "label": status, "enabled": false }),
         json!({ "sep": true }),
-        json!({ "id": "restart", "label": "Restart Roamies" }),
-        json!({ "id": "quit", "label": "Quit Roamies" }),
+        json!({ "id": "restart", "label": "Restart CLU 2" }),
+        json!({ "id": "quit", "label": "Quit CLU 2" }),
     ]);
 }
 
@@ -1868,7 +1869,7 @@ fn log_stdio(name: &str) -> Stdio {
 /// Where the app's own logs go: ~/Roamies/Data/logs. Until the sidecar has moved old data out of ~/.gg (datadir.mjs),
 /// they stay in ~/.gg, so creating the new folder here never makes that move think it's already done.
 fn log_path(home: &std::path::Path, name: &str) -> Option<PathBuf> {
-    let data = home.join("Roamies").join("Data");
+    let data = home.join("CLU 2").join("Data");
     let old = home.join(".gg");
     if !data.exists() && (old.join("sidekick").exists() || old.join("sidekick.json").exists()) {
         return Some(old.join(name));
@@ -1927,11 +1928,11 @@ fn login_item(app: &AppHandle, set: Option<bool>) {
             (false, false, false)
         } else {
             match set {
-                Some(true) => { let v = format!("\"{}\"", exe.display()); reg(&["add", KEY, "/v", "Roamies", "/t", "REG_SZ", "/d", &v, "/f"]); }
-                Some(false) => { reg(&["delete", KEY, "/v", "Roamies", "/f"]); }
+                Some(true) => { let v = format!("\"{}\"", exe.display()); reg(&["add", KEY, "/v", "CLU 2", "/t", "REG_SZ", "/d", &v, "/f"]); }
+                Some(false) => { reg(&["delete", KEY, "/v", "CLU 2", "/f"]); }
                 None => {}
             }
-            (true, reg(&["query", KEY, "/v", "Roamies"]), false)
+            (true, reg(&["query", KEY, "/v", "CLU 2"]), false)
         }
     };
     #[cfg(target_os = "linux")]
@@ -1946,6 +1947,9 @@ fn login_item(app: &AppHandle, set: Option<bool>) {
 
 /// Checks the signed update feed (latest.json on the newest GitHub release). With `install`, downloads,
 /// verifies the signature, swaps the app in place and restarts. Progress goes to the sidecar as update_status.
+/// CLU 2: off until CLU 2 has its own signed release feed (plugins.updater in tauri.conf.json).
+const UPDATE_FEED: bool = false;
+
 fn update(app: &AppHandle, install: bool) {
     use tauri_plugin_updater::UpdaterExt;
     let app = app.clone();
@@ -1963,6 +1967,12 @@ fn update(app: &AppHandle, install: bool) {
             }
             to_sidecar(&app, &m);
         };
+        // CLU 2 has no update feed of its own. The one configured for Roamies would offer Roamies' signed builds and
+        // install Roamies over CLU 2, so no check is made: the panel just says it's up to date.
+        if !UPDATE_FEED {
+            status("none", json!({}));
+            return;
+        }
         let found = match app.updater() {
             Ok(u) => u.check().await,
             Err(e) => Err(e),
@@ -2175,12 +2185,12 @@ fn main() {
                 app.set_menu(Menu::default(app.handle())?)?;
             }
 
-            let starting = MenuItem::with_id(app, "status", "Starting Roamies…", false, None::<&str>)?;
-            let quit = MenuItem::with_id(app, "quit", "Quit Roamies", true, None::<&str>)?;
+            let starting = MenuItem::with_id(app, "status", "Starting CLU 2…", false, None::<&str>)?;
+            let quit = MenuItem::with_id(app, "quit", "Quit CLU 2", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&starting, &quit])?;
             // Left click opens the panel; right click shows the short menu.
             let mut tray = TrayIconBuilder::with_id("roamies")
-                .tooltip("Roamies")
+                .tooltip("CLU 2")
                 .menu(&menu)
                 .show_menu_on_left_click(false)
                 .on_tray_icon_event(|tray, e| {
@@ -2214,14 +2224,17 @@ fn main() {
             snapshot::watch_screenshots(app.handle().clone());
             #[cfg(target_os = "macos")]
             fullscreen::watch(app.handle().clone());
+            // CLU 2: the AI proxy first, so it's answering by the time the sidecar asks for its models.
+            fcc::start(app.handle());
             spawn_sidecar(app.handle());
             Ok(())
         })
         .build(tauri::generate_context!())
-        .expect("failed to run Roamies")
+        .expect("failed to run CLU 2")
         .run(|_, e| {
             if matches!(e, tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit) {
                 sidecar::QUITTING.store(true, Ordering::SeqCst);
+                fcc::stop();
                 #[cfg(target_os = "linux")]
                 stop_overlay_host();
             }
@@ -2307,14 +2320,14 @@ mod tests {
         let _ = std::fs::remove_dir_all(&home);
         std::fs::create_dir_all(home.join(".gg").join("sidekick")).unwrap();
         assert_eq!(log_path(&home, "sidekick.log"), Some(home.join(".gg").join("sidekick.log")), "old data not moved yet");
-        assert!(!home.join("Roamies").exists(), "and Data/ isn't created early");
-        std::fs::create_dir_all(home.join("Roamies").join("Data")).unwrap();
-        let logs = home.join("Roamies").join("Data").join("logs");
+        assert!(!home.join("CLU 2").exists(), "and Data/ isn't created early");
+        std::fs::create_dir_all(home.join("CLU 2").join("Data")).unwrap();
+        let logs = home.join("CLU 2").join("Data").join("logs");
         assert_eq!(log_path(&home, "sidekick.log"), Some(logs.join("sidekick.log")), "after the move");
         assert!(logs.is_dir(), "the logs folder is made");
         let fresh = home.join("fresh");
         std::fs::create_dir_all(&fresh).unwrap();
-        assert_eq!(log_path(&fresh, "sidekick-voice.log"), Some(fresh.join("Roamies").join("Data").join("logs").join("sidekick-voice.log")), "a fresh install");
+        assert_eq!(log_path(&fresh, "sidekick-voice.log"), Some(fresh.join("CLU 2").join("Data").join("logs").join("sidekick-voice.log")), "a fresh install");
         let _ = std::fs::remove_dir_all(&home);
     }
 }

@@ -550,6 +550,19 @@ console.log('safety loophole tests: passed');
   assert.equal(checkWrite('~/Roamies/Agents/a/files/Data/x.md', H).level, SAFE, 'an agent folder named Data is theirs');
   console.log('safety (data folder) tests: passed');
 }
+// CLU 2 keeps the same folders under ~/CLU 2 (datadir.mjs), protected the same way.
+{
+  const H = '/Users/k', WH = 'C:\\Users\\ken';
+  assert.equal(checkWrite('~/CLU 2/Data/settings.json', H).level, BLOCK);
+  assert.equal(checkWrite('/Users/k/clu 2/data/memory.json', H).level, BLOCK, 'any case');
+  assert.equal(checkWrite('C:\\Users\\ken\\CLU 2\\Data\\settings.json', WH).level, BLOCK, 'on Windows too');
+  assert.equal(checkRead('~/CLU 2/Data/secrets.json', H).level, BLOCK, 'the Windows key store');
+  assert.equal(checkRead('C:\\Users\\ken\\CLU 2\\Data\\secrets.json', WH).level, BLOCK);
+  assert.equal(checkRead('~/CLU 2/Data/logs/2026-11-18.log', H).level, SAFE, 'reading its own logs is fine');
+  assert.equal(checkWrite('~/CLU 2/Skills/x/SKILL.md', H).level, BLOCK, 'skills are written only by the skill tools');
+  assert.equal(checkWrite('~/CLU 2/Agents/a/files/x.md', H).level, SAFE, 'agents still save their work');
+  console.log('safety (CLU 2 data folder) tests: passed');
+}
 
 // Commands built to make a regex backtrack for ages (CodeQL js/redos) are still read straight away.
 {

@@ -197,7 +197,7 @@ pub fn select(file: &str) -> Result<Option<[u32; 2]>, String> {
             ..Default::default()
         };
         RegisterClassW(&class);
-        let hwnd = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, w!("RoamiesSnap"), w!("Roamies: drag an area"), WS_POPUP, vx, vy, vw, vh, None, None, Some(inst.into()), None)
+        let hwnd = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, w!("RoamiesSnap"), w!("CLU 2: drag an area"), WS_POPUP, vx, vy, vw, vh, None, None, Some(inst.into()), None)
             .map_err(|e| e.to_string())?;
         let _ = ShowWindow(hwnd, SW_SHOW);
         force_front(hwnd);

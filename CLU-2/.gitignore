@@ -10,6 +10,8 @@ showcase/tauri/src-tauri/binaries/
 showcase/tauri/src-tauri/vcruntime/
 showcase/tauri/src-tauri/onnxruntime/
 showcase/tauri/src-tauri/gen/
+# CLU 2: the bundled Free Claude Code proxy (fetch-fcc.sh)
+showcase/tauri/src-tauri/fcc/
 
 # Dependencies
 node_modules/

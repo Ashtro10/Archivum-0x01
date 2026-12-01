@@ -1,6 +1,6 @@
 {
   "name": "roamies-sidekick",
-  "description": "The Roamies agent: a Node sidecar for the Roamies desktop app",
+  "description": "The CLU 2 agent: a Node sidecar for the CLU 2 desktop app (a fork of Roamies)",
   "private": true,
   "license": "AGPL-3.0-only",
   "repository": {

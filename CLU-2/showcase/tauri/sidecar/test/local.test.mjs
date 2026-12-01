@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { LOCAL_API_KEY_PLACEHOLDER, getAuthStorageKeys, getModel, getModelsForProvider } from '@kenkaiiii/gg-core';
 import {
-  LMSTUDIO, MAX_SERVERS, MIN_CONTEXT, OLLAMA, OLLAMA_KEY, connectLocal, contextNote, downNote, forgetLocal, localModels, newServer, noModelsNote,
+  FCC, FCC_ADMIN_URL, FCC_DEFAULT_MODEL, LMSTUDIO, MAX_SERVERS, MIN_CONTEXT, OLLAMA, OLLAMA_KEY, connectLocal, contextNote, downNote, forgetLocal, localModels, newServer, noModelsNote,
   serverFor, serverList, serverUrl, syncLocal,
 } from '../local.mjs';
 
@@ -78,11 +78,11 @@ const mine = [
   { id: 'ollama', label: 'Fake', baseUrl: 'http://x/v1' }, { id: 'Bad/Id', label: 'x', baseUrl: 'http://x/v1' }, null, 'junk',
 ];
 const servers = serverList(mine);
-assert.deepEqual(servers.map((s) => s.id), ['ollama', 'lmstudio', 'gpu-box', 'llama']);
+assert.deepEqual(servers.map((s) => s.id), ['fcc', 'ollama', 'lmstudio', 'gpu-box', 'llama']);
 assert.equal(LMSTUDIO.baseUrl, 'http://127.0.0.1:1234/v1');
-assert.deepEqual(servers[2], { id: 'gpu-box', label: 'GPU box', baseUrl: 'http://10.0.0.5:8000/v1', kind: 'custom', custom: true, supportsImages: true });
-assert.equal('supportsImages' in servers[3], false, "images off lets the server say (llama.cpp reports it), it doesn't force no");
-assert.deepEqual(serverList(undefined).map((s) => s.id), ['ollama', 'lmstudio']);
+assert.deepEqual(servers[3], { id: 'gpu-box', label: 'GPU box', baseUrl: 'http://10.0.0.5:8000/v1', kind: 'custom', custom: true, supportsImages: true });
+assert.equal('supportsImages' in servers[4], false, "images off lets the server say (llama.cpp reports it), it doesn't force no");
+assert.deepEqual(serverList(undefined).map((s) => s.id), ['fcc', 'ollama', 'lmstudio']);
 assert.equal(serverFor(servers, 'local/gpu-box/Qwen/Qwen3-VL-32B').label, 'GPU box');
 assert.equal(serverFor(servers, 'claude-opus-5-5'), undefined);
 
@@ -115,7 +115,7 @@ const auth2 = {
   hasCredentials: async (k) => creds.has(k),
   setLocalEndpoint: async (...a) => stored.push(a),
 };
-const gpu = servers[2];
+const gpu = servers[3];
 const fake = (models) => async (e) => { seen.push([e.id, e.apiKey]); return { endpoint: e, reachable: true, models: models(e) }; };
 const vl = (id, o) => model(id, o);
 await connectLocal(auth2, gpu, { save: true, probe: fake(() => [vl('Qwen/Qwen3-VL-32B', { endpointId: 'gpu-box' })]) });
@@ -155,5 +155,28 @@ assert.match(downNote(gpu, 'http://10.0.0.5:8000/v1 rejected the API key (HTTP 4
 assert.match(contextNote(4096, LMSTUDIO), /LM Studio gives this model only 4k.*Context Length/);
 assert.match(contextNote(8192, gpu), /GPU box says this model has only 8k/);
 assert.equal(contextNote(MIN_CONTEXT, gpu), '');
+
+// CLU 2: Free Claude Code, the built-in backend: on this computer only, offered as seeing images (it can't say), with
+// Roamies' minimum window (it doesn't say one), and its notes point at its Admin page.
+assert.equal(FCC.baseUrl, 'http://127.0.0.1:8082/v1');
+assert.equal(FCC_ADMIN_URL, 'http://127.0.0.1:8082/admin');
+assert.equal(FCC_DEFAULT_MODEL, 'local/fcc/claude-sonnet-5-5');
+assert.equal(serverFor(servers, FCC_DEFAULT_MODEL).id, 'fcc');
+{
+  const fccProbe = async (s) => ({ endpoint: s, reachable: true, models: [
+    { rawId: 'claude-sonnet-5-5', endpointId: 'fcc', contextWindow: s.contextLength, contextWindowKnown: true, supportsTools: true, supportsImages: s.supportsImages, supportsThinking: false },
+  ] });
+  const fake = { async getCredentials() { return null; }, async setLocalEndpoint() { this.saved = true; } };
+  const r = await connectLocal(fake, FCC, { save: true, probe: fccProbe });
+  assert.equal(r.ok, true);
+  assert.equal(fake.saved, true, 'connecting saves its local:fcc credential');
+  assert.deepEqual(r.models.map((m) => [m.id, m.contextWindow, m.supportsImages]), [[FCC_DEFAULT_MODEL, MIN_CONTEXT, true]]);
+  forgetLocal('fcc');
+  const down = await connectLocal(fake, FCC, { probe: async (s) => ({ endpoint: s, reachable: false, reason: 'timed out', models: [] }) });
+  assert.equal(down.ok, false);
+}
+assert.match(downNote(FCC, 'timed out'), /Free Claude Code isn't running\. Restart CLU 2/);
+assert.match(noModelsNote(FCC, 0), /Admin page \(http:\/\/127\.0\.0\.1:8082\/admin\)/);
+assert.match(noModelsNote(FCC, 0, true), /Admin page/);
 
 console.log('local: ok');

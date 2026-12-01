@@ -222,7 +222,7 @@ console.log('claudecode ok');
   await cc.start();
   for (let i = 0; i < 6; i++) { assert.throws(() => cc.binary()); await new Promise((r) => setTimeout(r, 5)); }
   assert.equal(calls, 3, 'three downloads, then it stops');
-  assert.throws(() => cc.binary(), /integrity check failed\. Quit and reopen Roamies to try again\./, 'still says why, and how to retry');
+  assert.throws(() => cc.binary(), /integrity check failed\. Quit and reopen CLU 2 to try again\./, 'still says why, and how to retry');
   assert.equal(calls, 3);
 }
 

@@ -12,6 +12,8 @@ cp -R ../roamies ../onboarding ../panel dist/
 TARGET=""; prev=""; for a in "$@"; do [ "$prev" = "--target" ] && TARGET="$a"; prev="$a"; done
 MODE="${1:-}"; [ $# -gt 0 ] && shift
 ../tauri/sidecar/fetch-node.sh ${TARGET:+"$TARGET"}
+# CLU 2: the Free Claude Code proxy (the AI backend) with the Python it runs on, for this machine (fetch-fcc.sh).
+./fetch-fcc.sh
 # Windows helpers: voice (Parakeet speech on the PC) and hands (windows, capture, UI Automation, OCR); macOS
 # builds its Swift twins in build.rs. Linux has the voice helper only (the same Rust one as Windows).
 # Always optimised: a debug voice build is far too slow at reading speech.

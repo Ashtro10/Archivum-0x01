@@ -9,10 +9,19 @@ import {
 export const OLLAMA = DEFAULT_LOCAL_ENDPOINTS.find((e) => e.id === 'ollama');
 export const OLLAMA_KEY = localAuthStorageKey(OLLAMA.id);
 export const LMSTUDIO = { id: 'lmstudio', label: 'LM Studio', baseUrl: 'http://127.0.0.1:1234/v1', kind: 'lmstudio' };
-export const BUILT_IN = [OLLAMA, LMSTUDIO];
 export const MAX_SERVERS = 8;
 // Requests are fitted to half the window, and the system prompt and tools alone are about 12.6k tokens.
 export const MIN_CONTEXT = 32_768;
+// CLU 2: Free Claude Code (FCC), the AI backend the app ships and starts itself (src-tauri/src/fcc.rs), on this
+// computer only. Its /v1/models lists the claude-* shortcuts (each runs the model picked for that tier in FCC's Admin
+// page) and the provider models it routes to; it doesn't say their windows, so they get Roamies' minimum, and it
+// can't say which see images, so they're all offered: the model picked in FCC's Admin page has to accept images.
+export const FCC_PORT = 8082;
+export const FCC_ADMIN_URL = `http://127.0.0.1:${FCC_PORT}/admin`;
+export const FCC = { id: 'fcc', label: 'Free Claude Code', baseUrl: `http://127.0.0.1:${FCC_PORT}/v1`, kind: 'fcc', contextLength: MIN_CONTEXT, supportsImages: true };
+/** The model CLU 2 picks on FCC when none is picked yet: the Sonnet shortcut, i.e. FCC's own default model. */
+export const FCC_DEFAULT_MODEL = `local/${FCC.id}/claude-sonnet-5-5`;
+export const BUILT_IN = [FCC, OLLAMA, LMSTUDIO];
 
 // The window gg-core gives a model of this size (room for the prompt on small windows).
 export const withWindow = (info, contextWindow) => ({ ...info, contextWindow, maxOutputTokens: Math.max(512, Math.min(4096, Math.floor(contextWindow / 4))) });
@@ -109,6 +118,7 @@ export async function syncLocal(auth, servers, { windows, probe } = {}) {
 
 /** What to say when a server is connected but none of its models can be used. `short`: one line, for its row. */
 export function noModelsNote(server, all, short = false) {
+  if (server.id === FCC.id) return short ? 'No models yet. Open its Admin page.' : `Free Claude Code isn't offering any models yet. Add a provider key and pick a model in its Admin page (${FCC_ADMIN_URL}).`;
   if (short) return server.id === 'ollama' ? 'None can see images. Try: ollama pull qwen3-vl:8b'
     : server.id === 'lmstudio' ? 'None can see images. Get Qwen3-VL 8B in LM Studio.'
     : all ? 'None marked as seeing images. Re-add to change.' : 'No models served.';
@@ -118,7 +128,9 @@ export function noModelsNote(server, all, short = false) {
 }
 
 /** Why a server that's connected isn't answering, in plain words. */
-export const downNote = (server, reason) => (/rejected the API key/.test(reason ?? '')
+export const downNote = (server, reason) => (server.id === FCC.id
+  ? (/rejected the API key/.test(reason ?? '') ? "Free Claude Code asked for its proxy token. Turn off Proxy Authentication in its Admin page." : "Free Claude Code isn't running. Restart CLU 2 to start it again.")
+  : /rejected the API key/.test(reason ?? '')
   ? `${server.label} rejected the key. Remove it and add it again with the right key.`
   : `${server.label} isn't running${server.custom ? ` at ${server.baseUrl}` : ''}.`);
 

@@ -10,7 +10,7 @@ const COMMON = new Set(['hello', 'there', 'okay', 'yeah', 'thanks', 'sorry', 'ri
 export function cleanWakeName(raw) {
   const t = String(raw ?? '').trim().replace(/^(hey|hi)[\s,]+/i, '');
   if (!t || /^roamies?$/i.test(t)) return { ok: true, name: '' };
-  if (/\s/.test(t)) return { ok: false, why: 'Just one word, please, like Jarvis.' };
+  if (/\s/.test(t)) return { ok: false, why: 'Just one word, please, like Atlas.' };
   const w = t.replace(/[^\p{L}]/gu, '');
   if (w.length !== t.length) return { ok: false, why: 'Letters only, please.' };
   if (w.length < 4) return { ok: false, why: 'At least 4 letters, so it isn\'t heard by mistake.' };

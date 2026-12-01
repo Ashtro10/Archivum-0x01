@@ -5,7 +5,7 @@ edition = "2021"
 # src/bin holds the Linux overlay host too; the Tauri CLI needs to know which binary is the app.
 default-run = "roamies"
 license = "AGPL-3.0-only"
-description = "Roamies: AI desktop companions"
+description = "CLU 2: AI desktop companion (a fork of Roamies)"
 repository = "https://github.com/KenKaiii/Roamies"
 homepage = "https://github.com/KenKaiii/Roamies"
 

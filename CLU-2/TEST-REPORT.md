@@ -294,10 +294,14 @@ Lite mode (the existing setting for small or local models): **2,069 tokens** (9 
 
 ## Windows installer
 
-`CLU-2-Setup.exe` from `dc74333`, run [46737071142](https://github.com/Ashtro10/Archivum-0x01/actions/runs/46737071142),
-artifact **CLU-2-Setup** (until 2027-03-01), 89.5 MB.
+Latest: `CLU-2-Setup.exe` from `a749009` (watchdog, deadline, hidden reasoning, research changes of `ad4f769`), run
+[46752747559](https://github.com/Ashtro10/Archivum-0x01/actions/runs/46752747559), artifact **CLU-2-Setup** (until
+2027-03-01), 89.5 MB.
 
-SHA-256: `f63ffcad5a7030b0596e281149f13579e463d128f138d9e6360f012843653724`
+SHA-256: `04fa6f62892e0319d60acc78d48ce428809fb04ac6951c431a0350b127416c80`
+
+Previous: from `dc74333`, run 46737071142, SHA-256 `f63ffcad5a7030b0596e281149f13579e463d128f138d9e6360f012843653724`.
+Both passed the same checks below.
 
 All 21 smoke checks passed on Windows Server 2025: silent install; every part in place; Start-menu shortcut; Apps &
 features entry; hands and voice helpers start; bundled FCC 6.19.65; first launch starts the sidecar and FCC;
@@ -305,7 +309,7 @@ FCC on 127.0.0.1 only; **FCC running with `HTTP_READ_TIMEOUT=600`**; the sidecar
 a streamed chat and a tool call through FCC (to a stand-in provider, no API key); FCC ends with the app; restart keeps
 settings and model; silent uninstall; user data kept. Rust unit tests: 16 passed.
 
-It doesn't include the research changes in `ad4f769`. Unsigned, like Roamies' Windows installer: SmartScreen warns.
+It doesn't include the agent file tools (`edit_file`, `find_files`, commit `bd61c4f` and later): those are tested by `npm test` only, not in an installed build yet. Unsigned, like Roamies' Windows installer: SmartScreen warns.
 
 ## Outstanding issues and the smallest fixes proposed
 

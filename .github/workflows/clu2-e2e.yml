@@ -25,15 +25,20 @@ concurrency:
 
 jobs:
   e2e:
-    name: ${{ matrix.part }}
+    name: ${{ matrix.part }} (${{ matrix.model }})
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
-        part: [research, bench, A, B, C, D, E, F]
+        part: [research, bench, A, B, C, D, E, F, G-full, G-lite]
+        model: ['${{ inputs.model || ''qwen3-vl:4b'' }}']
+        include:
+          # The trivial calculation on Qwen3-VL's non-thinking (Instruct) edition too, to compare.
+          - part: G-full
+            model: qwen3-vl:4b-instruct
     env:
-      MODEL: ${{ inputs.model || 'qwen3-vl:4b' }}
+      MODEL: ${{ matrix.model }}
       PART: ${{ matrix.part }}
     defaults:
       run:
@@ -96,6 +101,22 @@ jobs:
           ID=$(python3 -c "import json; d=json.load(open('$RUNNER_TEMP/fcc-models.json')); print(d.get('default_model_id') or d['data'][0]['id'])")
           echo "FCC model id: $ID"
           echo "E2E_PRIMARY=local/fcc/$ID" >> "$GITHUB_ENV"
+          # The settings FCC's running process really has: its environment, and what its Admin API reports (value, source).
+          P=$(pgrep -f "free_claude_code.cli.entrypoints" | head -1)
+          echo "== FCC process $P environment:"; tr '\0' '\n' < /proc/$P/environ | grep -E '^(HTTP_READ_TIMEOUT|PROVIDER_MAX_ATTEMPTS|MODEL_FALLBACKS)=' || true
+          echo "== FCC effective settings (Admin API):"
+          curl -s http://127.0.0.1:8082/admin/api/config > "$RUNNER_TEMP/fcc-config.json"
+          python3 - "$RUNNER_TEMP/fcc-config.json" <<'PY'
+          import json, sys
+          def walk(o):
+              if isinstance(o, dict):
+                  if o.get('key') in ('HTTP_READ_TIMEOUT', 'PROVIDER_MAX_ATTEMPTS', 'MODEL_FALLBACKS'):
+                      print(o['key'], '=', repr(o.get('value')), 'source:', o.get('source'))
+                  for v in o.values(): walk(v)
+              elif isinstance(o, list):
+                  for v in o: walk(v)
+          walk(json.load(open(sys.argv[1])))
+          PY
 
       - name: Latency of the local model (Ollama directly and through FCC)
         if: matrix.part == 'bench'
@@ -107,7 +128,7 @@ jobs:
           echo "== memory (MB), max:"; awk '{for(i=2;i<=NF;i++){split($i,a,"="); if(a[2]+0>m[a[1]]) m[a[1]]=a[2]+0}} END {for(k in m) print k, m[k]}' "$RUNNER_TEMP/memory.log"
 
       - name: Test ${{ matrix.part }} through the real sidecar
-        if: contains(fromJSON('["A","B","C","D","E","F"]'), matrix.part)
+        if: contains(fromJSON('["A","B","C","D","E","F","G-full","G-lite"]'), matrix.part)
         working-directory: CLU-2/showcase/tauri/sidecar
         env:
           E2E_BACKUP: local/ollama/${{ inputs.model || 'qwen3-vl:4b' }}
@@ -115,7 +136,8 @@ jobs:
         run: |
           ( while true; do echo "$(date -u +%H:%M:%S) $(ps -eo rss,args --no-headers | awk '/ollama (serve|runner)/ && !/awk/ {o+=$1} /free_claude_code/ && !/awk/ {f+=$1} /sidekick.mjs/ && !/awk/ {n+=$1} END {printf "ollama=%d fcc=%d sidecar=%d", o/1024, f/1024, n/1024}') used=$(free -m | awk '/Mem:/ {print $3}')"; sleep 5; done ) > "$RUNNER_TEMP/memory.log" 2>&1 &
           export E2E_FCC_PID="$FCC_PID" E2E_OLLAMA_LOG="$RUNNER_TEMP/ollama.log"
-          node e2e/run.mjs --out "$RUNNER_TEMP/e2e-results.json" --only "$PART"
+          case "$PART" in G-lite) export E2E_LITE=1; T=G ;; G-full) T=G ;; *) T="$PART" ;; esac
+          node e2e/run.mjs --out "$RUNNER_TEMP/e2e-results.json" --only "$T"
           python3 - "$RUNNER_TEMP/e2e-results.json" <<'PY'
           import json, sys
           r = json.load(open(sys.argv[1]))
@@ -123,7 +145,7 @@ jobs:
           for t in r['tests']:
               print(f"\n===== TEST {t['name']} ({t['ms']//1000} s, first text {t.get('firstTextMs')} ms, ollama requests {t.get('ollamaRequests')}, timed out {t.get('timedOut')}) =====")
               print(f"Q: {t['question']}\nMODELS: {t['models']}\nTOOLS: {json.dumps(t['tools'])[:3000]}\nTOOL RESULTS: {json.dumps(t['toolResults'])[:4000]}")
-              print(f"REQUEST STATS: {t.get('requestStats')}\nFALLBACK NOTICES: {t.get('fallbackNotices')}\nROUTES: {t['routes']}\nERRORS: {t['errors']}")
+              print(f"REQUEST STATS: {t.get('requestStats')}\nOLLAMA TIMINGS: {json.dumps(t.get('ollamaTimings'))}\nFALLBACK NOTICES: {t.get('fallbackNotices')}\nROUTES: {t['routes']}\nERRORS: {t['errors']}")
               print(f"CHECKS: {json.dumps(t['checks'])[:6000]}\nREPLY:\n{t['reply']}\nTOOL TEXT (first 8000 chars):\n{t.get('toolText','')[:8000]}")
           print('\nSIDECAR STDERR (tail):\n' + r.get('sidecarStderrTail', '')[-4000:])
           PY
@@ -140,7 +162,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: e2e-${{ matrix.part }}
+          name: e2e-${{ matrix.part }}-${{ matrix.model }}
           path: |
             ${{ runner.temp }}/e2e-results.json
             ${{ runner.temp }}/research.json

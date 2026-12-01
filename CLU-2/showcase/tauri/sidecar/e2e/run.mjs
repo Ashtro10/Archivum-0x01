@@ -27,6 +27,8 @@ const data = mkdtempSync(path.join(os.tmpdir(), 'clu2-e2e-'));
 writeFileSync(path.join(data, 'sidekick.json'), JSON.stringify({
   onboarded: true, setupVersion: 2, voice: false, sound: false, learnSkills: false, recentActivity: true,
   allowActions: true, skipAllow: true, provider: 'local', model: PRIMARY,
+  // E2E_LITE=1: the app's own Lite mode (the setting on the Model page), for comparison only.
+  lite: process.env.E2E_LITE === '1',
   backups: !!BACKUP, fallbacks: [BACKUP ? `local:${BACKUP}` : '', ''],
   // Servers of their own (E2E_SERVERS: [{ id, label, baseUrl, images }]), e.g. a stand-in backup.
   localServers: process.env.E2E_SERVERS ? JSON.parse(process.env.E2E_SERVERS) : [],
@@ -105,6 +107,28 @@ function settled(since) {
   const last = lines.map((l) => l.kind).lastIndexOf('model');
   return last >= 0 && lines.slice(last + 1).some((l) => ['request_done', 'reply_failed', 'stalled'].includes(l.kind));
 }
+const ollamaLogSize = () => { const f = process.env.E2E_OLLAMA_LOG; return f && existsSync(f) ? readFileSync(f).length : 0; };
+/** Each model call Ollama logged since `from` (bytes): prompt tokens and ms, tokens reused from its cache, generated
+ * tokens and ms, and the HTTP status and duration it logged for the request. */
+function ollamaTimings(from) {
+  const f = process.env.E2E_OLLAMA_LOG;
+  if (!f || !existsSync(f)) return [];
+  const text = readFileSync(f).subarray(from).toString('utf8'), calls = [];
+  let cur = null;
+  for (const line of text.split('\n')) {
+    let m;
+    if ((m = /new prompt, n_ctx_slot = (\d+).*task\.n_tokens = (\d+)/.exec(line))) { cur = { ctx: +m[1], promptTokens: +m[2], cachedTokens: 0 }; calls.push(cur); }
+    else if (cur && (m = /cached n_tokens = (\d+)/.exec(line)) && !cur.cachedSet) { cur.cachedTokens = +m[1]; cur.cachedSet = true; }
+    else if (cur && (m = /prompt eval time =\s*([\d.]+) ms \/\s*(\d+) tokens/.exec(line))) { cur.promptEvalMs = Math.round(+m[1]); cur.promptEvalTokens = +m[2]; }
+    else if (cur && (m = /^\s*slot print_timing.*\|\s+eval time =\s*([\d.]+) ms \/\s*(\d+) tokens/.exec(line))) { cur.genMs = Math.round(+m[1]); cur.genTokens = +m[2]; }
+    else if ((m = /\[GIN\] [^|]+\|\s*(\d+)\s*\|\s*([^|]+?)\s*\|[^|]+\|\s*POST\s+"\/(v1\/chat\/completions|api\/chat)"/.exec(line))) {
+      const open = [...calls].reverse().find((c) => c.status == null);
+      if (open) { open.status = +m[1]; open.duration = m[2]; }
+    }
+  }
+  return calls.map(({ cachedSet, ...c }) => ({ ...c, promptTokensPerSec: c.promptEvalMs ? Math.round((c.promptEvalTokens / c.promptEvalMs) * 10000) / 10 : null,
+    genTokensPerSec: c.genMs ? Math.round((c.genTokens / c.genMs) * 10000) / 10 : null }));
+}
 /** How many chat requests Ollama has logged so far (E2E_OLLAMA_LOG). */
 function ollamaRequests() {
   const f = process.env.E2E_OLLAMA_LOG;
@@ -146,7 +170,7 @@ async function waitForLog(kind, pred, ms) {
 function ask(name, question) {
   return new Promise((resolve) => {
     const since = new Date().toISOString(), t0 = Date.now();
-    const ollamaBefore = ollamaRequests();
+    const ollamaBefore = ollamaRequests(), ollamaFrom = ollamaLogSize();
     current = { name, question, since, t0, text: '', draws: [], errors: [], asks: [], ends: [], settle: null, firstTextMs: null };
     const finish = () => {
       if (!current || current.name !== name) return;
@@ -160,6 +184,8 @@ function ask(name, question) {
         name, question, ms: Date.now() - t0, firstTextMs: t.firstTextMs,
         // Model calls that reached Ollama (FCC's and the backup's alike): duplicates and retries show up here.
         ollamaRequests: ollamaRequests() - ollamaBefore,
+        // Ollama's own timings for each model call in this test: prompt reading, generation, prompt tokens reused.
+        ollamaTimings: ollamaTimings(ollamaFrom),
         requestStats: logs.filter((l) => l.kind === 'request_done').map((l) => l.data),
         fallbackNotices: logs.filter((l) => l.kind === 'fallback_notice').map((l) => l.data),
         toolText: evidence, reply: t.text.trim(), errors: t.errors, asksAnswered: t.asks, draws: t.draws,
@@ -212,6 +238,10 @@ const TESTS = {
       const f = path.join(WORK, 'clu2-e2e.txt'), body = existsSync(f) ? readFileSync(f, 'utf8') : null;
       return { fileExists: body != null, fileContents: body, fileSaysBeta: body?.trim() === 'beta', usedTools: r.tools.map((t) => t.name), replyMentionsBeta: /\bbeta\b/i.test(r.reply) };
     } },
+  // A trivial calculation with nothing failing: what one plain request costs (run in Full and in Lite mode).
+  G: { q: 'What is 17 multiplied by 3? Answer with just the number.',
+    check: (r) => ({ lite: process.env.E2E_LITE === '1', says51: /\b51\b/.test(r.reply), answeredBy: r.models.at(-1) ?? null, promptTokens: r.requestStats.at(-1)?.in ?? null,
+      outTokens: r.requestStats.at(-1)?.out ?? null, firstTextMs: r.firstTextMs, totalMs: r.ms }) },
   F: { q: 'What is 17 multiplied by 3? Answer with just the number.', before: async () => {
       const pid = Number(process.env.E2E_FCC_PID);
       if (pid) { try { process.kill(pid, 'SIGKILL'); } catch { /* gone */ } }

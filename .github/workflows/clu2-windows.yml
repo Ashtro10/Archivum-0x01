@@ -206,6 +206,12 @@ jobs:
           Result 'fcc-proxy-starts-with-app' $fccUp "127.0.0.1:8082/health"
           $listen = @(Get-NetTCPConnection -LocalPort 8082 -State Listen -ErrorAction SilentlyContinue)
           Result 'fcc-listens-on-localhost-only' (($listen.Count -gt 0) -and -not ($listen | Where-Object { $_.LocalAddress -notin @('127.0.0.1') })) "addresses: $($listen.LocalAddress -join ', ')"
+          # The settings the app started FCC with, as FCC's own Admin API reports them (value and source).
+          $cfg = try { Invoke-RestMethod -TimeoutSec 5 http://127.0.0.1:8082/admin/api/config } catch { $null }
+          $flat = @{}
+          function Walk($o) { if ($o -is [System.Management.Automation.PSCustomObject]) { if ($o.PSObject.Properties.Name -contains 'key') { $flat[$o.key] = "$($o.value) ($($o.source))" }; foreach ($p in $o.PSObject.Properties) { Walk $p.Value } } elseif ($o -is [System.Collections.IEnumerable] -and -not ($o -is [string])) { foreach ($x in $o) { Walk $x } } }
+          if ($cfg) { Walk $cfg }
+          Result 'fcc-read-timeout-600-in-running-fcc' ([bool]($flat['HTTP_READ_TIMEOUT'] -match '^600(\.0)? \((?!default)')) "HTTP_READ_TIMEOUT=$($flat['HTTP_READ_TIMEOUT']) PROVIDER_MAX_ATTEMPTS=$($flat['PROVIDER_MAX_ATTEMPTS']) MODEL_FALLBACKS=$($flat['MODEL_FALLBACKS'])"
           $connected = WaitFor { LogHas ' fcc \{"kind":"connected"' } 90
           Result 'sidecar-connects-fcc' $connected
           $picked = WaitFor { (Model) -like 'local/fcc/*' } 60

@@ -1187,7 +1187,8 @@ class CluAgent(
                 // Code, worked solutions and plans are longer than chat: room for them in one generation instead of continuations.
                 // Only where the context has room: reserving it in a small one would push the conversation out of the prompt
                 // (measured with a 2k-token test model: the follow-up "now make it skip empty files" lost the code it referred to).
-                if (turn.intent?.selfContained == true && !req.viaVoice && engine.contextSize().let { it <= 0 || it >= 4 * SELF_CONTAINED_MAX_TOKENS })
+                // 8k and up: a tablet that could only fit a 4k context keeps its history instead.
+                if (turn.intent?.selfContained == true && !req.viaVoice && engine.contextSize().let { it <= 0 || it >= 8 * SELF_CONTAINED_MAX_TOKENS })
                     p.copy(maxTokens = maxOf(p.maxTokens, SELF_CONTAINED_MAX_TOKENS)) else p }
         val history = conversations.messages(req.conversationId).filter { it.role == Role.USER || it.role == Role.ASSISTANT }.dropLast(1)
         val usedTools = baseMeta.tools.toMutableList()

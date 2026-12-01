@@ -26,7 +26,8 @@ class CapabilityBenchmarkTest {
     private val platform = TestPlatform()
     private val core = newCore(platform = platform)
     private val conv = core.conversations.create("t").id
-    private fun model(vararg r: String) = ScriptedEngine(grammar = true).reply(*r).also { core.useEngine(it) }
+    /** A PC-sized context by default (the 1024-token budget for code applies from 8192 tokens). */
+    private fun model(vararg r: String, ctx: Int = 16_384) = ScriptedEngine(ctx = ctx, grammar = true).reply(*r).also { core.useEngine(it) }
     private fun say(t: String, c: String = conv, on: CluCore = core) = runBlocking { on.agent.respond(TurnRequest(c, t, owner)).toList() }
     private fun reply(ev: List<AgentEvent>) = ev.filterIsInstance<AgentEvent.Done>().last().text
     private fun done(ev: List<AgentEvent>) = ev.filterIsInstance<AgentEvent.Done>().last()
@@ -91,6 +92,10 @@ class CapabilityBenchmarkTest {
             assertContains(reply(ev), "def f()")
             assertFalse(reply(ev).contains("couldn't find", ignoreCase = true))
         }
+        // a small context (a tablet that could only fit 4k) keeps the normal answer budget, so its history isn't pushed out
+        val small = model("```python\npass\n```", ctx = 4096)
+        say("Write a Python function that reverses a string.")
+        assertTrue(small.params.last().maxTokens < 1024, "4k context: ${small.params.last().maxTokens}")
         // the model proposing a search for a coding question is refused, and it answers itself
         val e = model("<tool>{\"name\": \"web.search\", \"args\": {\"query\": \"average function definition\"}}</tool>",
             "The bug: len(nums) is 0 for an empty list. Fix: return 0 if not nums.")

@@ -1,6 +1,6 @@
 # Settings Implementation Register
 
-Generated from the settings registry (`core/.../config/Settings.kt`) and the JUnit results of the verifying tests. Version 1.15.0-prototype.
+Generated from the settings registry (`core/.../config/Settings.kt`) and the JUnit results of the verifying tests. Version 0.15.3.
 
 * Settings: **308** · verifying test passed: **308** · other: **0**
 * Storage: every value is persisted in the SQLite table `settings` (key, JSON value, scope, HLC, origin). `SHARED` settings
@@ -95,7 +95,7 @@ Generated from the settings registry (`core/.../config/Settings.kt`) and the JUn
 | Setting ID | Display name | Default | Accepted values | Scope | Responsible component | Observable effect | Applies | Test | Result | Known limitations |
 |---|---|---|---|---|---|---|---|---|---|---|
 | `model.activeId` | Active model | `""` | text ≤ 200 chars | DEVICE | LlmService | The selected GGUF is loaded for inference | Reloads the model | `ModelSettingsTest#activeModel` | passed | – |
-| `model.contextLength` | Context length (tokens) | `4096` | integer 512–16384 | DEVICE | LlmService, ContextBudget | llama.cpp n_ctx and history trimming budget | Reloads the model | `ModelSettingsTest#contextLength` | passed | – |
+| `model.contextLength` | Context length (tokens) | `40000` | integer 512–131072 | DEVICE | LlmService, ContextBudget | llama.cpp n_ctx and history trimming budget | Reloads the model | `ModelSettingsTest#contextLength` | passed | – |
 | `model.maxTokens` | Max reply tokens | `400` | integer 32–4096 | SHARED | GenerationParams | Generation stops at this many tokens | Applies from the next response | `ModelSettingsTest#maxTokens` | passed | – |
 | `model.temperature` | Temperature | `0.7` | number 0.0–1.5 | SHARED | GenerationParams | Sampler temperature (0 selects greedy) | Applies from the next response | `ModelSettingsTest#sampling` | passed | – |
 | `model.topK` | Top-K | `40` | integer 0–200 | SHARED | GenerationParams | Sampler top-k | Applies from the next response | `ModelSettingsTest#sampling` | passed | – |

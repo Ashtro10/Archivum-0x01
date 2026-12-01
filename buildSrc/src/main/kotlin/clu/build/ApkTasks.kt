@@ -8,6 +8,7 @@ import org.gradle.api.file.ConfigurableFileCollection
 import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.file.RegularFileProperty
 import org.gradle.api.provider.Property
+import org.gradle.api.tasks.Optional
 import org.gradle.api.tasks.*
 import org.gradle.process.ExecOperations
 import java.io.File
@@ -35,6 +36,8 @@ abstract class Aapt2LinkTask @Inject constructor(private val exec: ExecOperation
     @get:Input abstract val versionName: Property<String>
     @get:Input abstract val minSdk: Property<Int>
     @get:Input abstract val targetSdk: Property<Int>
+    /** Another application id for a build installed next to the regular app (its own data; the code's packages are unchanged). */
+    @get:Input @get:Optional abstract val renamePackage: Property<String>
     @get:OutputFile abstract val outputApk: RegularFileProperty
 
     @TaskAction
@@ -55,7 +58,7 @@ abstract class Aapt2LinkTask @Inject constructor(private val exec: ExecOperation
                     "--version-name", versionName.get(),
                     "--auto-add-overlay",
                     "-o", outputApk.get().asFile.absolutePath,
-                ) + flats
+                ) + (renamePackage.orNull?.let { listOf("--rename-manifest-package", it) } ?: emptyList()) + flats
             )
         }
     }

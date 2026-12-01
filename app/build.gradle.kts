@@ -82,7 +82,33 @@ val shellAssets by tasks.registering(Sync::class) {
     doLast { destinationDir.resolve("livekit-client.js").writeText(LIVEKIT_PLACEHOLDER) }
 }
 
-fun registerVariant(name: String, release: Boolean) {
+// A test build that installs next to the regular app (application id ai.clu.test, label "CLU test", debug-signed): its
+// own data folder, so the installed CLU and its database are never touched. The owner chose this for 0.15.3 because
+// the release key isn't available. The code's packages and every component are the same as the regular app.
+val sideBySideManifest by tasks.registering {
+    val src = layout.projectDirectory.file("src/main/AndroidManifest.xml")
+    val out = layout.buildDirectory.file("side-by-side/AndroidManifest.xml")
+    inputs.file(src); outputs.file(out)
+    doLast {
+        val text = src.asFile.readText()
+        check("android:label=\"Clu\"" in text) { "the application label changed: update the side-by-side build" }
+        out.get().asFile.apply { parentFile.mkdirs(); writeText(text.replaceFirst("android:label=\"Clu\"", "android:label=\"CLU test\"")) }
+    }
+}
+val linkResourcesSideBySide by tasks.registering(Aapt2LinkTask::class) {
+    aapt2.set(toolchain.file("aapt2"))
+    this.androidJar.set(androidJarFile)
+    manifest.set(sideBySideManifest.map { layout.buildDirectory.file("side-by-side/AndroidManifest.xml").get() })
+    resDir.set(layout.projectDirectory.dir("src/main/res"))
+    versionCode.set(cluVersionCode)
+    versionName.set(cluVersionName)
+    minSdk.set(minSdkVersion)
+    targetSdk.set(targetSdkVersion)
+    renamePackage.set("ai.clu.test")
+    outputApk.set(apkDir.map { it.file("resources-side-by-side.ap_") })
+}
+
+fun registerVariant(name: String, release: Boolean, resources: TaskProvider<Aapt2LinkTask> = linkResources, debugSigned: Boolean = !release) {
     val cap = name.replaceFirstChar { it.uppercase() }
     val dex = tasks.register<DexTask>("dex$cap") {
         r8Jar.set(toolchain.file("r8lib.jar"))
@@ -94,7 +120,7 @@ fun registerVariant(name: String, release: Boolean) {
         outputDir.set(apkDir.map { it.dir("dex-$name") })
     }
     val pack = tasks.register<PackageApkTask>("package$cap") {
-        resourceApk.set(linkResources.flatMap { it.outputApk })
+        resourceApk.set(resources.flatMap { it.outputApk })
         dexDir.set(dex.flatMap { it.outputDir })
         jniDirs.from(toolchain.dir("jniLibs"))
         jniDirs.from(toolchain.dir("livekit/jniLibs"))
@@ -112,7 +138,7 @@ fun registerVariant(name: String, release: Boolean) {
         description = "Builds and signs the $name APK"
         unsignedApk.set(pack.flatMap { it.outputApk })
         minSdk.set(minSdkVersion)
-        if (release) {
+        if (!debugSigned) {
             val ks = System.getenv("CLU_KEYSTORE") ?: (findProperty("clu.keystore") as String?)
             if (ks != null) keystore.set(file(ks))
             storePassword.set(providers.environmentVariable("CLU_KEYSTORE_PASSWORD").orElse(""))
@@ -129,6 +155,7 @@ fun registerVariant(name: String, release: Boolean) {
 }
 registerVariant("debug", release = false)
 registerVariant("release", release = true)
+registerVariant("sideBySide", release = true, resources = linkResourcesSideBySide, debugSigned = true)
 
 val apiCheck by tasks.registering(ApiCheckTask::class) {
     group = "verification"

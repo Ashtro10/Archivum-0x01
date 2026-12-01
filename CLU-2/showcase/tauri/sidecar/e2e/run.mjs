@@ -217,7 +217,7 @@ const TESTS = {
       if (pid) { try { process.kill(pid, 'SIGKILL'); } catch { /* gone */ } }
       await sleep(2000);
     },
-    check: (r) => ({ primaryStopped: !!process.env.E2E_FCC_PID, appShowedFallback: r.fallbackNotices.length > 0, replyStartsWithNotice: /isn't available, so .* is answering/.test(r.reply.split('\n')[0] ?? ''), answeredBy: r.models.at(-1) ?? null, backupAnswered: !!BACKUP && r.models.at(-1) === BACKUP,
+    check: (r) => ({ primaryStopped: !!process.env.E2E_FCC_PID, appShowedFallback: r.fallbackNotices.length > 0, replyStartsWithNotice: /isn't available.*, so .* is answering\./.test(r.reply.split('\n')[0] ?? ''), answeredBy: r.models.at(-1) ?? null, backupAnswered: !!BACKUP && r.models.at(-1) === BACKUP,
       says51: /\b51\b/.test(r.reply), retries: r.routes.filter((x) => x.kind === 'retry').length, seconds: Math.round(r.ms / 1000), underFiveMinutes: r.ms < 300_000 }) },
 };
 

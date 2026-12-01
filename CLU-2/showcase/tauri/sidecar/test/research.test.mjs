@@ -1,6 +1,6 @@
 // CLU 2: web research (research.mjs): ranking by source, reading the top pages, keeping what answers. Run: npm test
 import assert from 'node:assert/strict';
-import { HOW_TO_USE, keyTerms, pagesToRead, parseResults, rankResults, relevantPassages, splitPages, tierOf, wikiSearch, withResearch } from '../research.mjs';
+import { HOW_TO_USE, hasYearlyFigures, keyTerms, pagesToRead, parseResults, rankResults, readable, relevantPassages, splitPages, tierOf, titleScore, wikiSearch, withResearch } from '../research.mjs';
 
 // Tiers: official, reference, encyclopedia, community, other, unreliable.
 assert.equal(tierOf('https://www.warhammer-community.com/en-gb/articles/x'), 1);
@@ -61,31 +61,37 @@ const pages = splitPages('## https://a.org/x\nPage A text\n\n## https://b.org/y\
 assert.deepEqual([...pages.keys()], ['https://a.org/x', 'https://c.org/z']);
 assert.equal(pages.get('https://a.org/x'), 'Page A text');
 
-// The whole tool: ranked, the top pages read in one go, excerpts with their sources, and how to answer from them.
+// The whole tool: ranked, the top pages read side by side, excerpts with their sources, and how to answer from them.
 {
   const asked = [];
   const search = { name: 'web_search', description: 'Search the web.', parameters: {}, execute: async (a) => { asked.push(a); return engine; } };
   const fetched = [];
-  const fetchTool = { execute: async (a) => { fetched.push(a); return a.urls.map((u) => `## ${u}\n${u.includes('lexicanum')
+  const fetchTool = { execute: async (a) => { fetched.push(a); return a.url.includes('lexicanum')
     ? 'The Primarchs were twenty genetically engineered sons of the Emperor of Mankind. The records of two Primarchs, the II and XI, were erased from Imperial records.'
-    : 'Warhammer Community: the Primarchs lead the Space Marine Legions in the Horus Heresy.'}`).join('\n\n'); } };
+    : 'Warhammer Community: the Primarchs lead the Space Marine Legions in the Horus Heresy.'; } };
   const tool = withResearch(search, fetchTool);
   assert.equal(tool.name, 'web_search');
   const out = await tool.execute({ query: 'primarchs warhammer 40k' }, { signal: new AbortController().signal });
   assert.equal(asked[0].max_results, 8, 'a wider pool to rank from');
-  assert.equal(fetched.length, 1, 'the pages are read together');
-  assert.deepEqual(fetched[0].urls, ['https://www.warhammer-community.com/en-gb/primarchs/', 'https://wh40k.lexicanum.com/wiki/Primarchs', 'https://warhammer40k.fandom.com/wiki/Primarch']);
+  assert.deepEqual(fetched.map((f) => f.url), ['https://www.warhammer-community.com/en-gb/primarchs/', 'https://wh40k.lexicanum.com/wiki/Primarchs', 'https://warhammer40k.fandom.com/wiki/Primarch'], 'each page on its own');
+  assert.ok(fetched.every((f) => f.max_length === 60_000), 'deep enough for tables far down a page');
   assert.match(out, /^Web search results for: "primarchs warhammer 40k" \(best sources first\)\n\n1\. \[Primarchs \| Warhammer Community\]/);
   assert.match(out, /\[wh40k\.lexicanum\.com: reference database\][^]*> The Primarchs were twenty[^]*erased from Imperial records/);
   assert.ok(out.endsWith(HOW_TO_USE));
   assert.match(HOW_TO_USE, /never fill a gap/);
 
   // A slow page doesn't hold the answer up: past the budget, it goes on with the snippets.
-  const slow = withResearch(search, { execute: () => new Promise(() => {}) }, { budgetMs: 50 });
+  const slow = withResearch(search, { execute: () => new Promise(() => {}) }, { budgetMs: 50, pageMs: 50 });
   const t0 = Date.now();
   const late = await slow.execute({ query: 'primarchs' }, {});
   assert.ok(Date.now() - t0 < 2000, 'within the budget');
   assert.match(late, /No page could be read in time/);
+  // One slow page out of three: the other two are still read (before, all three were lost with it).
+  const mixed = withResearch(search, { execute: (a) => (a.url.includes('fandom') ? new Promise(() => {}) : Promise.resolve(fetchTool.execute(a))) }, { pageMs: 100 });
+  const part = await mixed.execute({ query: 'primarchs warhammer 40k' }, {});
+  assert.match(part, /wh40k\.lexicanum\.com: reference database/);
+  assert.match(part, /warhammer-community\.com: official source/);
+  assert.ok(!/fandom\.com: community reference\]/.test(part), 'the slow page is left out');
 
   // A side search's own answer (no numbered results) passes through as it was.
   const side = withResearch({ ...search, execute: async () => ({ content: 'Claude says: …' }) }, fetchTool);
@@ -114,7 +120,7 @@ assert.equal(pages.get('https://a.org/x'), 'Page A text');
   assert.ok(again.length >= 1);
 
   const empty = { name: 'web_search', description: 'Search.', parameters: {}, execute: async () => 'No search results found for: "everest". All search engines were unavailable or returned no results.' };
-  const fetchTool = { execute: async (a) => a.urls.map((u) => `## ${u}\nIn 2020, China and Nepal announced the height of Mount Everest as 8,848.86 m.`).join('\n\n') };
+  const fetchTool = { execute: async () => 'In 2020, China and Nepal announced the height of Mount Everest as 8,848.86 m.' };
   const tool = withResearch(empty, fetchTool, { wikis: async () => [{ title: 'Mount Everest - Wikipedia', url: 'https://en.wikipedia.org/wiki/Mount_Everest', snippet: 'Earth\'s highest mountain', rank: 100 }] });
   const out = await tool.execute({ query: 'height of mount everest' }, {});
   assert.match(out, /1\. \[Mount Everest - Wikipedia\]/);
@@ -122,5 +128,58 @@ assert.equal(pages.get('https://a.org/x'), 'Page A text');
   assert.match(out, /> In 2020, China and Nepal announced the height of Mount Everest as 8,848\.86 m\./);
   const none = withResearch(empty, fetchTool, { wikis: async () => [] });
   assert.match(await none.execute({ query: 'x' }, {}), /^No search results found/, 'nothing anywhere: the engines\' own words');
+}
+// What the live web showed (CI run 46727870064): Wikipedia's mobile page came back with a raw HTML table, the general
+// Warhammer 40,000 page was read for a question about Primarchs, and Seven Summits for one about Everest.
+{
+  const html = '<table about="#mwt8" id="mwDA"><caption><i>Warhammer 40,000</i></caption><tbody><tr><td colspan="2"><div><a href="https://en.wikipedia.org/wiki/File:WH40K_logo_2020.png"><img src="x.png"></a></div></td></tr><tr><th>Designers</th><td>Rick Priestley</td></tr></tbody></table>';
+  const clean = readable(html);
+  assert.ok(!/[<>]/.test(clean), 'no HTML left');
+  assert.match(clean, /Designers \| Rick Priestley/);
+  assert.equal(readable('_**Warhammer 40,000**_ is a wargame.[\\[1\\]](https://en.wikipedia.org/wiki/Warhammer_40,000#cite_note-1) Popular.[2]'), 'Warhammer 40,000 is a wargame. Popular.');
+  assert.equal(readable('| Elevation | 8,848.86 m (29,031.7 ft)[\\[note 2\\]](https://en.wikipedia.org/wiki/Mount_Everest#cite_note-2)'), '| Elevation | 8,848.86 m (29,031.7 ft)');
+  const page = `${html}\n\nThe Primarchs are the twenty sons of the Emperor; two of them, the II and XI, were expunged from Imperial records.`;
+  const got = relevantPassages(page, 'warhammer 40k primarchs II and XI');
+  assert.ok(got.length && got.every((p) => !/[<>]/.test(p)), 'passages are readable text');
+  assert.match(got.join(' '), /expunged from Imperial records/);
+
+  assert.equal(titleScore('Primarch - Lexicanum', 'Warhammer 40k twenty Primarchs list'), 2, 'plural and singular match; a capitalised word counts double');
+  const wh = rankResults([
+    { rank: 1, title: 'Warhammer 40,000 - Wikipedia', url: 'https://en.wikipedia.org/wiki/Warhammer_40,000', snippet: '' },
+    { rank: 2, title: 'Primarch - Wikipedia', url: 'https://en.wikipedia.org/wiki/Primarch', snippet: '' },
+  ], 'name the twenty Primarchs');
+  assert.equal(wh[0].title, 'Primarch - Wikipedia', 'the page about Primarchs first, within the same tier');
+  const ev = rankResults([
+    { rank: 100, title: 'Seven Summits - Wikipedia', url: 'https://en.wikipedia.org/wiki/Seven_Summits', snippet: '' },
+    { rank: 101, title: 'Mount Everest - Wikipedia', url: 'https://en.wikipedia.org/wiki/Mount_Everest', snippet: '' },
+  ], 'Everest summits per year since 1982 data');
+  assert.equal(ev[0].title, 'Mount Everest - Wikipedia');
+  // The Everest height result that works stays as it was: Wikipedia first, the 8,848.86 m line kept.
+  // The live page's own text (Wikipedia's infobox as web_fetch gave it): the Elevation row is kept, readable.
+  const infobox = '|  \nView of Mt. Everest from the west[\\[note 1\\]](https://en.wikipedia.org/wiki/Mount_Everest#cite_note-1)\n| Elevation | 8,848.86 m (29,031.7 ft)[\\[note 2\\]](https://en.wikipedia.org/wiki/Mount_Everest#cite_note-2) \nRanked 1st \nGlobal Positioning System, ground-penetrating radar |\n| Prominence | Ranked 1st \n(Special definition for Everest) |';
+  const height = relevantPassages(infobox, 'Mount Everest height metres');
+  assert.ok(height.some((p) => /^\| Elevation \| 8,848\.86 m \(29,031\.7 ft\)/.test(p)), 'the Elevation row, without its citation link');
+  assert.ok(!height.join(' ').includes('cite_note'));
+}
+// Counts or yearly figures that the pages don't give are said to be missing, never left for the model to make up.
+{
+  assert.equal(hasYearlyFigures(['In 1982 there were 9 summits; 1983 saw 23 summits and 1984 17.']), true);
+  assert.equal(hasYearlyFigures(['Mount Everest is the highest mountain. It was first climbed in 1953.']), false);
+  const search = { name: 'web_search', description: 'Search.', parameters: {}, execute: async () => '1. [Mount Everest - Wikipedia](https://en.wikipedia.org/wiki/Mount_Everest)\n   Earth\'s highest\n\n(1 result from DuckDuckGo)' };
+  const fetchTool = { execute: async () => 'Mount Everest is the highest mountain; many climbers attempt the summit of Everest each spring.' };
+  const out = await withResearch(search, fetchTool).execute({ query: 'Everest summits per year since 1982 data' }, {});
+  assert.match(out, /None of the pages read gives figures by year for this\. Say that, name what was searched, and don't estimate or fill in numbers\./);
+  const fine = await withResearch(search, { execute: async () => 'Everest summits by year: 1982 had 18 summits, 1983 had 23 summits, 1984 had 17 summits.' }).execute({ query: 'Everest summits per year since 1982' }, {});
+  assert.ok(!/None of the pages read gives figures/.test(fine));
+  const plain = await withResearch(search, fetchTool).execute({ query: 'who first climbed Mount Everest' }, {});
+  assert.ok(!/None of the pages read gives figures/.test(plain), 'only for questions that ask for figures');
+}
+// Lexicanum's search API is tried at both of MediaWiki's usual addresses.
+{
+  const asked = [];
+  const fetchImpl = async (url) => { asked.push(url); return url.startsWith('https://wh40k.lexicanum.com/w/api.php') ? { ok: true, json: async () => ({ query: { search: [{ title: 'Primarchs', snippet: '' }] } }) } : { ok: false, status: 404 }; };
+  const hits = await wikiSearch('primarchs warhammer', { fetchImpl });
+  assert.ok(asked.some((u) => u.startsWith('https://wh40k.lexicanum.com/mediawiki/api.php')) && asked.some((u) => u.startsWith('https://wh40k.lexicanum.com/w/api.php')));
+  assert.deepEqual(hits.map((h) => h.url), ['https://wh40k.lexicanum.com/wiki/Primarchs']);
 }
 console.log('research tests: passed');

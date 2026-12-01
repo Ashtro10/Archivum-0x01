@@ -2,12 +2,15 @@
 // often answered from the snippets alone, or from whichever site ranked first. This wraps it:
 //   search → rank (official and reference sources first, spam last) → read the top pages (web_fetch, with its safety
 //   checks) → keep the passages that answer the query → hand them to the model with their sources and how to use them.
-// It's bounded: at most READ_PAGES pages, read together, within READ_BUDGET_MS; a page that's slow or fails is skipped.
+// It's bounded: at most READ_PAGES pages, read side by side, each within PAGE_MS and all within READ_BUDGET_MS; a page
+// that's slow or fails is skipped without losing the others.
 // A side search (Claude Code's, on a Claude sign-in) already reads pages itself, so its answer passes through untouched.
 
 export const READ_PAGES = 3;
-export const READ_BUDGET_MS = 12_000;
+export const PAGE_MS = 8_000;
+export const READ_BUDGET_MS = 20_000;
 const PER_SOURCE_CHARS = 1400;
+const PAGE_CHARS = 60_000; // deep enough for a long article's tables, which sit far down the page
 
 // Tier 1: official, primary sources. Tier 2: established reference databases and specialist references.
 // Tier 3: encyclopedias and well-known publications. Tier 4: community references. Tier 5: everything else.
@@ -57,12 +60,23 @@ export function parseResults(text) {
   return out;
 }
 
-/** Results best-first: by tier, then the engine's order. Same page (or site, past two) only once. */
-export function rankResults(results) {
+/** How many of the question's key words a result's title has: "Primarchs" over "Warhammer 40,000" for a question about
+ * Primarchs, "Mount Everest" over "Seven Summits" for one about Everest. */
+export function titleScore(title, query) {
+  const t = new Set(tokens(title).map(stem)), seen = new Set();
+  // A capitalised word in the question (Everest, Primarchs, Horus) names its subject: it counts double.
+  const proper = new Set(tokens(String(query ?? '').match(/\b\p{Lu}[\p{L}\d'-]*/gu)?.join(' ') ?? '').map(stem));
+  return tokens(query).map(stem).filter((w) => !seen.has(w) && seen.add(w) && t.has(w)).reduce((n, w) => n + (proper.has(w) ? 2 : 1), 0);
+}
+const stem = (w) => w.replace(/(ies|es|s)$/, '');
+
+/** Results best-first: by tier, then by how well the title matches the question, then the engine's order. Same page
+ * (or site, past two) only once. */
+export function rankResults(results, query = '') {
   const perSite = new Map(), seen = new Set();
   return results
-    .map((r) => ({ ...r, tier: tierOf(r.url) }))
-    .sort((a, b) => a.tier - b.tier || a.rank - b.rank)
+    .map((r) => ({ ...r, tier: tierOf(r.url), match: titleScore(r.title, query) }))
+    .sort((a, b) => a.tier - b.tier || b.match - a.match || a.rank - b.rank)
     .filter((r) => {
       const key = r.url.replace(/#.*$/, '').replace(/\/$/, '');
       if (seen.has(key)) return false;
@@ -89,16 +103,22 @@ export function pagesToRead(ranked, n = READ_PAGES) {
 
 /** The parts of a page (Markdown) that answer the query: paragraphs and table rows scored by the query's words they
  * share, numbers and dates counting a little, best first, back in page order, up to `max` characters. */
+// Words a page uses for what the question asks (an infobox says "Elevation", not "height").
+const SYNONYMS = { height: ['elevation', 'altitude', 'tall'], tall: ['height', 'elevation'], metres: ['m', 'meters', 'metre'], meters: ['m', 'metres'],
+  climbed: ['summit', 'summits', 'ascent', 'ascents', 'summited'], climbers: ['summiters', 'summiteers', 'climber'], people: ['climbers', 'summiters', 'summiteers'],
+  died: ['deaths', 'fatalities'], deaths: ['died', 'fatalities'] };
 export function relevantPassages(markdown, query, max = PER_SOURCE_CHARS) {
-  const words = new Set(tokens(query));
+  const words = new Set(tokens(query).flatMap((w) => [w, ...(SYNONYMS[w] ?? [])]));
   const blocks = String(markdown ?? '')
     .split(/\n\s*\n|\n(?=\s*[-*|#])/)
-    .map((b) => b.replace(/!\[[^\]]*\]\([^)]*\)/g, '').replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/[ \t]+/g, ' ').trim())
-    .filter((b) => b.length >= 30 && !/^(cookie|subscribe|sign in|log in|share|advertisement)/i.test(b));
+    .map(readable)
+    .filter((b) => b.length >= 30 && !/^(cookie|subscribe|sign in|log in|share|advertisement)/i.test(b) && mostlyWords(b));
+  const hitsOf = (b) => new Set(tokens(b).filter((w) => words.has(w))).size;
   const scored = blocks.map((b, i) => {
-    const t = tokens(b), hits = new Set(t.filter((w) => words.has(w)));
-    const score = hits.size * 3 + Math.min(3, (b.match(/\b\d[\d,.]*\b/g) ?? []).length * 0.5) - (b.length > 900 ? 1 : 0);
-    return { b: b.length > 700 ? `${b.slice(0, 700)}…` : b, i, score, hits: hits.size };
+    // A table row of figures right under a matching block (an infobox under its caption) counts as matching too.
+    const hits = hitsOf(b) || (i > 0 && /\d/.test(b) && /^\|/.test(b) && hitsOf(blocks[i - 1]) ? 1 : 0);
+    const score = hits * 3 + Math.min(3, (b.match(/\b\d[\d,.]*\b/g) ?? []).length * 0.5) - (b.length > 900 ? 1 : 0);
+    return { b: b.length > 700 ? `${b.slice(0, 700)}…` : b, i, score, hits };
   }).filter((x) => x.hits > 0);
   scored.sort((a, b) => b.score - a.score || a.i - b.i);
   const keep = [];
@@ -110,6 +130,27 @@ export function relevantPassages(markdown, query, max = PER_SOURCE_CHARS) {
   }
   return keep.sort((a, b) => a.i - b.i).map((x) => x.b);
 }
+
+/** A block of a page as plain reading text: no HTML (some pages come back with raw tables), images, link targets,
+ * citation markers ("[1]", "[note 2]") or Markdown emphasis. */
+export function readable(block) {
+  return String(block ?? '')
+    .replace(/<(script|style)[^>]*>[^]*?<\/\1>/gi, ' ')
+    .replace(/<\/(td|th)>/gi, ' | ').replace(/<br\s*\/?>|<\/(p|div|tr|li|caption)>/gi, '\n').replace(/<[^>]*>/g, ' ')
+    .replace(/&nbsp;|&#160;/g, ' ').replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#0?39;|&apos;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&[a-z]+;/g, ' ')
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
+    .replace(/\[\\?\[(?:note )?[\w ]{1,12}\\?\]\]\([^)]*\)/g, '') // [\[1\]](…) and [\[note 2\]](…)
+    .replace(/\[(?:\d{1,3}|note \d{1,3}|citation needed)\]/gi, '')
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/\*\*|__|(?<!\w)_(?=\S)|(?<=\S)_(?!\w)/g, '')
+    .replace(/[ \t]+/g, ' ').replace(/ *\n */g, '\n').replace(/\n{2,}/g, '\n').trim();
+}
+/** Whether a block is reading text rather than leftover markup or a list of links: most of it is letters and spaces. */
+const mostlyWords = (b) => (b.match(/[\p{L}\p{N} ,.;:'"()%\-]/gu) ?? []).length / b.length > 0.8;
+
+/** Whether the passages give figures by year (for "how many … since 1982", "per year", a graph of a series). */
+export const hasYearlyFigures = (texts) => (texts.join('\n').match(/\b(?:1[89]\d\d|20\d\d)\b[^\n.;]{0,60}?\b(?!(?:1[89]|20)\d\d\b)\d[\d,]*\b/g) ?? []).length >= 3;
+const ASKS_FOR_FIGURES = /\b(how many|number of|statistics?|stats|per year|each year|by year|since (1[89]|20)\d\d|graph|chart|data|figures|trend)\b/i;
 
 /** web_fetch's answer for several URLs ("## url" then the page) → Map url → page text (pages that failed are left out). */
 export function splitPages(text, urls) {
@@ -131,7 +172,7 @@ export const HOW_TO_USE = 'How to answer from this: use the excerpts (not the sn
   + 'with a guess or a made-up number. web_fetch (with offset) reads more of a page if you need it.';
 
 /** The final text the model gets. */
-export function researchText(query, ranked, read, engineFooter = '') {
+export function researchText(query, ranked, read, engineFooter = '', { figures = null } = {}) {
   let out = `Web search results for: "${query}" (best sources first)\n\n`;
   ranked.forEach((r, i) => {
     out += `${i + 1}. [${r.title}](${r.url}) (${TIER_WORDS[r.tier]})\n`;
@@ -148,6 +189,8 @@ export function researchText(query, ranked, read, engineFooter = '') {
   } else {
     out += '\n(No page could be read in time: only the snippets above are known. Read a page with web_fetch before stating facts from it.)\n';
   }
+  // A question for counts or yearly figures that the pages read don't give: said outright, so none are made up.
+  if (figures === false) out += '\nNone of the pages read gives figures by year for this. Say that, name what was searched, and don\'t estimate or fill in numbers.\n';
   return `${out}\n${HOW_TO_USE}`;
 }
 
@@ -156,7 +199,7 @@ export function researchText(query, ranked, read, engineFooter = '') {
 // community pages. Wikipedia always; a specialist wiki when the question is in its field.
 export const WIKIS = [
   { name: 'Wikipedia', api: 'https://en.wikipedia.org/w/api.php', page: 'https://en.wikipedia.org/wiki/', topic: null },
-  { name: 'Lexicanum', api: 'https://wh40k.lexicanum.com/mediawiki/api.php', page: 'https://wh40k.lexicanum.com/wiki/', topic: /warhammer|40k|40,000|primarch|horus heresy|space marine|adeptus|imperium of man|black library|astartes|chaos god/i },
+  { name: 'Lexicanum', api: ['https://wh40k.lexicanum.com/mediawiki/api.php', 'https://wh40k.lexicanum.com/w/api.php'], page: 'https://wh40k.lexicanum.com/wiki/', topic: /warhammer|40k|40,000|primarch|horus heresy|space marine|adeptus|imperium of man|black library|astartes|chaos god/i },
 ];
 const UA = 'CLU2-desktop-research/1.0 (open-source desktop assistant)';
 const stripTags = (h) => String(h ?? '').replace(/<[^>]*>/g, '').replace(/&quot;/g, '"').replace(/&amp;/g, '&').replace(/&#0?39;/g, "'").replace(/&[a-z]+;/g, ' ').replace(/\s+/g, ' ').trim();
@@ -173,15 +216,16 @@ export async function wikiSearch(query, { signal, fetchImpl = fetch, perWiki = 4
   // MediaWiki search wants every word to match: a long question finds nothing, so it's tried again with its key words.
   const key = keyTerms(query);
   const lists = await Promise.all(wikis.map(async (w) => {
-    for (const q of key && key !== query ? [query, key] : [query]) {
-      const url = `${w.api}?action=query&list=search&format=json&srlimit=${perWiki}&srsearch=${encodeURIComponent(q)}`;
+    // The full question, then its key words; each on the wiki's API (Lexicanum's has two possible addresses).
+    for (const [api, q] of [].concat(w.api).flatMap((a) => (key && key !== query ? [query, key] : [query]).map((x) => [a, x]))) {
+      const url = `${api}?action=query&list=search&format=json&srlimit=${perWiki}&srsearch=${encodeURIComponent(q)}`;
       try {
         if (await guard(url)) return [];
         const res = await fetchImpl(url, { signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(6000)]) : AbortSignal.timeout(6000), headers: { 'user-agent': UA, accept: 'application/json' } });
-        if (!res.ok) return [];
-        const hits = (await res.json())?.query?.search ?? [];
+        if (!res.ok) continue;
+        const hits = (await res.json().catch(() => null))?.query?.search ?? [];
         if (hits.length) return hits.map((h) => ({ title: `${h.title} - ${w.name}`, url: `${w.page}${encodeURIComponent(String(h.title).replace(/ /g, '_'))}`, snippet: stripTags(h.snippet) }));
-      } catch { return []; }
+      } catch { /* the next address or query */ }
     }
     return [];
   }));
@@ -189,7 +233,20 @@ export async function wikiSearch(query, { signal, fetchImpl = fetch, perWiki = 4
 }
 
 /** web_search, ranked and read. `searchTool` and `fetchTool`: GG Coder's tools (fetchTool keeps its safety checks). */
-export function withResearch(searchTool, fetchTool, { budgetMs = READ_BUDGET_MS, pages = READ_PAGES, wikis = wikiSearch, guard } = {}) {
+/** One page as Markdown, or null if it failed or took longer than `ms`. */
+async function readPage(fetchTool, url, context, ms) {
+  const signal = AbortSignal.any([context.signal, AbortSignal.timeout(ms)].filter(Boolean));
+  const got = await Promise.race([
+    Promise.resolve(fetchTool.execute({ url, format: 'markdown', max_length: PAGE_CHARS }, { ...context, signal })).catch(() => null),
+    new Promise((res) => setTimeout(() => res(null), ms + 300)),
+  ]);
+  const text = typeof got === 'string' ? got : got?.content;
+  if (!text || /^(Error|Blocked for safety|Failed to fetch)/i.test(text.trim())) return null;
+  // A single-page fetch can come back as "## url" then the page, like a multi-page one.
+  return text.replace(/^## \S+\n/, '');
+}
+
+export function withResearch(searchTool, fetchTool, { budgetMs = READ_BUDGET_MS, pageMs = PAGE_MS, pages = READ_PAGES, wikis = wikiSearch, guard } = {}) {
   return {
     ...searchTool,
     description: `${searchTool.description} Results come ranked (official and reference sources first) with excerpts read from the top pages.`,
@@ -209,22 +266,18 @@ export function withResearch(searchTool, fetchTool, { budgetMs = READ_BUDGET_MS,
         if (extra.length) { results = [...results, ...extra]; footer = `${footer ? `${footer} ` : ''}(and ${extra.length} from reference wikis' own search)`.trim(); }
       }
       if (!results.length) return raw;
-      const ranked = rankResults(results).slice(0, shown);
+      const ranked = rankResults(results, query).slice(0, shown);
       const targets = pagesToRead(ranked, pages);
       let read = [];
       if (targets.length && fetchTool) {
-        const budget = AbortSignal.timeout(budgetMs);
-        const signal = context?.signal ? AbortSignal.any([context.signal, budget]) : budget;
-        const urls = targets.map((r) => r.url);
-        const got = await Promise.race([
-          Promise.resolve(fetchTool.execute({ urls, format: 'markdown', max_length: 40_000 }, { ...context, signal })).catch(() => ''),
-          new Promise((res) => setTimeout(() => res(''), budgetMs + 500)),
-        ]);
+        // Each page on its own, side by side, with its own time limit: one slow page no longer loses the others.
+        const all = AbortSignal.timeout(budgetMs);
+        const got = await Promise.all(targets.map((r) => readPage(fetchTool, r.url, { ...context, signal: context?.signal ? AbortSignal.any([context.signal, all]) : all }, pageMs)));
         context?.signal?.throwIfAborted?.();
-        const pagesRead = splitPages(typeof got === 'string' ? got : got?.content, urls);
-        read = targets.filter((r) => pagesRead.has(r.url)).map((r) => ({ ...r, passages: relevantPassages(pagesRead.get(r.url), query) }));
+        read = targets.map((r, i) => ({ ...r, ok: got[i] != null, passages: got[i] != null ? relevantPassages(got[i], query) : [] })).filter((r) => r.ok);
       }
-      return researchText(query, ranked, read, footer);
+      const figures = ASKS_FOR_FIGURES.test(query) ? hasYearlyFigures(read.flatMap((r) => r.passages)) : null;
+      return researchText(query, ranked, read, footer, { figures });
     },
   };
 }

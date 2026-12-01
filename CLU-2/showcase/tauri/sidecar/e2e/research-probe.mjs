@@ -4,7 +4,7 @@
 import { writeFileSync } from 'node:fs';
 import { createWebFetchTool, createWebSearchTool } from '@kenkaiiii/ggcoder/web';
 import { guardFetch } from '../tools.mjs';
-import { withResearch } from '../research.mjs';
+import { WIKIS, readPage, withResearch } from '../research.mjs';
 
 const arg = (k, d) => { const i = process.argv.indexOf(`--${k}`); return i > 0 ? process.argv[i + 1] : d; };
 const PRIMARCHS = ['Lion', 'Fulgrim', 'Perturabo', 'Jaghatai', 'Leman Russ', 'Rogal Dorn', 'Konrad Curze', 'Sanguinius', 'Ferrus Manus',
@@ -36,7 +36,26 @@ for (const q of QUERIES) {
     engineResults: engineCount, engine: engineName, wikiResults: wikiCount,
     ranked: text.split('\n').filter((l) => /^\d+\. \[/.test(l)), pagesRead: (excerpts.match(/^\[[^\]]+\]/gm) ?? []),
     facts: q.facts(excerpts), excerptChars: excerpts.length, head: text.slice(0, 300), sample: excerpts.slice(0, 1500) };
+  // How long each ranked page takes to read on its own (30 s allowed), to set the per-page limit from evidence.
+  row.pageTimes = [];
+  for (const line of row.ranked.slice(0, 4)) {
+    const url = /\]\((\S+)\)/.exec(line)?.[1];
+    if (!url) continue;
+    const t = Date.now();
+    const page = await readPage(fetchTool, url, { signal: AbortSignal.timeout(30_000) }, 30_000);
+    row.pageTimes.push({ url, ms: Date.now() - t, chars: page?.length ?? 0, ok: page != null });
+  }
   out.push(row);
   console.error(`[research] ${q.test} ${row.seconds}s source=${row.source} engine=${row.engineResults} wiki=${row.wikiResults} read ${row.pagesRead.join(' ')} facts ${JSON.stringify(row.facts)}`);
 }
-writeFileSync(arg('out', 'research.json'), JSON.stringify(out, null, 2));
+// Lexicanum's search API at both addresses: the status and the start of what came back (it has found nothing so far).
+const lex = [];
+for (const api of [].concat(WIKIS.find((w) => w.name === 'Lexicanum').api)) {
+  const url = `${api}?action=query&list=search&format=json&srlimit=3&srsearch=Primarchs`;
+  try {
+    const res = await fetch(url, { signal: AbortSignal.timeout(15_000), headers: { 'user-agent': 'CLU2-desktop-research/1.0 (open-source desktop assistant)', accept: 'application/json' } });
+    lex.push({ url, status: res.status, type: res.headers.get('content-type'), body: (await res.text()).slice(0, 300) });
+  } catch (e) { lex.push({ url, error: String(e?.cause?.code ?? e?.message ?? e) }); }
+}
+console.error('[research] lexicanum', JSON.stringify(lex));
+writeFileSync(arg('out', 'research.json'), JSON.stringify({ queries: out, lexicanum: lex }, null, 2));

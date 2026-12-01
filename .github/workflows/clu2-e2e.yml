@@ -62,11 +62,13 @@ jobs:
           node e2e/research-probe.mjs --out "$RUNNER_TEMP/research.json"
           python3 - "$RUNNER_TEMP/research.json" <<'PY'
           import json, sys
-          for r in json.load(open(sys.argv[1])):
+          d = json.load(open(sys.argv[1]))
+          for r in d['queries']:
               print(f"\n===== RESEARCH {r['test']}: {r['query']} ({r['seconds']} s) =====")
               print(f"SOURCE: {r['source']} (search engine results: {r['engineResults']} from {r['engine']}; reference-wiki fallback results: {r['wikiResults']})")
               print("RANKED:"); [print('  ' + l) for l in r['ranked']]
-              print(f"PAGES READ: {r['pagesRead']}\nFACTS IN EXCERPTS: {r['facts']}\nEXCERPTS (first 1500 chars):\n{r['sample']}")
+              print(f"PAGES READ: {r['pagesRead']}\nFACTS IN EXCERPTS: {r['facts']}\nPAGE READ TIMES (each alone, 30 s allowed): {r.get('pageTimes')}\nEXCERPTS (first 1500 chars):\n{r['sample']}")
+          print('\nLEXICANUM API:', json.dumps(d['lexicanum'], indent=1))
           PY
 
       - name: Bundle Free Claude Code (as the app does)
@@ -162,7 +164,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: e2e-${{ matrix.part }}-${{ matrix.model }}
+          name: e2e-${{ matrix.part }}-${{ strategy.job-index }}
           path: |
             ${{ runner.temp }}/e2e-results.json
             ${{ runner.temp }}/research.json

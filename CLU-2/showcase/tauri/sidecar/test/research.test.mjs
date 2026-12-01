@@ -114,9 +114,9 @@ assert.equal(pages.get('https://a.org/x'), 'Page A text');
   // A long question finds nothing in a wiki's search (every word must match): it's asked again with its key words.
   const tries = [];
   const picky = async (url) => { const q = decodeURIComponent(url.split('srsearch=')[1]); tries.push(q); return { ok: true, json: async () => ({ query: { search: q.split(' ').length > 3 ? [] : [{ title: 'Primarchs', snippet: '' }] } }) }; };
-  assert.equal(keyTerms('Warhammer 40k twenty Primarchs list missing Primarchs II and XI'), 'warhammer primarchs missing');
+  assert.equal(keyTerms('Warhammer 40k twenty Primarchs list missing Primarchs II and XI'), 'warhammer primarchs 40k');
   const again = await wikiSearch('Warhammer 40k twenty Primarchs list missing Primarchs II and XI', { fetchImpl: picky });
-  assert.ok(tries.includes('warhammer primarchs missing'), 'retried with the key words');
+  assert.ok(tries.includes('warhammer primarchs 40k'), 'retried with the key words');
   assert.ok(again.length >= 1);
 
   const empty = { name: 'web_search', description: 'Search.', parameters: {}, execute: async () => 'No search results found for: "everest". All search engines were unavailable or returned no results.' };
@@ -181,5 +181,23 @@ assert.equal(pages.get('https://a.org/x'), 'Page A text');
   const hits = await wikiSearch('primarchs warhammer', { fetchImpl });
   assert.ok(asked.some((u) => u.startsWith('https://wh40k.lexicanum.com/mediawiki/api.php')) && asked.some((u) => u.startsWith('https://wh40k.lexicanum.com/w/api.php')));
   assert.deepEqual(hits.map((h) => h.url), ['https://wh40k.lexicanum.com/wiki/Primarchs']);
+}
+// Live run 46737071116: every result came from Wikipedia's own search, and only the first (a list of novels) was read,
+// not "Space Marine (Warhammer 40,000)" (the article with the Primarchs section), ranked second on the same site.
+{
+  const wikiOnly = rankResults([
+    { rank: 100, title: 'List of Warhammer 40,000 novels - Wikipedia', url: 'https://en.wikipedia.org/wiki/List_of_Warhammer_40%2C000_novels', snippet: '' },
+    { rank: 101, title: 'Space Marine (Warhammer 40,000) - Wikipedia', url: 'https://en.wikipedia.org/wiki/Space_Marine_(Warhammer_40%2C000)', snippet: '' },
+  ], 'Warhammer 40k twenty Primarchs list missing Primarchs II and XI');
+  assert.equal(titleScore('List of Warhammer 40,000 novels', 'Warhammer 40k twenty Primarchs list'), 2, "'list' in the question doesn't count");
+  assert.deepEqual(pagesToRead(wikiOnly).map((r) => r.title), ['List of Warhammer 40,000 novels - Wikipedia', 'Space Marine (Warhammer 40,000) - Wikipedia'], 'both read');
+  // With other sites to read, still one page a site first.
+  const mixed = rankResults([
+    { rank: 1, title: 'A - Wikipedia', url: 'https://en.wikipedia.org/wiki/A', snippet: '' }, { rank: 2, title: 'B - Wikipedia', url: 'https://en.wikipedia.org/wiki/B', snippet: '' },
+    { rank: 3, title: 'C - Britannica', url: 'https://www.britannica.com/c', snippet: '' }, { rank: 4, title: 'D', url: 'https://example.com/d', snippet: '' },
+  ], 'x');
+  assert.deepEqual(pagesToRead(mixed).map((r) => r.title), ['A - Wikipedia', 'C - Britannica', 'D']);
+  // An ordinary website never gets a second page.
+  assert.equal(pagesToRead(rankResults([{ rank: 1, title: 'a', url: 'https://blog.example/a', snippet: '' }, { rank: 2, title: 'b', url: 'https://blog.example/b', snippet: '' }], 'x')).length, 1);
 }
 console.log('research tests: passed');

@@ -66,9 +66,11 @@ export function titleScore(title, query) {
   const t = new Set(tokens(title).map(stem)), seen = new Set();
   // A capitalised word in the question (Everest, Primarchs, Horus) names its subject: it counts double.
   const proper = new Set(tokens(String(query ?? '').match(/\b\p{Lu}[\p{L}\d'-]*/gu)?.join(' ') ?? '').map(stem));
-  return tokens(query).map(stem).filter((w) => !seen.has(w) && seen.add(w) && t.has(w)).reduce((n, w) => n + (proper.has(w) ? 2 : 1), 0);
+  return tokens(query).filter((w) => !GENERIC.has(w)).map(stem).filter((w) => !seen.has(w) && seen.add(w) && t.has(w)).reduce((n, w) => n + (proper.has(w) ? 2 : 1), 0);
 }
 const stem = (w) => w.replace(/(ies|es|s)$/, '');
+// Words a question uses that say nothing about its subject ("list", "name", "since"): not counted in title matches.
+const GENERIC = new Set(['list', 'twenty', 'known', 'name', 'find', 'data', 'since', 'missing', 'number', 'statistics', 'many', 'reliable', 'explain']);
 
 /** Results best-first: by tier, then by how well the title matches the question, then the engine's order. Same page
  * (or site, past two) only once. */
@@ -97,6 +99,13 @@ export function pagesToRead(ranked, n = READ_PAGES) {
     const h = hostOf(r.url);
     if (sites.has(h)) continue;
     sites.add(h); out.push(r);
+  }
+  // Too few other sites (results that all came from one wiki's search): a second page from a reference site, so the
+  // page about the subject (a section-level article ranked second) isn't left unread behind a broader one.
+  for (const r of ranked) {
+    if (out.length >= n) break;
+    if (out.includes(r) || r.tier > 3 || out.filter((x) => hostOf(x.url) === hostOf(r.url)).length >= 2) continue;
+    out.push(r);
   }
   return out;
 }
@@ -206,7 +215,7 @@ const stripTags = (h) => String(h ?? '').replace(/<[^>]*>/g, '').replace(/&quot;
 
 /** A question's key words for a wiki's search: its longest few content words ("primarchs warhammer"), or ''. */
 export const keyTerms = (query, n = 3) => {
-  const words = [...new Set(tokens(query))].filter((w) => !/^\d+$/.test(w) && !['list', 'twenty', 'known', 'name', 'find', 'data', 'since'].includes(w));
+  const words = [...new Set(tokens(query))].filter((w) => !/^\d+$/.test(w) && !GENERIC.has(w));
   return words.sort((a, b) => b.length - a.length).slice(0, n).join(' ');
 };
 
@@ -234,7 +243,7 @@ export async function wikiSearch(query, { signal, fetchImpl = fetch, perWiki = 4
 
 /** web_search, ranked and read. `searchTool` and `fetchTool`: GG Coder's tools (fetchTool keeps its safety checks). */
 /** One page as Markdown, or null if it failed or took longer than `ms`. */
-async function readPage(fetchTool, url, context, ms) {
+export async function readPage(fetchTool, url, context, ms) {
   const signal = AbortSignal.any([context.signal, AbortSignal.timeout(ms)].filter(Boolean));
   const got = await Promise.race([
     Promise.resolve(fetchTool.execute({ url, format: 'markdown', max_length: PAGE_CHARS }, { ...context, signal })).catch(() => null),

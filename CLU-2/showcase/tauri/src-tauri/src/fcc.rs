@@ -9,6 +9,7 @@ use std::net::{SocketAddr, TcpStream};
 
 pub(crate) const PORT: u16 = 8082;
 const PROVIDER_ATTEMPTS: &str = "2";
+const READ_TIMEOUT_SECS: &str = "600";
 static CHILD: Mutex<Option<Child>> = Mutex::new(None);
 static GENERATION: AtomicUsize = AtomicUsize::new(0);
 static CRASHES: Mutex<Vec<Instant>> = Mutex::new(Vec::new());
@@ -78,6 +79,11 @@ pub(crate) fn command(py: &std::path::Path) -> Command {
         .env("MODEL_FALLBACKS", "")
         // A failing provider is tried twice, not five times, so a request fails over in seconds instead of minutes.
         .env("PROVIDER_MAX_ATTEMPTS", PROVIDER_ATTEMPTS)
+        // A model on this computer's processor (Ollama, LM Studio) sends nothing while it reads a long prompt, often for
+        // more than FCC's default 2 minutes (measured: 9 minutes for CLU 2's 12k-token prompt on a 4-core CPU), and FCC
+        // gave up on every such request. Ten minutes, as long as the sidecar waits for a model on this computer; a cloud
+        // model that stops answering is still given up on after 2 minutes by the sidecar.
+        .env("HTTP_READ_TIMEOUT", READ_TIMEOUT_SECS)
         .env("CLU2_PARENT_PID", std::process::id().to_string())
         .stdin(Stdio::null());
     cmd
@@ -175,6 +181,7 @@ mod tests {
         assert!(env.contains(&("FCC_OPEN_BROWSER".into(), "false".into())));
         assert!(env.contains(&("MODEL_FALLBACKS".into(), "".into())), "FCC never switches models on its own");
         assert!(env.contains(&("PROVIDER_MAX_ATTEMPTS".into(), "2".into())), "a failing provider is tried twice, not five times");
+        assert!(env.contains(&("HTTP_READ_TIMEOUT".into(), "600".into())), "a slow model on this computer isn't cut off at 2 minutes");
         let args: Vec<_> = cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
         assert!(args.iter().any(|a| a.contains("serve(['--auto-started'])")));
         assert!(env.iter().any(|(k, v)| k == "CLU2_PARENT_PID" && v == &std::process::id().to_string()), "it ends with the app");

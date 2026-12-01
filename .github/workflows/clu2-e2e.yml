@@ -86,7 +86,7 @@ jobs:
         if: matrix.part != 'research'
         run: |
           # The settings CLU 2 starts it with (src-tauri/src/fcc.rs), and Ollama as its model.
-          export HOST=127.0.0.1 PORT=8082 FCC_OPEN_BROWSER=false MODEL_FALLBACKS="" PROVIDER_MAX_ATTEMPTS=2
+          export HOST=127.0.0.1 PORT=8082 FCC_OPEN_BROWSER=false MODEL_FALLBACKS="" PROVIDER_MAX_ATTEMPTS=2 HTTP_READ_TIMEOUT=600
           export MODEL="ollama/$MODEL"
           nohup src-tauri/fcc/python/bin/python3 -I -c "from free_claude_code.cli.entrypoints import serve; serve(['--auto-started'])" > "$RUNNER_TEMP/fcc.log" 2>&1 &
           echo "FCC_PID=$!" >> "$GITHUB_ENV"

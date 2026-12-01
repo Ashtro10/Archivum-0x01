@@ -13,14 +13,16 @@ export const MAX_SERVERS = 8;
 // Requests are fitted to half the window, and the system prompt and tools alone are about 12.6k tokens.
 export const MIN_CONTEXT = 32_768;
 // CLU 2: Free Claude Code (FCC), the AI backend the app ships and starts itself (src-tauri/src/fcc.rs), on this
-// computer only. Its /v1/models lists the claude-* shortcuts (each runs the model picked for that tier in FCC's Admin
-// page) and the provider models it routes to; it doesn't say their windows, so they get Roamies' minimum, and it
-// can't say which see images, so they're all offered: the model picked in FCC's Admin page has to accept images.
+// computer only. It's asked for its catalogue (probeFcc): the real provider models it routes to ("nvidia_nim/…"), so
+// the Model menu names the model that answers, never a shortcut that stands for whichever one FCC is set to.
 export const FCC_PORT = 8082;
 export const FCC_ADMIN_URL = `http://127.0.0.1:${FCC_PORT}/admin`;
-export const FCC = { id: 'fcc', label: 'Free Claude Code', baseUrl: `http://127.0.0.1:${FCC_PORT}/v1`, kind: 'fcc', contextLength: MIN_CONTEXT, supportsImages: true };
-/** The model CLU 2 picks on FCC when none is picked yet: the Sonnet shortcut, i.e. FCC's own default model. */
-export const FCC_DEFAULT_MODEL = `local/${FCC.id}/claude-sonnet-5-5`;
+export const FCC = { id: 'fcc', label: 'Free Claude Code', baseUrl: `http://127.0.0.1:${FCC_PORT}/v1`, kind: 'fcc' };
+/** FCC's shortcut ids (claude-sonnet-5-5 …) that CLU 2 1.0 picked; they hide which model answers, so they're replaced. */
+export const isFccShortcut = (id) => /^local\/fcc\/claude-[a-z]+-\d/.test(String(id ?? ''));
+let fccDefaultId = null;
+/** FCC's own default model (MODEL in its Admin page), as a CLU 2 model id, once FCC has answered; else null. */
+export const fccDefaultModel = () => (fccDefaultId ? `local/${FCC.id}/${fccDefaultId}` : null);
 export const BUILT_IN = [FCC, OLLAMA, LMSTUDIO];
 
 // The window gg-core gives a model of this size (room for the prompt on small windows).
@@ -79,6 +81,37 @@ export function newServer(saved, { label, baseUrl, images } = {}) {
   return { server: { id, label: name, baseUrl: url, images: images === true } };
 }
 
+/**
+ * FCC's catalogue as a probe result (the shape gg-core's probeEndpoint returns). /v1/models?view=messages lists each
+ * provider model by its real id with its context window ("provider" when the provider said it, else FCC's guess, which
+ * is replaced by Roamies' minimum rather than trusted) and, when known, whether it takes images.
+ */
+export async function probeFcc(endpoint, { timeoutMs = 1500, fetchImpl = fetch } = {}) {
+  const url = `${endpoint.baseUrl.replace(/\/+$/, '')}/models?view=messages`;
+  let list;
+  try {
+    const res = await fetchImpl(url, { signal: AbortSignal.timeout(timeoutMs), headers: endpoint.apiKey ? { authorization: `Bearer ${endpoint.apiKey}` } : {} });
+    if (res.status === 401 || res.status === 403) return { endpoint, reachable: false, reason: `${endpoint.baseUrl} rejected the API key (HTTP ${res.status})`, models: [] };
+    if (!res.ok) return { endpoint, reachable: false, reason: `${endpoint.baseUrl} returned HTTP ${res.status}`, models: [] };
+    list = await res.json();
+  } catch (e) {
+    return { endpoint, reachable: false, reason: /abort|timeout/i.test(String(e?.name ?? e?.message)) ? `No response from ${endpoint.baseUrl} (timed out)` : 'not running', models: [] };
+  }
+  const data = Array.isArray(list?.data) ? list.data.filter((m) => typeof m?.id === 'string' && m.id) : [];
+  fccDefaultId = typeof list?.default_model_id === 'string' && data.some((m) => m.id === list.default_model_id) ? list.default_model_id : data[0]?.id ?? null;
+  const window = (m) => {
+    const n = Number(m.contextWindow ?? m.context_window_tokens);
+    const source = m.contextWindowSource ?? m.context_window_source;
+    return source === 'provider' && Number.isFinite(n) && n > 0 ? n : MIN_CONTEXT;
+  };
+  const modalities = (m) => m.inputModalities ?? m.input_modalities;
+  return { endpoint, reachable: true, models: data.map((m) => ({
+    rawId: m.id, endpointId: endpoint.id, contextWindow: window(m), contextWindowKnown: true, supportsTools: true,
+    // Unknown (most providers don't say): offered, as before; the Model page asks for a model that takes images.
+    supportsImages: Array.isArray(modalities(m)) ? modalities(m).includes('image') : true, supportsThinking: false,
+  })) };
+}
+
 /** The key saved for a server, if it has a real one. */
 export async function storedKey(auth, id) {
   const token = (await auth.getCredentials(localAuthStorageKey(id)).catch(() => null))?.accessToken;
@@ -96,7 +129,8 @@ export const forgetLocal = (id) => clearRuntimeModels(onServer(id));
  * → { ok, reason, models, text, all }: `models` can also see images, `text` counts those that can't (subagents only),
  * `all` counts every chat model.
  */
-export async function connectLocal(auth, server, { save = false, apiKey, windows, probe = probeEndpoint } = {}) {
+export async function connectLocal(auth, server, { save = false, apiKey, windows, probe } = {}) {
+  probe ??= server.id === FCC.id ? probeFcc : probeEndpoint;
   const key = apiKey || await storedKey(auth, server.id);
   const p = await probe(key ? { ...server, apiKey: key } : server, { timeoutMs: 1500 });
   if (!p.reachable) return { ok: false, reason: p.reason ?? 'not running', models: [], all: 0 };

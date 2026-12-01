@@ -8,6 +8,7 @@ use super::*;
 use std::net::{SocketAddr, TcpStream};
 
 pub(crate) const PORT: u16 = 8082;
+const PROVIDER_ATTEMPTS: &str = "2";
 static CHILD: Mutex<Option<Child>> = Mutex::new(None);
 static GENERATION: AtomicUsize = AtomicUsize::new(0);
 static CRASHES: Mutex<Vec<Instant>> = Mutex::new(Vec::new());
@@ -72,6 +73,11 @@ pub(crate) fn command(py: &std::path::Path) -> Command {
         .env("HOST", "127.0.0.1")
         .env("PORT", PORT.to_string())
         .env("FCC_OPEN_BROWSER", "false")
+        // One model answers each request, the one CLU 2 shows: FCC's own fallback list would switch models out of
+        // sight, so it's off here, and CLU 2's backups (named on the Model page, said aloud when used) do that job.
+        .env("MODEL_FALLBACKS", "")
+        // A failing provider is tried twice, not five times, so a request fails over in seconds instead of minutes.
+        .env("PROVIDER_MAX_ATTEMPTS", PROVIDER_ATTEMPTS)
         .env("CLU2_PARENT_PID", std::process::id().to_string())
         .stdin(Stdio::null());
     cmd
@@ -167,6 +173,8 @@ mod tests {
         assert!(env.contains(&("HOST".into(), "127.0.0.1".into())));
         assert!(env.contains(&("PORT".into(), "8082".into())));
         assert!(env.contains(&("FCC_OPEN_BROWSER".into(), "false".into())));
+        assert!(env.contains(&("MODEL_FALLBACKS".into(), "".into())), "FCC never switches models on its own");
+        assert!(env.contains(&("PROVIDER_MAX_ATTEMPTS".into(), "2".into())), "a failing provider is tried twice, not five times");
         let args: Vec<_> = cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
         assert!(args.iter().any(|a| a.contains("serve(['--auto-started'])")));
         assert!(env.iter().any(|(k, v)| k == "CLU2_PARENT_PID" && v == &std::process::id().to_string()), "it ends with the app");

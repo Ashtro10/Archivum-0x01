@@ -12,6 +12,7 @@ import { parseSipsSize, readProblem, rematch, sameBounds, shotFits, shotMap, sho
 import { ASK, BLOCK, checkDrawAction, checkFetch, checkOpen, checkRead, checkWrite, classifyCommand, isRiskyClick, isYes, riskyKind } from './safety.mjs';
 import { CARDS, DrawArgs, drawModelSchema, LIMITS, checkDraw, createLists, createParts, createPhotos, describeParts, faviconFor, pickTextMatch, quizNote, readSecs, resolveTargets, unjson } from './draw.mjs';
 import { plain } from './intro.mjs';
+import { withResearch } from './research.mjs';
 import { linuxSession, seesPointer } from './platform.mjs';
 import { addCommitment, forgetFact, getCommitment, parseDue, parseRepeat, repeatLabel, updateCommitment } from './store.mjs';
 import { snoozeTarget, snoozeUntil } from './snooze.mjs';
@@ -296,6 +297,7 @@ export function oneYesNoAtATime(ask) {
 }
 
 export function createTools({ allowActions, ui, ask, openUrl, onCommitments, focus = null, firedReminders = () => [], showList, fmtWhen, commitmentsText, userName, onPlan = () => {}, speak = () => false, onHandoff = () => {}, watchClicks = () => {}, onInkGone = () => {}, askShell = async () => ({ ok: false, error: 'Roamies isn\'t running.' }), workdir = HOME, own = null, sideSearch = async () => null, pointScale = () => 'pixels', skipAllow = () => false, jobs = null, skills = null, saveAvatarPin = () => {} }) {
+  const webFetch = createWebFetchTool(undefined, { guardUrl: guardFetch });
   // Relative paths (and run_command) start in workdir: ~/Roamies for the chat, its own folder for an agent.
   const at = (p) => { const s = String(p ?? ''); return /^~(?=$|\/|\\)/.test(s) || path.isAbsolute(s) || /^[a-z]:[\\/]/i.test(s) ? s : path.join(workdir, s); };
   const where = workdir === HOME ? "the user's home folder" : `its working folder (${workdir})`;
@@ -1021,7 +1023,7 @@ Walkthroughs ("how do I…"): a beat per step, each a labelled target with wait 
 Cards go beside the window. Each takes title, tie (what it explains) and card_size: small for an aside, large for something to read closely, full to fill the screen; normal by default:
 card (heading, text, items, sources); note (text); clip (title, text); sources ([{name, url}]); legend (keys [{tone, text}]); list (title, items): a checklist; the user can tick items off, add items and edit them, and changes reach you with their next message (reminders go in remember_commitment instead); mindmap (title, branches [{text, items: up to 6, tone}], 2 to 8): a topic's parts, opened by clicking.
 photo (query: a thing with a Wikipedia page, or url; text: caption): the parts of a thing, named with labels [{text, x, y}] (0 to 1 from the top left) only after see_photo has shown you that same picture.
-bars (bars [{label, value, tone}], unit): how much, biggest. graph (x_range, y_range, plots [{points, tone, label}], dots [{x, y, label}]): a curve or change over time. timeline (events [{when, text}]): when, in what order. table (columns [headings], rows [[one cell per column]], up to ${LIMITS.columns} by ${LIMITS.rows}): comparing; the first column names each row, cells stay short, "yes" or "no" draws a tick or a cross.
+bars (bars [{label, value, tone}], unit): how much, biggest. graph (x_range, y_range, x_label, y_label, plots [{points, tone, label}], dots [{x, y, label}]): a curve or change over time; name both axes; real data only, from a source (add a sources card), and a gap in the data is two plots with the same label and tone, not a line drawn across it. timeline (events [{when, text}]): when, in what order. table (columns [headings], rows [[one cell per column]], up to ${LIMITS.columns} by ${LIMITS.rows}): comparing; the first column names each row, cells stay short, "yes" or "no" draws a tick or a cross.
 flow (nodes [{id, text, shape: box|round|diamond, tone}], links [{from, to, label, flow}], dir: down|right; animate: true moves dots on every link): a process, a chain of causes or a decision; round starts or ends, a diamond asks; flow: true dots show what travels; up to ${LIMITS.nodes} nodes of a few words.
 map (region: world, a continent, or countries with commas; shade [{name, tone}], pins [{name, lat, lon}], routes [{from, to}] between pins): where; country outlines only, so cities, states and small countries are pins.
 math (steps [{tex, note}]): working, one LaTeX line a step (\\frac{a}{b}, \\sqrt{x}, x^{2}, x_{1}, \\left( \\right), \\text{words}, Greek, \\times \\cdot \\pm \\le \\ne \\approx \\pi \\infty; no \\begin, & or \\\\ line breaks); note: what changed. geometry (vertices [{id, x, y}] y up, lines [{from, to, label, dash}], angles [{at, from, to, label}], circles [{at, r, label}]): a figure.
@@ -1100,11 +1102,12 @@ A drawing stays until it's cleared, the window changes or the next one replaces 
       },
     },
     // GG Coder's own web tools: search with a side search or keyless engines, pages as Markdown with offset to read on.
-    createWebSearchTool(undefined, async (req) => {
+    // CLU 2: search results ranked by source and read (research.mjs), with the same fetch tool and its safety checks.
+    withResearch(createWebSearchTool(undefined, async (req) => {
       const side = sideSearchFor(await Promise.resolve().then(sideSearch).catch(() => null));
       return side ? side(req) : null;
-    }),
-    createWebFetchTool(undefined, { guardUrl: guardFetch }),
+    }), webFetch),
+    webFetch,
     {
       name: 'open', description: 'Open a website, a file or folder, or an app by name (e.g. "Safari", "https://skool.com", "~/Documents"). Links open in the default browser; set app to open one in a particular browser or app (e.g. app "Safari" when the user says "in Safari").',
       parameters: z.object({ target: z.string(), app: z.string().optional() }),

@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { LOCAL_API_KEY_PLACEHOLDER, getAuthStorageKeys, getModel, getModelsForProvider } from '@kenkaiiii/gg-core';
 import {
-  FCC, FCC_ADMIN_URL, FCC_DEFAULT_MODEL, LMSTUDIO, MAX_SERVERS, MIN_CONTEXT, OLLAMA, OLLAMA_KEY, connectLocal, contextNote, downNote, forgetLocal, localModels, newServer, noModelsNote,
+  FCC, FCC_ADMIN_URL, fccDefaultModel, isFccShortcut, probeFcc, LMSTUDIO, MAX_SERVERS, MIN_CONTEXT, OLLAMA, OLLAMA_KEY, connectLocal, contextNote, downNote, forgetLocal, localModels, newServer, noModelsNote,
   serverFor, serverList, serverUrl, syncLocal,
 } from '../local.mjs';
 
@@ -160,20 +160,34 @@ assert.equal(contextNote(MIN_CONTEXT, gpu), '');
 // Roamies' minimum window (it doesn't say one), and its notes point at its Admin page.
 assert.equal(FCC.baseUrl, 'http://127.0.0.1:8082/v1');
 assert.equal(FCC_ADMIN_URL, 'http://127.0.0.1:8082/admin');
-assert.equal(FCC_DEFAULT_MODEL, 'local/fcc/claude-sonnet-5-5');
-assert.equal(serverFor(servers, FCC_DEFAULT_MODEL).id, 'fcc');
+assert.ok(isFccShortcut('local/fcc/claude-sonnet-5-5') && !isFccShortcut('local/fcc/nvidia_nim/meta/llama-3.3-70b-instruct'));
+assert.equal(serverFor(servers, 'local/fcc/nvidia_nim/meta/llama-3.3-70b-instruct').id, 'fcc');
 {
-  const fccProbe = async (s) => ({ endpoint: s, reachable: true, models: [
-    { rawId: 'claude-sonnet-5-5', endpointId: 'fcc', contextWindow: s.contextLength, contextWindowKnown: true, supportsTools: true, supportsImages: s.supportsImages, supportsThinking: false },
-  ] });
+  // FCC's catalogue (/v1/models?view=messages): real provider models, their window only when the provider said it,
+  // image support when stated, and FCC's default model.
+  const asked = [];
+  const fetchImpl = async (url) => { asked.push(url); return { ok: true, status: 200, json: async () => ({ default_model_id: 'nvidia_nim/meta/llama-4-maverick', data: [
+    { id: 'nvidia_nim/meta/llama-4-maverick', contextWindow: 1048576, contextWindowSource: 'provider', inputModalities: ['text', 'image'] },
+    { id: 'open_router/openrouter/free', contextWindow: 200000, contextWindowSource: 'default' },
+    { id: 'groq/llama-3.3-70b-versatile', contextWindow: 131072, contextWindowSource: 'provider', inputModalities: ['text'] },
+  ] }) }; };
+  const p = await probeFcc(FCC, { fetchImpl });
+  assert.equal(asked[0], 'http://127.0.0.1:8082/v1/models?view=messages');
+  assert.deepEqual(p.models.map((m) => [m.rawId, m.contextWindow, m.supportsImages]), [
+    ['nvidia_nim/meta/llama-4-maverick', 1048576, true],
+    ['open_router/openrouter/free', MIN_CONTEXT, true], // FCC's guess isn't trusted; unknown images are offered
+    ['groq/llama-3.3-70b-versatile', 131072, false],
+  ]);
+  assert.equal(fccDefaultModel(), 'local/fcc/nvidia_nim/meta/llama-4-maverick');
   const fake = { async getCredentials() { return null; }, async setLocalEndpoint() { this.saved = true; } };
-  const r = await connectLocal(fake, FCC, { save: true, probe: fccProbe });
+  const r = await connectLocal(fake, FCC, { save: true, probe: (e) => probeFcc(e, { fetchImpl }) });
   assert.equal(r.ok, true);
   assert.equal(fake.saved, true, 'connecting saves its local:fcc credential');
-  assert.deepEqual(r.models.map((m) => [m.id, m.contextWindow, m.supportsImages]), [[FCC_DEFAULT_MODEL, MIN_CONTEXT, true]]);
+  assert.deepEqual(r.models.map((m) => m.id), ['local/fcc/nvidia_nim/meta/llama-4-maverick', 'local/fcc/open_router/openrouter/free'], 'the menu: models that take images');
+  assert.equal(r.text, 1, 'a text-only model can still be a subagent');
   forgetLocal('fcc');
-  const down = await connectLocal(fake, FCC, { probe: async (s) => ({ endpoint: s, reachable: false, reason: 'timed out', models: [] }) });
-  assert.equal(down.ok, false);
+  assert.equal((await probeFcc(FCC, { fetchImpl: async () => { throw new TypeError('fetch failed'); } })).reachable, false);
+  assert.match((await probeFcc(FCC, { fetchImpl: async () => ({ ok: false, status: 401 }) })).reason, /rejected the API key/);
 }
 assert.match(downNote(FCC, 'timed out'), /Free Claude Code isn't running\. Restart CLU 2/);
 assert.match(noModelsNote(FCC, 0), /Admin page \(http:\/\/127\.0\.0\.1:8082\/admin\)/);

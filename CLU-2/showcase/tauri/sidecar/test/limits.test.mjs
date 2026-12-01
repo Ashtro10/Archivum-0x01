@@ -1,6 +1,6 @@
 // Usage limits (limits.mjs): spotting a limit, when it resets, and which model is free. Run: npm test
 import assert from 'node:assert/strict';
-import { COOLDOWN, becauseOf, createLimits, firstFree, isQuota, limitFrom, resetAt, untilWords } from '../limits.mjs';
+import { COOLDOWN, becauseOf, createLimits, firstFree, isQuota, limitFrom, platformOf, resetAt, untilWords } from '../limits.mjs';
 
 const now = new Date(2026, 10, 16, 14, 30, 0).getTime(); // 2:30 pm, local
 const HOUR = 3600_000, MIN = 60_000;
@@ -136,5 +136,24 @@ assert.equal(untilWords(new Date(2026, 10, 16, 16, 10).getTime(), now), '4:10 pm
 assert.equal(untilWords(new Date(2026, 10, 16, 9, 5).getTime() + 24 * HOUR, now), 'tomorrow 9:05 am');
 assert.equal(untilWords(new Date(2026, 10, 16, 0, 0).getTime(), now), '12:00 am');
 assert.equal(untilWords(NaN, now), '');
+
+// CLU 2: each local server is a platform of its own, so Free Claude Code failing leaves an Ollama backup free.
+{
+  assert.equal(platformOf({ provider: 'local', model: 'local/fcc/nvidia_nim/meta/llama-4-maverick' }), 'local/fcc');
+  assert.equal(platformOf({ provider: 'local', model: 'local/ollama/qwen3-vl:8b' }), 'local/ollama');
+  assert.equal(platformOf({ provider: 'anthropic', model: 'claude-opus-5-5' }), 'anthropic');
+  const L = createLimits({ now: () => now });
+  const fcc = { provider: 'local', model: 'local/fcc/nvidia_nim/x', spec: 'local:local/fcc/nvidia_nim/x' };
+  const oll = { provider: 'local', model: 'local/ollama/qwen3-vl:8b', spec: 'local:local/ollama/qwen3-vl:8b' };
+  L.mark(platformOf(fcc), now + COOLDOWN.down, 'down');
+  const f = firstFree([fcc, oll], L);
+  assert.equal(f.pick, oll, 'the Ollama backup answers');
+  assert.deepEqual(f.skipped, [fcc]);
+  assert.equal(L.infoFor(fcc).kind, 'down');
+  // What the retry budget throws reads as a limit, and FCC being closed as down.
+  assert.equal(limitFrom(new Error('Gave up after 2 retries: rate limit reached (429 too many requests)'), now).kind, 'limit');
+  assert.equal(limitFrom(Object.assign(new TypeError('fetch failed'), { cause: { code: 'ECONNREFUSED' } }), now).kind, 'down');
+  assert.equal(limitFrom(new Error('Gave up after 2 retries: network error: no response from the model server'), now).kind, 'down');
+}
 
 console.log('limits tests: passed');

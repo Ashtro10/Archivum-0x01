@@ -1,7 +1,7 @@
 // Failed agent requests must not crash the sidecar. Run: npm test
 import assert from 'node:assert/strict';
 import { AgentStream } from '@kenkaiiii/gg-agent';
-import { agentEvents, stallWatch } from '../agentstream.mjs';
+import { agentEvents, retryBudget, stallWatch } from '../agentstream.mjs';
 
 const unhandled = [];
 process.on('unhandledRejection', (e) => unhandled.push(e));
@@ -39,5 +39,19 @@ assert.deepEqual(types, ['text_delta'], 'a normal run is unchanged');
   let stopped = 0;
   const u = stallWatch(30, () => stopped++); u.stop(); await wait(50);
   assert.equal(stopped, 0, 'stop() cancels it');
+}
+// CLU 2: retries of a failing provider stop after two, or after 30 s of waiting, with a reason limits.mjs can read.
+{
+  const b = retryBudget();
+  assert.equal(b({ type: 'text_delta' }), null);
+  assert.equal(b({ type: 'retry', reason: 'rate_limit', delayMs: 2000 }), null);
+  assert.equal(b({ type: 'retry', reason: 'rate_limit', delayMs: 4000 }), null);
+  const err = b({ type: 'retry', reason: 'rate_limit', delayMs: 8000 });
+  assert.ok(err?.retryGaveUp);
+  assert.match(err.message, /Gave up after 2 retries: rate limit reached \(429/);
+  const slow = retryBudget();
+  assert.ok(slow({ type: 'retry', reason: 'overloaded', delayMs: 31_000 })?.retryGaveUp, 'one long wait is over the budget');
+  const stall = retryBudget({ max: 0 })({ type: 'retry', reason: 'stream_stall', delayMs: 1000 });
+  assert.match(stall.message, /network error/, 'a refused connection reads as one (limits.mjs: down)');
 }
 console.log('agent stream ok');

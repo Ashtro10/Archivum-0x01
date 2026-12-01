@@ -1,0 +1,113 @@
+# CLU 2 end-to-end checks with free, local models only (no API keys, nothing paid):
+#   Ollama runs a small open model on the runner's CPU; the bundled Free Claude Code routes to it (the primary); the same
+#   model straight from Ollama is the backup. The real sidecar is asked tests A–F (CLU-2/showcase/tauri/sidecar/e2e),
+#   and the research pipeline is probed on the live web on its own. Results: the job log and the e2e-results artifact.
+name: CLU 2 end-to-end (local models)
+
+on:
+  workflow_dispatch:
+    inputs:
+      model:
+        description: Ollama model (must take images and tool calls)
+        default: qwen3-vl:4b
+      only:
+        description: Tests to run (e.g. A,B), empty for all
+        default: ''
+  push:
+    paths:
+      - 'CLU-2/showcase/tauri/sidecar/**'
+      - '.github/workflows/clu2-e2e.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  e2e:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    env:
+      MODEL: ${{ inputs.model || 'qwen3-vl:4b' }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: CLU-2/showcase/tauri
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Install sidecar dependencies
+        working-directory: CLU-2/showcase/tauri/sidecar
+        run: npm ci
+
+      - name: Bundle Free Claude Code (as the app does)
+        run: |
+          python3 -m pip install "uv>=0.13.7"
+          ./fetch-fcc.sh
+
+      - name: Research pipeline on the live web (no model)
+        working-directory: CLU-2/showcase/tauri/sidecar
+        run: |
+          node e2e/research-probe.mjs --out "$RUNNER_TEMP/research.json"
+          cat "$RUNNER_TEMP/research.json"
+
+      - name: Start Ollama with a free local model
+        run: |
+          curl -fsSL https://ollama.com/install.sh | sh
+          sudo systemctl stop ollama || true
+          # Roamies needs at least 32k tokens of context (local.mjs MIN_CONTEXT).
+          OLLAMA_CONTEXT_LENGTH=32768 OLLAMA_KEEP_ALIVE=-1 nohup ollama serve > "$RUNNER_TEMP/ollama.log" 2>&1 &
+          for i in $(seq 1 60); do curl -sf http://127.0.0.1:11434/api/version && break; sleep 1; done
+          ollama pull "$MODEL"
+          ollama show "$MODEL" | sed -n '1,40p'
+
+      - name: Start Free Claude Code, routing to Ollama
+        run: |
+          # The settings CLU 2 starts it with (src-tauri/src/fcc.rs), and Ollama as its model.
+          export HOST=127.0.0.1 PORT=8082 FCC_OPEN_BROWSER=false MODEL_FALLBACKS="" PROVIDER_MAX_ATTEMPTS=2
+          export MODEL="ollama/$MODEL"
+          nohup src-tauri/fcc/python/bin/python3 -I -c "from free_claude_code.cli.entrypoints import serve; serve(['--auto-started'])" > "$RUNNER_TEMP/fcc.log" 2>&1 &
+          echo "FCC_PID=$!" >> "$GITHUB_ENV"
+          for i in $(seq 1 60); do curl -sf http://127.0.0.1:8082/health && break; sleep 1; done
+          curl -s "http://127.0.0.1:8082/v1/models?view=messages" | tee "$RUNNER_TEMP/fcc-models.json"
+          ID=$(python3 -c "import json,sys; d=json.load(open('$RUNNER_TEMP/fcc-models.json')); print(d.get('default_model_id') or d['data'][0]['id'])")
+          echo "E2E_PRIMARY=local/fcc/$ID" >> "$GITHUB_ENV"
+
+      - name: Tests A–F through the real sidecar
+        working-directory: CLU-2/showcase/tauri/sidecar
+        env:
+          E2E_BACKUP: local/ollama/${{ inputs.model || 'qwen3-vl:4b' }}
+          E2E_TEST_TIMEOUT_MS: '1800000'
+        run: |
+          export E2E_FCC_PID="$FCC_PID"
+          node e2e/run.mjs --out "$RUNNER_TEMP/e2e-results.json" ${{ inputs.only && format('--only {0}', inputs.only) || '' }}
+          python3 - "$RUNNER_TEMP/e2e-results.json" <<'PY'
+          import json, sys
+          r = json.load(open(sys.argv[1]))
+          print('primary', r['primary'], 'backup', r['backup'], 'fcc connected', r.get('fccConnected'))
+          for t in r['tests']:
+              print(f"\n===== TEST {t['name']} ({t['ms']//1000} s) =====\nQ: {t['question']}\nMODELS: {t['models']}\nTOOLS: {[x['name'] for x in t['tools']]}\nROUTES: {t['routes']}\nERRORS: {t['errors']}\nCHECKS: {json.dumps(t['checks'])[:3000]}\nREPLY:\n{t['reply']}")
+          PY
+
+      - name: Logs
+        if: always()
+        run: |
+          tail -50 "$RUNNER_TEMP/fcc.log" || true
+          tail -30 "$RUNNER_TEMP/ollama.log" || true
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: e2e-results
+          path: |
+            ${{ runner.temp }}/e2e-results.json
+            ${{ runner.temp }}/research.json
+            ${{ runner.temp }}/fcc.log
+            ${{ runner.temp }}/fcc-models.json
+          if-no-files-found: ignore

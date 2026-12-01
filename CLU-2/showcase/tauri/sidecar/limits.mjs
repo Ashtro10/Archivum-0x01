@@ -98,9 +98,13 @@ export function createLimits({ now = () => Date.now() } = {}) {
     clear(key) { until.delete(key); kinds.delete(key); },
     list() { live(); return [...until].map(([key, ms]) => ({ key, until: ms, kind: kinds.get(key) })); },
     /** { until, kind } for a pick ({ provider, spec }) that's unavailable (its model first, else its platform), or null. */
-    infoFor(p) { live(); const key = until.has(p.spec) ? p.spec : until.has(p.provider) ? p.provider : null; return key ? { key, until: until.get(key), kind: kinds.get(key) } : null; },
+    infoFor(p) { live(); const key = until.has(p.spec) ? p.spec : until.has(platformOf(p)) ? platformOf(p) : null; return key ? { key, until: until.get(key), kind: kinds.get(key) } : null; },
   };
 }
+
+/** CLU 2: the platform a pick is on: its provider, or for a model on a local server ("local/<server>/<model>") that
+ * server, so Free Claude Code failing doesn't take Ollama or LM Studio out with it. */
+export const platformOf = (p) => (p?.provider === 'local' ? `local/${String(p.model ?? '').split('/')[1] ?? ''}` : p?.provider);
 
 /** The first of `order` (picks with a provider) whose platform is free; `skipped` are the limited ones before it. */
 export function firstFree(order, limits) {
@@ -108,7 +112,7 @@ export function firstFree(order, limits) {
   for (const p of order) {
     if (!p || seen.has(p.spec)) continue;
     seen.add(p.spec);
-    if (limits.isLimited(p.provider) || limits.isLimited(p.spec)) { skipped.push(p); continue; }
+    if (limits.isLimited(platformOf(p)) || limits.isLimited(p.spec)) { skipped.push(p); continue; }
     return { pick: p, skipped };
   }
   return { pick: null, skipped };

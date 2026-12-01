@@ -1006,10 +1006,15 @@
       const plots = (m.plots ?? []).map((p) => ({ ...p, pts: handPath([...p.points].sort((a, b) => a[0] - b[0]).map(([a, v]) => [sx(a), sy(v)]), 0.5), p: 0 }));
       const dots = (m.dots ?? []).map((d) => ({ ...d, pts: loop(sx(d.x) - 5, sy(d.y) - 5, 10, 10, { pad: 0, r: 5 }), p: 0 }));
       const fmt = (v) => (Math.abs(v) >= 1000 ? `${Math.round(v / 100) / 10}k` : String(Math.round(v * 10) / 10));
-      const keys = plots.filter((p) => p.label).map((p) => [p.tone, p.label]);
+      // CLU 2: years read as years ("1982", not "2k"); ticks on whole years when the axis spans them.
+      const years = all.length > 0 && all.every((p) => Number.isInteger(p[0]) && p[0] >= 1000 && p[0] <= 2999);
+      const fmtX = (v) => (years ? String(Math.round(v)) : fmt(v));
+      // CLU 2: a series split at a gap in its data is two plots with one label: it's in the key once.
+      const keys = plots.filter((p) => p.label).map((p) => [p.tone, p.label]).filter(([tn, words], i, a) => a.findIndex(([t2, w2]) => t2 === tn && w2 === words) === i);
+      const xl = m.x_label ? 14 : 0;
       // Keys flow onto more rows rather than being left out.
       const kAt = []; { let kx = gx0, kr = 0; for (const [, words] of keys) { const kw = textW(words, SMALL) + 30; if (kx > gx0 && kx + kw - 16 > w - 10) { kr++; kx = gx0; } kAt.push([kx, kr]); kx += kw; } }
-      const h = 26 + 250 + Math.max(0, (kAt.at(-1)?.[1] ?? 0) * 18);
+      const h = 26 + 250 + xl + Math.max(0, (kAt.at(-1)?.[1] ?? 0) * 18);
       let ax = 0;
       const c = await card(m, w, h, function (b, l, t, x, y) {
         const off = (pts) => pts.map(([px, py]) => [px + x, py + y]);
@@ -1018,12 +1023,15 @@
         pen(b, l, this, O.axes, ax, MID, { key: 'ax', w: 2.4 });
         if (ax >= 1) {
           b.font = `400 10px ${MONO}`; b.fillStyle = DIM;
-          for (let k = 0; k <= 4; k++) { const v = xr[0] + ((xr[1] - xr[0]) * k) / 4, v2 = yr[0] + ((yr[1] - yr[0]) * k) / 4; b.textAlign = 'center'; b.fillText(fmt(v), x + sx(v), y + gy0 + gh + 16); b.textAlign = 'right'; b.fillText(fmt(v2), x + gx0 - 8, y + sy(v2) + 3); }
+          for (let k = 0; k <= 4; k++) { const v = xr[0] + ((xr[1] - xr[0]) * k) / 4, v2 = yr[0] + ((yr[1] - yr[0]) * k) / 4; b.textAlign = 'center'; b.fillText(fmtX(v), x + sx(v), y + gy0 + gh + 16); b.textAlign = 'right'; b.fillText(fmt(v2), x + gx0 - 8, y + sy(v2) + 3); }
           b.textAlign = 'left';
+          // CLU 2: the axes' names: x under its numbers, y up the left side.
+          if (m.x_label) { b.textAlign = 'right'; b.fillText(ellipsize(m.x_label, gw / 2, SMALL), x + gx0 + gw, y + gy0 + gh + 30); b.textAlign = 'left'; }
+          if (m.y_label) { b.save(); b.translate(x + 10, y + gy0 + gh / 2); b.rotate(-Math.PI / 2); b.textAlign = 'center'; b.fillText(ellipsize(m.y_label, gh, SMALL), 0, 0); b.restore(); }
         }
         plots.forEach((p, i) => pen(b, l, this, O.plots[i], p.p, tone(p.tone), { key: 'p' + i }));
         dots.forEach((d, i) => { pen(b, l, this, O.dots[i], d.p, HOT, { key: 'd' + i, w: 2.6 }); if (d.p >= 1 && d.label) { const lab = ellipsize(d.label, w - 40, SMALL), lx = Math.min(x + sx(d.x) + 9, x + w - 12 - textW(lab, SMALL)); typed(b, lab, lx, y + sy(d.y) - 8, SMALL, TEXT, 1); } });
-        keys.forEach(([tn, words], i) => { const [kx, kr] = kAt[i], ky = y + gy0 + gh + 38 + kr * 18; b.fillStyle = tone(tn); b.beginPath(); b.arc(x + kx + 4, ky, 4, 0, Math.PI * 2); b.fill(); typed(b, words, x + kx + 14, ky + 4, SMALL, DIM, 1); });
+        keys.forEach(([tn, words], i) => { const [kx, kr] = kAt[i], ky = y + gy0 + gh + 38 + xl + kr * 18; b.fillStyle = tone(tn); b.beginPath(); b.arc(x + kx + 4, ky, 4, 0, Math.PI * 2); b.fill(); typed(b, words, x + kx + 14, ky + 4, SMALL, DIM, 1); });
       }, { title: m.title || 'graph' });
       const [x, y] = [markBox(c)[0] + 4, markBox(c)[1] + 4 + 26];
       await trace(axes.map(([px, py]) => [px + x, py + y]), 0.7, (e) => (ax = e));

@@ -43,6 +43,8 @@ const Mark = z.object({
   branches: z.array(z.object({ text: z.string().min(1).max(60), items: z.array(z.string().min(1).max(60)).max(6).optional(), tone: z.enum(TONES).optional() })).max(8).optional(),
   sources: z.array(z.object({ name: z.string().min(1).max(40), url: z.string().max(2000) })).max(8).optional(),
   x_range: pair.optional(), y_range: pair.optional(),
+  // CLU 2: the axes' names on a graph ("Year", "Summits").
+  x_label: z.string().min(1).max(24).optional(), y_label: z.string().min(1).max(24).optional(),
   plots: z.array(z.object({ points: z.array(pair).min(2).max(LIMITS.points), tone: z.enum(TONES).optional(), label: z.string().max(30).optional() })).max(4).optional(),
   dots: z.array(z.object({ x: num, y: num, label: z.string().max(30).optional() })).max(12).optional(),
   keys: z.array(z.object({ tone: z.enum(TONES), text: z.string().min(1).max(40) })).max(8).optional(),

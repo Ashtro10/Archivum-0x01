@@ -57,7 +57,8 @@ const AREAS = {
       // "timed out waiting for llama runner to start" isn't the internet.
       ['E2A', /failed to load model|error loading model|model (?:is )?unloaded|no models? (?:are )?loaded|llama runner|requires more system memory|out of (?:video |device )?memory|insufficient memory/i, () => "The model didn't load. Check its app or pick a smaller one.", false, 'model'],
       ['E27', /overloaded|\b5(?:0[0234]|29)\b|service unavailable|bad gateway|internal server error/i, (c) => `${c.who} is having trouble right now. Try again soon.`],
-      ['E28', NET, (c) => `Can't reach ${c.who}. Check your internet.`],
+      // CLU 2: a server on this computer (Free Claude Code, Ollama, LM Studio) that isn't answering isn't the internet.
+      ['E28', NET, (c) => (c.local ? `Can't reach ${c.who} on this computer.` : `Can't reach ${c.who}. Check your internet.`)],
       // The provider's own filter cut the answer off (Anthropic: "Output blocked by content filtering policy").
       ['E29', /content.?filter|content (?:management )?policy|blocked by .{0,30}(?:filter|policy)/i, (c) => `${c.who}'s filter stopped that answer. Ask another way.`],
     ],
@@ -114,14 +115,15 @@ const AREAS = {
 export const AREA_NAMES = Object.keys(AREAS);
 
 // A name for a line (a provider, the key store): ours, but anything that isn't one short plain phrase is left out.
-const name = (v, fallback) => (typeof v === 'string' && /^[A-Za-z][\w .()-]{0,23}$/.test(v) ? v : fallback);
+// CLU 2: up to 40 characters, for "Free Claude Code (nvidia_nim)"; a line that gets too long still drops it (fitter).
+const name = (v, fallback) => (typeof v === 'string' && /^[A-Za-z][\w .()/:-]{0,39}$/.test(v) ? v : fallback);
 const upper = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 
 // A long name would wrap the row: say the line without one.
 const limit = (a, copy) => (!a.guide ? MAX_LINE : copy ? GUIDE_LINKED : GUIDE_LINE);
 const fitter = (ctx) => {
-  const c = { who: name(ctx.who, 'the AI'), store: name(ctx.store, '') };
-  return (line, max) => { const t = line(c); return upper(t.length <= max ? t : line({ who: 'the AI', store: '' })); };
+  const c = { who: name(ctx.who, 'the AI'), store: name(ctx.store, ''), local: !!ctx.local };
+  return (line, max) => { const t = line(c); return upper(t.length <= max ? t : line({ who: 'the AI', store: '', local: c.local })); };
 };
 
 const FIELDS = ['code', 'reason', 'status', 'detail', 'returning', 'retried', 'callbackToExchangeMs'];

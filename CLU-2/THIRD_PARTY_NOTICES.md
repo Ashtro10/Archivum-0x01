@@ -1,6 +1,7 @@
 # Third-party notices
 
-Roamies is licensed under [AGPL-3.0](LICENSE). It builds on the components below, each under its own license.
+CLU 2 is a fork of Roamies (see `UPSTREAM.md`) and, like it, licensed under [AGPL-3.0](LICENSE). It builds on the components
+below, each under its own license.
 
 | Component | How it's used | License |
 | --------- | ------------- | ------- |
@@ -16,6 +17,8 @@ Roamies is licensed under [AGPL-3.0](LICENSE). It builds on the components below
 | Microsoft Visual C++ runtime (`msvcp140.dll`, `msvcp140_1.dll`, `vcruntime140.dll`, `vcruntime140_1.dll`) | installed beside the Windows helpers, which need it | Microsoft Visual Studio redistributable code terms |
 | [parakeet-rs](https://github.com/altunenes/parakeet-rs) 0.4.3 | runs the speech model in the Windows voice helper | MIT OR Apache-2.0 |
 | [ONNX Runtime](https://onnxruntime.ai) 1.31.0, Microsoft's build (`onnxruntime.dll`, `libonnxruntime.so`, from the `Microsoft.ML.OnnxRuntime` NuGet package; version in `showcase/tauri/fetch-onnxruntime.sh`) | bundled on Windows and Linux; the voice helper loads it to run the speech model | MIT, © Microsoft Corporation |
+| [Free Claude Code](https://github.com/Alishahryar1/free-claude-code) 6.19.65 (commit `63490e5`) and its Python dependencies, pinned by its `uv.lock` | CLU 2's AI proxy, bundled on Windows in `fcc/` with its license (`fcc/FCC-LICENSE.txt`); see `showcase/tauri/fetch-fcc.sh` | AGPL-3.0-only (dependencies: their own licenses; `fcc/python/Lib/site-packages/*.dist-info`) |
+| [CPython](https://www.python.org) 3.14.10, [python-build-standalone](https://github.com/astral-sh/python-build-standalone) build fetched by uv | runtime for the bundled Free Claude Code | PSF License (and the licenses of its bundled libraries, in `fcc/python`) |
 
 ## Full dependency list
 

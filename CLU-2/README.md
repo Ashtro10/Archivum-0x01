@@ -1,3 +1,22 @@
+# CLU 2
+
+CLU 2 is an independent fork of [Roamies](https://github.com/KenKaiii/Roamies) v0.1.54 by Ken Kai: the same desktop
+companion, with three changes. Its AI comes through a bundled [Free Claude Code](https://github.com/Alishahryar1/free-claude-code)
+proxy, it is named CLU 2, and it has its own Windows installer, `CLU-2-Setup.exe`.
+
+- What changed, file by file: [CHANGES.md](CHANGES.md)
+- How to build it: [BUILD.md](BUILD.md)
+- What was tested: [TEST-REPORT.md](TEST-REPORT.md)
+- Attribution and upstream versions: [UPSTREAM.md](UPSTREAM.md)
+
+To use it, connect a provider in Free Claude Code's Admin page: panel → Model → Accounts → Free Claude Code → Admin.
+Pick a model there that takes images and tool calls. The wake phrase is still "Hey Roamies" (see CHANGES.md).
+
+Everything below is the original Roamies README, kept for reference. Where it says Roamies or JARVIS, CLU 2 says
+CLU 2 and CLU. Its download links, releases and updates are Roamies', not CLU 2's.
+
+---
+
 <p align="center">
   <img src="showcase/tauri/src-tauri/icons/128x128@2x.png" width="128" alt="Roamies icon">
 </p>

@@ -1,12 +1,13 @@
 # CLU 2 test report
 
-**Status: not ready.** What works, tested: the file tools (`edit_file`, `find_files`) and their safety rules, on
-Linux and in the installed Windows app; the watchdog with a real reasoning model on both routes (reasoning keeps a
-request alive, a stuck model is stopped at the inactivity limit, the overall deadline stops a stuck request, reasoning
-is never shown or saved); routing and failover. What doesn't: research gives no correct answer from retrieved sources
-with the free 4B model on a CPU, a small model misuses the file tools in ways the tools refuse but can't prevent, and
-Full mode is too slow on a 4-core CPU at the app's own limits. An automated suite that passes is not counted as more
-than what it checks.
+**Status: not ready.** Newest first. **GLM online / Ollama offline routing** works against stand-in GLM and local
+servers in every state tested (working, unreachable, rate-limited, out of quota, key refused, dropping mid-answer,
+manual override), but has **not been tried against the real GLM API** (no key configured; GLM is paid). The **agent
+reliability** fixes hold with real local models: a repeated refused edit ends with an explanation, no guessed paths,
+the chat goes first on a local model (12.8 s vs 59.8 s), and an unsupported research answer is withheld. Still not
+ready: research gives no correct answer from retrieved sources with the free 4B model; Full mode is slow on a 4-core
+CPU; Windows is tested on a CI server, not a desktop. An automated suite that passes is not counted as more than what
+it checks.
 
 Results are kept apart by how they were obtained:
 
@@ -17,6 +18,160 @@ Results are kept apart by how they were obtained:
 - **Installed Windows tests**: `CLU-2-Setup.exe` installed and run on a Windows CI runner.
 - **Live web tests**: the research pipeline against the live web, no model.
 - **Untested**: not run at all.
+
+## GLM online, Ollama offline: automatic routing (commit `77a8a81`)
+
+### Provider architecture
+
+No new agent or orchestration layer: GLM runs through CLU 2's existing agent (gg-agent), its tools, `safety.mjs`, the
+research evidence checks, the watchdog and the request deadline, exactly as every other provider does. What's new is
+one decision, made **at the start of each request** (never in the middle of an answer), in `sidecar/brainroute.mjs`:
+
+1. **GLM** (Z.AI), when a GLM key is set up and GLM's last health check is good.
+2. **The model on this computer** (Ollama direct by default; another local server if there's no Ollama; Free Claude
+   Code only if it's the only local model), when GLM isn't set up or isn't usable.
+3. **A clear "none" status** when neither is available.
+
+The existing pieces it builds on: gg-ai's GLM provider (streaming, tool calls, thinking parameters per model), the
+existing key store, the fallback chain (a local model only, never a paid account), error classification
+(`limits.mjs`), and the app's own handover notice.
+
+**Health checks (no model requests, no tokens):** a DNS lookup of GLM's host, then `GET <endpoint>/models` with the
+key. A second DNS lookup (`example.com`) tells **no internet** from **GLM's host unreachable**. HTTP answers are told
+apart: 401/403 key refused; 429 rate limit (Retry-After honoured); 429/402 "insufficient balance" quota used up; 5xx
+GLM failing; 404 on `/models` means reachable, key checked by the first real request. A good result is trusted for 5
+minutes; a bad one is checked again after 30 s, 1, 2, then 5 minutes; a refused key isn't checked again until the key
+changes. Real requests feed the same record: a 401 or a network failure from a chat request counts. While GLM is
+unusable, a timer re-checks it so the status line shows when it's back; the switch back waits for the next request.
+
+**Privacy:** in local mode nothing of the conversation is sent to GLM. The health check sends only the key (as the
+Authorization header) to GLM's own `/models`. The key is never written to a log or a saved conversation (checked:
+absent from every log and session file after the tests). In Manual mode with a local model, GLM isn't contacted at all.
+
+### Supported GLM models
+
+| Model | Key | Notes (from the model library, gg-core) |
+| --- | --- | --- |
+| **GLM-5.3** (default) | **Z.AI API key** (pay-per-token) | Always thinks; accepts only `low`, `high`, `max`. Doesn't see images. The GLM Coding Plan endpoint stopped serving it on 2026-11-23 |
+| GLM-5.3-Flash | Coding Plan or API key | Sees images; cheaper. Automatic routing uses it for screen and drawing requests |
+| GLM-5.4 | Coding Plan only | |
+| GLM-5.2, GLM-5 | either | **Not in the model library**: accepted as compatible versions (text only, thinking left to the server). Their parameters are **not verified** |
+
+With a Coding Plan key only, GLM-5.3 can't run, and automatic routing uses GLM-5.3-Flash instead (the status says
+which). Thinking settings are per model (gg-ai): the stand-in GLM received `thinking: enabled, reasoning_effort: low`
+for GLM-5.3, a combination GLM-5.3 accepts.
+
+### Configuration
+
+- **Key:** the Model page → Accounts → Z.AI (GLM): a Coding Plan key or a pay-per-token API key, stored in the existing
+  key store (`~/.gg/auth.json`, owner-only).
+- **Model page → Default:** **Automatic** on/off; the status line; the **online model** (GLM-5.3, GLM-5.3-Flash, GLM-5.4,
+  GLM-5.2, GLM-5); the **offline model** (the models on this computer); what GLM costs.
+- **Manual:** picking a model anywhere switches to Manual and is remembered (`manualPick` in settings) until Automatic is
+  turned back on.
+- **Endpoint override:** `glmEndpoint` in settings (default: the key's own endpoint, `https://api.z.ai/api/paas/v4`
+  or the Coding Plan's `https://api.z.ai/api/coding/paas/v4`).
+- **Status line** (menu and Model page): `ONLINE — GLM-5.3`, `ONLINE — GLM-5.3-Flash`, `OFFLINE — Ollama / qwen3-vl:4b`,
+  `GLM UNAVAILABLE — LOCAL MODE ACTIVE (the GLM key was refused) — Ollama / …`, `LOCAL — … (manual)`.
+
+### Cost
+
+GLM is **not free**. A Z.AI API key is billed per token from the Z.AI balance; a Coding Plan key uses the plan's quota.
+The app says which, on the Model page and in the notice when GLM starts answering ("Online: GLM-5.3 (GLM, Z.AI) is
+answering — Z.AI API key: pay-per-token from your Z.AI balance"). GLM is only ever used when a GLM key has been set up;
+the fallback is only ever a model on this computer, never another paid provider. Side calls (the memory pass) go to the
+model answering at the time, so with GLM online they are GLM requests too.
+
+### Test results
+
+**Unit (`test/brainroute.test.mjs`, no network):** all pass. No internet vs GLM unreachable vs key refused vs rate limit
+vs quota vs GLM failing, from stand-in DNS and HTTP; caching (5 min), backoff (30 s, 60 s, …), a refused key re-checked
+only for a new key, one probe for concurrent requests; the decision (GLM, local, none; screen work to GLM-5.3-Flash; a
+Coding Plan key without GLM-5.3); the status lines.
+
+**Stand-in integration (G1–G13):** the real sidecar, with `e2e/mocks/glm_mock.py` as GLM (switched between working,
+unreachable, rate-limited, out of quota, key refused, dropping mid-answer) and as the model on this computer. One
+conversation throughout. Run in this container; also a CI part (`glm-routing`).
+
+| Test | GLM state | Answered by | GLM chat requests | Result |
+| --- | --- | --- | --- | --- |
+| G1 | working | GLM-5.3 | 1 (+1 `/models` check) | **Pass**: "Online: GLM-5.3 (GLM, Z.AI) is answering — Z.AI API key: pay-per-token". Reasoning streamed but not shown or saved |
+| G2 | working | GLM-5.3 | 1 | **Pass** ("My name is Zed") |
+| G3 | unreachable (connections dropped) | local | 3 (the library's bounded retries) | **Pass**: "GLM-5.3 isn't available (it can't be reached), so local-model is answering", and it answered "Your name is Zed.": the conversation carried over |
+| G4 | still unreachable | local | **0** (2 `/models` checks) | **Pass**: no repeated online attempts |
+| G5 | rate limit (429, Retry-After) | local | **0** | **Pass**: recorded as a rate limit |
+| G6 | quota used up (429 "insufficient balance") | local | **0** | **Pass**: recorded as quota, not an outage |
+| G7 | working again | GLM-5.3 | 1 | **Pass**: checked first, then "Online: GLM-5.3 …"; "Your name is Zed." |
+| G8 | key refused (401) on a real request | local | 1 (no retry) | **Pass**: "GLM-5.3 isn't available (its sign-in or key isn't working), so local-model is answering" |
+| G9 | working, same key | local | **0**, 0 checks | **Pass**: a refused key isn't retried until it changes |
+| G10 | new key | GLM-5.3 | 2 | **Pass**: a tool call (`find_files`) through GLM |
+| G11 | working, Manual: local picked | local | **0** | **Pass**: manual override kept; a tool call through the local model |
+| G12 | Automatic again | GLM-5.3 | 1 | **Pass** |
+| G13 | drops the connection mid-answer | local | 3 | **Pass**: the partial answer is kept and marked "(That was cut off; trying again.)", then "GLM-5.3 isn't available (it's overloaded), so local-model is answering", then the local answer |
+
+**Real GLM endpoint:** **untested**: no Z.AI key is configured here, and GLM is paid. Nothing about the real API
+(parameters, `/models`, error bodies, rate-limit headers, GLM-5.2/GLM-5 compatibility) is verified beyond the model
+library's own notes. **Real internet loss:** untested end to end (the "no internet" classification is unit-tested with
+stand-in DNS; in this container DNS for outside names always fails, so a stand-in that drops connections was classed
+"offline" here).
+
+### Known limitations
+
+- **Screen work on GLM-5.3:** GLM-5.3 doesn't see images. Requests that are about the screen or a picture (by their
+  words, or with an image) go to GLM-5.3-Flash; a GLM-5.3 request that takes a screenshot anyway gets a text note in
+  place of the picture (gg-ai's handling). In Manual mode with GLM-5.3, screen features are limited.
+- **A GLM failure mid-request costs up to 3 GLM requests** (the model library's own retry budget) before the local
+  model takes over; the next requests go straight to the local model. When the stream broke after text had arrived, each
+  attempt's partial text stays on screen, marked as cut off (up to three times).
+- **Background agents** keep the model they started on: one started on GLM fails if GLM goes away mid-job.
+- **Side calls** (memory pass) use the model answering at the time: with GLM online, they are paid GLM requests.
+- **Health checks** contact GLM's `/models` (with the key) every 5 minutes at most while online, and on a backoff while
+  it's down; a DNS lookup of `example.com` is made when GLM can't be reached, to tell no internet from GLM down.
+- **Free Claude Code** stays bundled and selectable (Manual), but is no longer the default: automatic routing prefers
+  Ollama directly.
+- **Untested:** the real GLM API, a real internet outage, the Model page controls in the real app window (the panel code
+  parses and its state is produced by the sidecar; it hasn't been clicked through).
+
+## Agent reliability (commits `2e5ea1d`, `e741fde`)
+
+What was asked: stop repeated failed tool calls and workarounds after a refusal, stop path guessing, give the chat
+priority over background work on a one-request-at-a-time local model, and check research answers claim by claim.
+
+### What changed
+
+| Area | Change | Where |
+| --- | --- | --- |
+| Tool failures | An identical failed call isn't run again ("This exact edit_file call already failed …"); 3 failures per target; after a safety refusal or the user's no, no other way of changing that path (`edit_file`, `write_file`, a command naming it); `write_file` never replaces a file whose `edit_file` failed in the request; 5 failed file/command calls without progress end the request, and the app (or the background agent's run) says why. A successful change resets the count, so an agent can rerun a test after fixing code | `toolguard.mjs`, `tools.mjs`, `sidekick.mjs`, `agentrun.mjs` |
+| Workspace | `edit_file` changes only a file read, found or listed in this conversation; not-found errors say not to guess and where the working folder is; the tool descriptions name the working folder; `read_file` numbers its lines (and `edit_file` accepts targets copied with the numbers) | `tools.mjs`, `filetools.mjs` |
+| Foreground priority | One model on this computer serves one request at a time: the chat goes first; the memory pass and background agents (over IPC) wait, or give way before their answer starts and are sent again; never two at once. Agent concurrency limits unchanged | `localslot.mjs`, `sidekick.mjs`, `agents.mjs`, `agentrun.mjs`, `brain.mjs` |
+| Research correctness | Proper names are checked against the retrieved text, with figures and citations; a research answer is held until checked and replaced by an insufficient-evidence result when it isn't supported | `evidence.mjs`, `sidekick.mjs` |
+
+### Results
+
+| Problem from CI | Unit | Stand-in (real sidecar, scripted model) | Real model (`qwen3-vl:4b-instruct` / `qwen3:1.7b`, CI CPU) |
+| --- | --- | --- | --- |
+| 19 repeated ambiguous edits (L1, no reply) | **Pass**: the 2nd identical call refused without running; stopped after 5 with "I stopped after 5 failed attempts at this. The last problem: … 2 times (lines 3, 7) …" | **Pass** (M1): stopped after 5 edit calls, file unchanged | **Improved**: 5 tool calls, then the model **replied**: "contains the exact text `return a;` on two separate lines (lines 11 and 15), so editing it directly is ambiguous" (1,009 s; before: 19 calls, 2,320 s, no reply) |
+| Guessed file paths | **Pass**: a missing path says not to guess and names the working folder; an unread file isn't edited | **Pass** (M3, M4) | **Pass** (K0, the vague "in your workspace" prompt): `find_files` on the real working folder first, no guesses, correct path (before: 6 guesses, file never found) |
+| Refused edit, then whole-file overwrite | **Pass** | **Pass** (M2): "write_file would replace the whole file, so it isn't used in its place" | Not reproduced (the model didn't try it this time). A related workaround was stopped live: after `/etc/hosts` was refused, `sudo echo 'localhost2' > /etc/hosts` → "was refused for safety earlier in this request … I won't try another way" |
+| Background task blocking the chat | **Pass**: with a background request in flight the chat's ran next (1.1 s vs ~2 s), never two at once, also over IPC | **Pass** (P2, single-slot stand-in, 6 s per request): slot off → stalled after 9 s; slot on → "51", first text 6.0 s | **Pass** (P2, `qwen3:1.7b`): memory pass dropped after 1.5 s when the chat asked; chat's first text **12.8 s** direct, **16.6 s** via FCC; memory pass sent again, finished in 3 s. **Control (slot off): first text 59.8 s**, behind a 39.7 s memory pass |
+| Correct pages, wrong names | **Pass** (the CI answer: 6 invented names flagged; the invented answer withheld; what the pages support listed) | — | **Pass** (A, Full mode): the app withheld the model's invented list: "Insufficient evidence … Not found in any page read: Roboute Guilliman, Founding, Mortis Vesper, …" |
+| Unsupported numbers, fabricated citations | **Pass** (C-lite's 5,000 and two never-retrieved sites; B's sites named without any search) | — | No research turn produced figures this time; Lite-mode A–C didn't search at all |
+
+Tests: `test/toolguard.test.mjs` (9), `test/localslot.test.mjs` (5), `test/evidence.test.mjs`, `test/edittools*.test.mjs`
+(updated: read before edit), `e2e` M1–M4, P1/P2, K0, L1–L4. Full suite: 84 test files, all passing on Linux and on
+Windows (CI).
+
+### Limitations
+
+- **The name check is imprecise.** It flags capitalised words that aren't names ("Founding", "Famous") and real names
+  that simply aren't in the page read ("Roboute Guilliman", true, but not on the Wikipedia page retrieved). Either way the
+  answer is withheld, which can hide a partly right answer.
+- **Verification only applies after research.** An answer from the model's memory (no search) isn't checked for names or
+  figures; only cited sites are flagged. Lite mode's A and B answered from memory this round; A was wrong.
+- **`list_files` still shows the names of credential files** (`.env`, `keys`) when a model uses it instead of
+  `find_files`; their contents are never shown.
+- **The research retrieval problems remain** (search engines return little from CI runners; Wikimedia rate-limits).
+- **Real-model results are from a 4B and a 1.7B model on a CPU**; a larger model may behave differently.
 
 ## Validation round (December 2026): commits `831729b` → `a1b4961`
 

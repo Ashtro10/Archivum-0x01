@@ -360,10 +360,13 @@ const fileTests = {
 // ---------- Watchdog with a real reasoning model (WR, WS, WD). ----------
 // A question a reasoning model thinks about for a while. Run with CLU2_LOCAL_STALL_MS shorter than that thinking.
 const REASON_Q = 'How many positive integers below 1000 are divisible by 3 or by 5 but not by 15? Work it out carefully before answering, then give just the number.';
+/** Ollama's processes (the server and the runner that holds the model; both are named "ollama"), with their
+ *  command lines, so pausing them leaves a request genuinely stuck mid-answer. */
 function ollamaRunners() {
-  try { return execFileSync('pgrep', ['-f', 'ollama runner'], { encoding: 'utf8' }).split('\n').map(Number).filter(Boolean); } catch { return []; }
+  try { return execFileSync('pgrep', ['-x', 'ollama'], { encoding: 'utf8' }).split('\n').map(Number).filter(Boolean); } catch { return []; }
 }
-const pauseModel = (sig) => { const pids = ollamaRunners(); for (const pid of pids) { try { process.kill(pid, sig); } catch { /* gone */ } } return pids; };
+const describe = (pids) => pids.map((pid) => { try { return `${pid} ${readFileSync(`/proc/${pid}/cmdline`, 'utf8').replace(/\0/g, ' ').trim().slice(0, 80)}`; } catch { return String(pid); } });
+const pauseModel = (sig) => { const pids = ollamaRunners(); for (const pid of pids) { try { process.kill(pid, sig); } catch { /* gone */ } } return describe(pids); };
 /** While the model is paused: a second streamed request straight to FCC, to see whether FCC sends keep-alive pings
  *  while nothing comes from the model (they must not count as activity). Counts what arrived, for `ms`. */
 async function pingProbe(ms) {

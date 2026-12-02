@@ -1864,7 +1864,8 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
       const note = fails ? '' : unchecked && answer ? uncheckedNote(unchecked) : evidenceNote(ev);
       if (ev || research.plan) logLine('evidence', { turn, read: ev?.read ?? [], figures: ev?.figures.length ?? 0, unsupported: ev?.unsupportedNumbers ?? [], unread: ev?.unreadCitations ?? [], names: ev?.names.length ?? 0,
         unsupportedNames: ev?.unsupportedNames ?? [], relations: ev?.relations ?? 0, unsupportedRelations: ev?.unsupportedRelations ?? [], nothingRead: ev?.nothingRead ?? null,
-        factCheck: research.plan ? (research.plan.correction ? 'correction' : 'lookup') : null, unchecked: unchecked || null, verdict: fails ? 'insufficient' : 'shown', noted: !!note });
+        factCheck: research.plan ? (research.plan.correction ? 'correction' : 'lookup') : null, unchecked: unchecked || null, verdict: fails ? 'insufficient' : 'shown', noted: !!note,
+        ...(fails ? { withheld: answer.slice(0, 600) } : {}) }); // what was refused, so a wrong refusal can be seen
       if (!launched) {
         const shown = research.holding ? (fails ? insufficientText(ev) : `${answer}${note ? `\n\n${note}` : ''}`) : note ? `\n\n${note}` : '';
         if (shown) { reply.push(shown); lastReply = research.holding ? shown : lastReply + shown; }

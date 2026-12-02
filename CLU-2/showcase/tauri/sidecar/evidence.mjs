@@ -83,7 +83,9 @@ const squash = (x) => String(x ?? '').toLowerCase().replace(/[’‘`]/g, "'").r
  *  that start sentences, common words, or the question's own words. */
 export function namesIn(text, question = '') {
   // Links and their labels name sources, which the citation check covers.
-  const plain = String(text ?? '').replace(/\[([^\]]*)\]\([^)]*\)/g, ' ').replace(/https?:\/\/\S+/g, ' ');
+  const plain = String(text ?? '').replace(/\[([^\]]*)\]\([^)]*\)/g, ' ').replace(/https?:\/\/\S+/g, ' ')
+    // A possessive ends a name: "the Space Wolves’ Primarch" is Space Wolves, then Primarch; "Russ's" is Russ.
+    .replace(/(\p{L})['’]s?(?=[\s,.;:!?)]|$)/gu, '$1 |');
   const asked = new Set(squash(question).split(/[^\p{L}']+/u).filter(Boolean).flatMap((w) => [w, w.replace(/s$/, '')]));
   // Contractions ("You're", "It's", "Don't") start sentences; they name nothing.
   const plainWord = (w) => COMMON.has(squash(w)) || /^\p{L}+'(re|m|ve|ll|d|t)$/u.test(squash(w)) || COMMON.has(squash(w).replace(/'s$/, '')) || /n't$/.test(squash(w))
@@ -95,7 +97,7 @@ export function namesIn(text, question = '') {
     while (words.length && plainWord(words[0])) words.shift();
     while (words.length && plainWord(words.at(-1))) words.pop();
     if (!words.length) continue;
-    const name = words.join(' ');
+    const name = words.join(' ').replace(/['’]s?$/, ''); // "Wolves’" is Wolves; "Russ's" is Russ
     if (words.length === 1 && name.length < 3) continue;
     out.add(name);
   }
@@ -116,7 +118,8 @@ export function checkEvidence({ reply = '', values = [], question = '', calls = 
   const figures = [...new Set([...figuresIn(reply), ...values.flatMap((v) => figuresIn(String(v)))])].filter((n) => !asked.has(n));
   const unsupportedNumbers = figures.filter((n) => !new RegExp(`(^|[^\\d.])${n.replace('.', '\\.')}(?![\\d])`).test(ev));
   const unreadCitations = citedSites(reply).filter((s) => !got.read.some((r) => sameSite(r, s)));
-  const text = squash(got.text), names = namesIn(reply, question);
+  // Names it cites as sources ("according to Wikipedia") are checked as citations, not as claims.
+  const text = squash(got.text), names = namesIn(reply, question).filter((n) => !isSource(n, [...got.read, ...got.listed]) && !cited(reply, n));
   // A name is in the pages as written, or (for a longer one) without its last word, that word also being in them:
   // "Blood Angels Legion" when the pages say "Blood Angels" and "Legion"; "Horus Leucotus" is not ("Leucotus" isn't).
   const found = (n) => {
@@ -125,7 +128,7 @@ export function checkEvidence({ reply = '', values = [], question = '', calls = 
   };
   const unsupportedNames = names.filter((n) => !found(n));
   const supported = [...names.filter((n) => !unsupportedNames.includes(n)), ...figures.filter((f) => !unsupportedNumbers.includes(f))];
-  const rel = checkRelations(reply, question, got.text);
+  const rel = checkRelations(reply, question, got.text, [...got.read, ...got.listed]);
   return { read: got.read, figures, unsupportedNumbers, unreadCitations, names, unsupportedNames, supported, declines: DECLINES.test(reply),
     nothingRead: got.read.length === 0 && !got.text, researched, relations: rel.checked, unsupportedRelations: rel.failed,
     searches: (calls ?? []).filter((c) => c?.name === 'web_search').map((c) => String(c.args?.query ?? '')).filter(Boolean) };
@@ -152,9 +155,23 @@ export function windowsOf(text) {
 }
 const inWindow = (w, name) => variantsOf(name).some((v) => new RegExp(`(^|[^\\p{L}])${v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}([^\\p{L}]|$)`, 'u').test(w));
 const together = (windows, a, b) => windows.some((w) => inWindow(w, a) && inWindow(w, b));
+// Sources a reply names as such: not claims about the subject.
+const SOURCE_NAMES = /^(?:wikipedia|wiki|wikia|fandom|lexicanum|reddit|google|bing|duckduckgo|youtube|quora|britannica)$/i;
+const isSource = (n, sites) => SOURCE_NAMES.test(squash(n).replace(/ wiki$/, '')) || /\bwiki$/i.test(n)
+  || sites.some((site) => site.replace(/[^a-z0-9]/g, '').includes(squash(n).replace(/[^a-z0-9]/g, '')) && squash(n).length >= 4);
+/** A name the reply cites as where it read something: "according to Wikipedia", "the Warhammer 40k Wiki", "per Lexicanum". */
+const cited = (text, n) => {
+  const t = squash(text), q = squash(n).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`(?:according to|\\bper|\\bfrom|\\bon|\\bsources?:?|\\bcites?|\\bsays?)\\s+(?:the\\s+)?${q}\\b|\\b${q}(?:\\s+\\S+){0,2}\\s+(?:wiki|wikia|fandom|website|site|page|article)\\b`).test(t);
+};
+/** A name the reply says is not the answer: "not Leman Russ", "rather than the Lion", "it wasn't Horus". */
+const negated = (unit, n) => {
+  const at = squash(unit).indexOf(squash(n));
+  return at > 0 && /(?:\bnot|n't|\bnever|rather than|instead of|but not)\s+(?:the\s+|a\s+)?$/.test(squash(unit).slice(Math.max(0, at - 30), at));
+};
 const LIST_ROW = /^\s*(?:[-*•|]|\d{1,2}[.)]|[IVXL]{1,5}[.):]?\s)/;
 /** The answer's claims that pair names, checked against the retrieved text: { checked, failed: ['A — B', …] }. */
-export function checkRelations(reply, question, retrievedText) {
+export function checkRelations(reply, question, retrievedText, sites = []) {
   const windows = windowsOf(retrievedText);
   if (!windows.length || !String(reply ?? '').trim()) return { checked: 0, failed: [] };
   const asked = new Set(squash(question).split(/[^\p{L}']+/u).filter(Boolean).flatMap((w) => [w, w.replace(/s$/, '')]));
@@ -162,25 +179,35 @@ export function checkRelations(reply, question, retrievedText) {
   const claimNames = (t) => namesIn(t, '').filter((n) => n.includes(' ') || !(asked.has(squash(n)) || asked.has(squash(n).replace(/s$/, ''))));
   const subjects = namesIn(question, '').filter((n) => n.includes(' '));
   const isSubject = (n) => subjects.some((s) => variantsOf(s).some((v) => variantsOf(n).some((x) => x === v || x.includes(v) || v.includes(x))));
+  // Background: a name in a fifth or more of what was read (the franchise, the era), when enough was read to tell.
+  const often = (n) => windows.filter((w) => inWindow(w, n)).length;
+  const common = (n) => windows.length >= 10 && often(n) >= windows.length / 5;
   const units = String(reply).replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').split(/\n+|(?<=[.!?])\s+(?=[\p{Lu}\d*(])/u).map((u) => u.trim()).filter(Boolean);
   const failed = [];
   let checked = 0;
   units.forEach((u, i) => {
     const names = claimNames(u.replace(/^\s*\|?\s*[IVXL]{1,5}\s*[|.):]/, ''));
     if (!names.length) return;
-    const own = names.filter((n) => !isSubject(n));
     // The direct answer: the sentence that names the subject, or the first sentence when the answer doesn't repeat it.
+    // Its claims are the names given for the subject; not the sources it names ("according to Wikipedia"), the
+    // background every page has ("Warhammer", "the Horus Heresy": in a fifth of what was read), or names it says
+    // are not the answer ("Jaghatai Khan, not Leman Russ"). It fails when none of its names is with the subject in
+    // the pages, or more are without it than with it: a single wrong name always fails.
+    const own = names.filter((n) => !isSubject(n) && !isSource(n, sites) && !cited(u, n) && !common(n) && !negated(u, n));
+    // "Jaghatai Khan led the White Scars, not the Space Wolves": a denial about the subject, not an answer for it.
+    if (names.some(isSubject) && names.filter(isSubject).every((n) => negated(u, n))) return;
     if (subjects.length && own.length && (names.some(isSubject) || i === 0) && !LIST_ROW.test(u)) {
       for (const s of subjects) {
         checked++;
         const missing = own.filter((n) => !together(windows, s, n));
-        if (missing.length) failed.push(...missing.map((n) => `${n} — ${s}`));
+        if (missing.length && (missing.length === own.length || missing.length * 2 > own.length)) failed.push(...missing.map((n) => `${n} — ${s}`));
       }
       return;
     }
     // A row of a list or table: its first name with each other name in it that's longer than one word; single words
     // (Traitor, Loyal) are attributes, half of them enough.
-    if (names.length >= 2 && (LIST_ROW.test(u) || /\s[–—-]\s|\(|:/.test(u))) {
+    // (Only real rows: a bullet, a numbered line, a table row, or a short "Name – Name" line; not a sentence with brackets.)
+    if (names.length >= 2 && (LIST_ROW.test(u) || /^[^.!?]{0,90}\s[–—-]\s[^.!?]{0,90}$/.test(u))) {
       const [anchor, ...rest] = names;
       const multi = rest.filter((n) => n.includes(' ')), single = rest.filter((n) => !n.includes(' '));
       checked++;

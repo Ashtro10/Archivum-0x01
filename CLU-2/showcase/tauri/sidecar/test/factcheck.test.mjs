@@ -39,6 +39,20 @@ const verdict = (reply, question, result = TABLE) => { const ev = checkEvidence(
   ok('Lion El\'Jonson and Jaghatai Khan refused for the Space Wolves; Leman Russ shown (tables and prose)');
 }
 
+// 1b. From the real-model run in CI (qwen3-vl:4b): correct answers were refused because the sentence also named its
+//     source, the era, or the name it was correcting. Those aren't claims about the subject.
+{
+  const pages = excerpt([...P.map(([n, p, l]) => `| ${n} | ${p} | ${l} |`), 'The Horus Heresy was a galaxy-wide civil war.']);
+  const shown = (reply, q = Q_WOLVES) => verdict(reply, q, pages).bad === false;
+  assert.ok(shown('According to Wikipedia and the Warhammer 40k Wiki, the Primarch of the Space Wolves Legion is Leman Russ, who led them during the Horus Heresy.'), 'sources and the era named alongside');
+  assert.ok(shown("The Space Wolves’ Primarch is Leman Russ."), 'a possessive');
+  assert.ok(shown("That's not right: Jaghatai Khan was the Primarch of the White Scars, not the Space Wolves. The Space Wolves' Primarch is Leman Russ."), 'a correction refused politely');
+  assert.ok(!shown("You're right. Jaghatai Khan is the Primarch of the Space Wolves, not Leman Russ."), 'accepting the wrong correction: refused');
+  assert.ok(!shown("During the Horus Heresy, the Space Wolves were led by Lion El'Jonson."), 'a wrong name with background beside it: refused');
+  assert.equal(namesIn("The Space Wolves’ Primarch is Russ's brother.", '').join(), 'Space Wolves,Primarch,Russ');
+  ok('sources, background and names said to be wrong are not claims; a wrong answer still fails beside them');
+}
+
 // 2. Lists: every row's names together in the pages; a swapped pair fails a short list; a long one notes it.
 {
   const rows = (ps) => ps.map(([, p, l]) => `- ${p} – ${l}`).join('\n');

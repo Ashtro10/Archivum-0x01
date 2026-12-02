@@ -19,6 +19,61 @@ Results are kept apart by how they were obtained:
 - **Live web tests**: the research pipeline against the live web, no model.
 - **Untested**: not run at all.
 
+## Fact correctness: the Primarch failures (commits `4fe0f9e` → `3ba9c2a`)
+
+**The failures on your machine** (Qwen 3.5 9B through LM Studio):
+- "Who is the Primarch of the Space Wolves Legion?" answered Lion El'Jonson, then Jaghatai Khan after "that's wrong" (correct: Leman Russ).
+- "What are the names of the twenty Primarchs?" took more than 5 minutes and returned "Insufficient evidence".
+
+### Causes
+
+| Cause | Where |
+|---|---|
+| The checker only looked for each name *somewhere* in the pages read. A page listing every Primarch made any Primarch look "supported" for the Space Wolves. | `evidence.mjs` |
+| Answers given without a search were never checked. The prompt let a small model answer "settled" facts from memory, and "that's wrong" was handled as an ordinary turn. | `sidekick.mjs`, `evidence.mjs` |
+| Excerpts dropped the list: plural words didn't match and table rows were left out. On the live Fandom page, each table cell landed on its own line, prose paragraphs filled the space first, and long note rows pushed out the short table. | `research.mjs` |
+| The model opened pages in the browser (`open`, which reads nothing) and kept searching. | `tools.mjs` |
+
+### Fixes
+
+| Fix | Where |
+|---|---|
+| **Names must be paired** the way the pages pair them: in one sentence or one table row. Names cited as sources, background terms, possessives and names the answer rejects ("not Leman Russ") aren't counted as claims. List rows naming something no page mentions are removed, and CLU says which. | `evidence.mjs` |
+| **Lookups are researched first.** A question about a named thing, or "that's wrong" after one, is searched by the app before the model answers. The sources go to the model, and the answer is held and checked against the original question. A correction's own claim ("It's Jaghatai Khan") is searched too. If the search fails, the answer carries a note saying it couldn't be checked. | `factcheck.mjs`, `sidekick.mjs` |
+| **Lists reach the model.** Table cells are joined one row per line. A list's rows go first, shortest first. Words found on most of the page and counts like "20" don't drive the scoring. The Warhammer 40k Fandom wiki is searched through its API: Lexicanum blocks automated requests (HTTP 403) and the search engines return nothing from CI. | `research.mjs` |
+| **Fewer loops.** `open` says it reads nothing; at most 4 searches per request; a held answer is the model's last turn, not every turn. | `tools.mjs`, `sidekick.mjs` |
+
+### Live web, no model (research probe, CI)
+
+| | Before | After |
+|---|---|---|
+| Space Wolves: Leman Russ and Space Wolves in the same excerpt | no | **yes** |
+| Fixed answer "Leman Russ" | — | **shown** |
+| Fixed answers "Lion El'Jonson" / "Jaghatai Khan" | — | **refused** |
+| Twenty Primarchs: names in the excerpts | 0–5 of 18 | **18 of 18** |
+| Correct list | refused | **shown** |
+| List with three pairs swapped | — | **refused** |
+
+### Real model (`qwen3-vl:4b-instruct`, Ollama on CI's CPU; not your Qwen 3.5 9B)
+
+| Run | W1: Space Wolves | W2: "That's wrong. It's Jaghatai Khan." | W3: twenty Primarchs and Legions |
+|---|---|---|---|
+| `fa2aa50` Lite | **Leman Russ**, shown (but repeated 5×, fixed in `c99e37c`) | **"Jaghatai Khan → White Scars; Leman Russ → Space Wolves"**, shown | **18/18 paired correctly**, shown; rows 19–20 repeat names; an "Eye of Terror" claim flagged unverified |
+| `fa2aa50` Full | **Leman Russ**, shown | Correct but withheld ("Legion" taken for the subject, fixed in `c99e37c`) | **18/18 paired correctly**, shown; row 19 repeats, row 20 vague |
+| `c99e37c` Lite | **Leman Russ**, shown | **Wrong claim shown**: kept Leman Russ, but said Jaghatai Khan "is not a Primarch" | Rows given as "Legion XVI" without Legion names: withheld |
+| `c99e37c` Full | **Leman Russ**, shown | Withheld (invented details such as "Chaos Lord") | Model tried to draw a photo 3× with invalid arguments: E20 |
+
+Across every run, the model never gave Lion El'Jonson or Jaghatai Khan for the Space Wolves, and never accepted the correction.
+
+### Still wrong or untested
+
+- **Role claims aren't checked.** "Jaghatai Khan is not a Primarch" got through: the checker verifies which names go together, not what role the sentence gives them.
+- **II and XI are never explained.** The model doesn't say the II and XI Legions are unknown, even though the source table says "RECORDS REDACTED". It pads the list to 20 with repeated names, and CLU doesn't remove repeated rows yet.
+- **The 4B model is erratic.** In Full mode it sometimes calls `draw` with invalid arguments instead of answering. The model library stops it, and the error shows as the generic E20, because the reply area has no free error codes.
+- **Your setup is untested.** Qwen 3.5 9B on LM Studio hasn't been run, and nothing has been tested on a home connection. There the search engines may answer, which CI never saw.
+- **Your LM Studio context is too small.** At 8,192 tokens, CLU's request alone overflows it before any research (the E20/E25 in your log). Load the model with 32k or more.
+- **Speed is unmeasured.** CI's CPU took 2–22 minutes per answer, which says nothing about your machine.
+
 ## Latest Windows installer (`3e1f2aa`, run [46849115307](https://github.com/Ashtro10/Archivum-0x01/actions/runs/46849115307))
 
 `CLU-2-Setup.exe`, 89.6 MB, artifact **CLU-2-Setup** (until 2027-03-02). SHA-256:

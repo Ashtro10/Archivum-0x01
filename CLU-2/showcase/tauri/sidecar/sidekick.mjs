@@ -67,6 +67,7 @@ import { deleteSkill, listSkills, readSkill, saveSkill, skillIndex } from './ski
 import { getJob, jobBrief, jobsText, listJobs, markRun, nextJobDue, removeJob, takeDueJobs, updateJob } from './jobs.mjs';
 import { lookLine, lookSeen } from './looknote.mjs';
 import { leanTools } from './lean.mjs';
+import { checkEvidence, evidenceNote, isResearchTool, plottedValues } from './evidence.mjs';
 import { createUsageLog } from './usage.mjs';
 import { z } from 'zod';
 
@@ -1575,6 +1576,8 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
       ? `${handoff.from} ${handoff.reason === 'limit' ? 'is at its usage limit' : "isn't available"}${handoff.because ? ` (${handoff.because})` : ''}, so ${modelName(config.model)} is answering.` : '';
     if (covering) { reply.push(`${covering}\n\n`); logLine('fallback_notice', { turn, model: config.model, from: handoff.from, reason: handoff.reason }); }
     const use = { t: Date.now(), model: config.model, calls: 0, tools: 0, in: 0, cacheRead: 0, cacheWrite: 0, out: 0 };
+    // CLU 2's evidence rule (evidence.mjs): what this request's research tools retrieved, and what the reply claims.
+    const research = { calls: [], args: new Map(), values: [], said: '' };
     learn = { ok: 0, bad: 0, saved: false }; // for the skill pass: tools that worked, ones that failed
     const soon = frontSoon; frontSoon = null;
     frontNow = await frontWithin(soon && Date.now() - soon.at < 8000 ? soon.p : whereNow());
@@ -1622,6 +1625,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
         continue;
       }
       if (e.type === 'text_delta') {
+        research.said += e.text ?? '';
         const t = echo.push(e.text);
         if (launched) continue;
         if (hold != null) { hold += t; continue; }
@@ -1662,6 +1666,8 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
         noteTool(e.name);
         logLine('tool', { turn, id: e.toolCallId, name: e.name, args: redactArgs(e.name, e.args ?? {}) });
         toolNames.set(e.toolCallId, e.name);
+        if (isResearchTool(e.name)) research.args.set(e.toolCallId, e.args ?? {});
+        if (e.name === 'draw') research.values.push(...plottedValues(e.args));
         if (process.env.ROAMIES_USAGE) { toolT.set(e.toolCallId, Date.now()); console.error(`[tool] ${e.name} ${JSON.stringify(e.args ?? {}).slice(0, 160)}`); }
         ui({ kind: 'agent', e: { type: 'tool', id: e.toolCallId, anim: anim(e.name, e.args ?? {}) } });
         if (activity.start(e.toolCallId, e.name, e.args ?? {})) panel();
@@ -1669,6 +1675,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
         if (toolNames.get(e.toolCallId) === 'send_agent') { if (e.isError) release(); else { launched = true; hold = null; hatching = false; } }
         { const n = toolNames.get(e.toolCallId); if (e.isError) learn.bad++; else if (n !== 'plan_steps' && n !== 'use_skill') learn.ok++; if (n === 'save_skill' && !e.isError) learn.saved = true; }
         activity.end(e.toolCallId, e.isError); panel();
+        if (research.args.has(e.toolCallId)) research.calls.push({ name: toolNames.get(e.toolCallId), args: research.args.get(e.toolCallId), result: e.result, isError: e.isError });
         logLine(e.isError ? 'tool_error' : 'tool_done', { turn, id: e.toolCallId, ms: e.durationMs, result: String(e.result ?? '').replace(/\s+/g, ' ').slice(0, e.isError ? 1000 : 400) });
         if (e.isError && toolNames.get(e.toolCallId) !== 'plan_steps') trail.error(typeof e.result === 'string' ? e.result : '');
         if (process.env.ROAMIES_USAGE) console.error(`[tool_end] ${e.isError ? 'ERROR' : 'ok'} ${Date.now() - (toolT.get(e.toolCallId) ?? Date.now())}ms ${String(typeof e.result === 'string' ? e.result : JSON.stringify(e.result ?? '')).replace(/\s+/g, ' ').slice(0, 160)}`);
@@ -1681,6 +1688,16 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     doneWriting();
     if (hold != null) { hold += echo.flush(); release(); }
     { const t = echo.flush(); if (!launched) { reply.push(t); lastReply += t; } }
+    // The evidence rule: after research, sources the reply cites and figures it gives must be in what was retrieved;
+    // what isn't is named by the app under the reply.
+    {
+      const ev = checkEvidence({ reply: research.said, values: research.values, question: text, calls: research.calls });
+      if (ev) {
+        const note = evidenceNote(ev);
+        logLine('evidence', { turn, read: ev.read, figures: ev.figures.length, unsupported: ev.unsupportedNumbers, unread: ev.unreadCitations, nothingRead: ev.nothingRead, noted: !!note });
+        if (note && !launched) { reply.push(`\n\n${note}`); lastReply += `\n\n${note}`; }
+      }
+    }
     reply.finish();
     const held = cues?.flush(); if (held) showText(held);
     releaseBeat(false);

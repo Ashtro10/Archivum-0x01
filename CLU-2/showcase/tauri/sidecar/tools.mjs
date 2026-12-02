@@ -1102,6 +1102,9 @@ A drawing stays until it's cleared, the window changes or the next one replaces 
         if (!st) throw new Error(`${p} doesn't exist, so nothing was changed. edit_file only changes existing files; to make one, use write_file.`);
         if (!st.isFile()) throw new Error(`${p} isn't a file, so nothing was changed.`);
         if (st.size > EDIT_MAX_BYTES) throw new Error(`${p} is over ${EDIT_MAX_BYTES >> 20} MB, too big for edit_file.`);
+        // A file with hard links has other names that no path check can see (one could be a key file under an
+        // innocent name), so edit_file leaves it alone.
+        if (st.nlink > 1) throw new Error(`${p} has ${st.nlink} names (hard links), so edit_file won't change it: the other names can't be checked.`);
         // The same check write_file makes (keys, startup files, outside home: never; an existing file outside the
         // agent's own folder: a yes). It also covers where a symlink really leads; the real file is what gets written.
         const v = checkWrite(p, HOME, { exists: true, own });

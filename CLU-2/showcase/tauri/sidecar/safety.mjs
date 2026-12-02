@@ -48,8 +48,21 @@ const SYSTEM_ROOTS = ['/System', '/usr', '/bin', '/sbin', '/etc', '/private', '/
 const norm = (p, home) => {
   const s = slash(p).trim(), h = slash(home);
   const abs = s === '~' ? h : s.startsWith('~/') ? path.join(h, s.slice(2)) : isAbs(s) ? s : path.join(h, s);
-  return path.normalize(abs).replace(/(.)\/$/, '$1');
+  let out = path.normalize(abs).replace(/(.)\/$/, '$1');
+  // \\?\C:\…, \\.\C:\… and \\host\share\… keep their two leading slashes (normalize makes them one), so they're
+  // still seen as the Windows paths they are.
+  if (/^\/\/[^/]/.test(abs) && !out.startsWith('//')) out = `/${out}`;
+  // CLU 2: Windows ignores dots and spaces at the end of a name (".env." and ".ssh /" open .env and .ssh), so they're
+  // dropped before any rule is checked.
+  return winLike(slash(out)) ? slash(out).split('/').map((seg, i) => (i === 0 ? seg : seg.replace(/[. ]+$/, '') || seg)).join('/') : out;
 };
+// A Windows path: C:/…, the same behind \\?\ or \\.\, or a network (UNC) path //host/share/….
+const winLike = (p) => /^(\/\/[?.]\/)?[a-z]:\//i.test(p) || /^\/\/[^/?.]/.test(p);
+// CLU 2: Windows paths are matched against the rules in lower case too (".SSH" and ".ENV" are .ssh and .env there).
+const ruleForms = (all) => all.flatMap((a) => (winLike(a) ? [a, a.toLowerCase()] : [a]));
+// CLU 2: a Windows path with a colon after the drive names an alternate data stream (".env::$DATA" is .env's content),
+// which slips past every name rule: never read or written.
+const streamOf = (abs) => { const s = slash(abs).replace(/^\/\/[?.]\//, ''); return /^[a-z]:\/.*:/i.test(s) || (/^\/\/[^/]/.test(s) && s.slice(2).includes(':')); };
 const rel = (abs, home) => { const h = slash(home); return abs === h ? '' : abs.startsWith(h + '/') ? abs.slice(h.length + 1) : abs; };
 // Where a path really leads once symlinks are followed (also a dangling link, or a path not made yet): a link in a
 // harmless folder can point into ~/.ssh or a startup file.
@@ -105,7 +118,8 @@ export function redactArgs(name, args = {}) {
 /** read_file / list_files / search_files. Returns { level, reason, path }. */
 export function checkRead(p, home, { recursive = false } = {}) {
   home = slash(home);
-  const abs = norm(p, home), all = bothOf(abs), hit = (list) => all.some((a) => list.some((re) => re.test(rel(a, home)) || re.test(a)));
+  const abs = norm(p, home), all = bothOf(abs), hit = (list) => ruleForms(all).some((a) => list.some((re) => re.test(rel(a, home)) || re.test(a)));
+  if (streamOf(abs)) return { ...verdict(BLOCK, `${p} names a hidden stream of a file, so I never read it.`), path: abs };
   if (hit(SECRET)) return { ...verdict(BLOCK, `${p} holds passwords or keys, so I never read it.`), path: abs };
   const mac = process.platform === 'darwin';
   if (hit(PRIVATE)) return { ...verdict(BLOCK, `${p} is another app's private data.${mac ? ' Reading it sets off macOS privacy prompts.' : ''}`), path: abs };
@@ -136,7 +150,8 @@ export function checkFind(p, home, { workspace = null } = {}) {
 export function checkWrite(p, home, { exists = false, own = null } = {}) {
   home = slash(home);
   const abs = norm(p, home), r = rel(abs, home), all = bothOf(abs);
-  if (all.some((a) => [...SECRET, ...NO_WRITE].some((re) => re.test(rel(a, home)) || re.test(a)))) {
+  if (streamOf(abs)) return { ...verdict(BLOCK, `${p} names a hidden stream of a file, so I won't write to it.`), path: abs };
+  if (ruleForms(all).some((a) => [...SECRET, ...NO_WRITE].some((re) => re.test(rel(a, home)) || re.test(a)))) {
     return { ...verdict(BLOCK, `${p} is a protected file (keys, settings, startup scripts or an app), so I won't write to it.`), path: abs };
   }
   const realHome = realOf(home), inside = (a) => [home, realHome].some((h) => a.startsWith(h + '/')) || /^\/(private\/)?tmp\//.test(a);
@@ -318,7 +333,7 @@ function checkSimple(text, pipeIn, home, cwd = home, opts = {}) {
     if (!/[/~.]/.test(a) || a.startsWith('-') && !a.includes('=')) continue;
     const t = a.includes('=') ? a.split('=').slice(1).join('=') : a;
     if (/^[a-z]+:\/\//i.test(t)) continue;
-    const isSecret = (x) => bothOf(norm(x, home)).some((n) => SECRET.some((re) => re.test(rel(n, home)) || re.test(n))) || SECRET.some((re) => re.test(x));
+    const isSecret = (x) => ruleForms(bothOf(norm(x, home))).some((n) => SECRET.some((re) => re.test(rel(n, home)) || re.test(n))) || SECRET.some((re) => re.test(x));
     if (isSecret(t)) return verdict(BLOCK, `${t} holds passwords or keys, so I never touch it.`);
     if (/[*?[]/.test(t)) {
       const hits = globHits(t, home, cwd);

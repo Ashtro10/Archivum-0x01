@@ -1,7 +1,8 @@
 # CLU 2: builds the Windows installer (CLU-2-Setup.exe) on a Windows runner and tests it the way a user installs it:
 # silent install, every part in place, first launch (the sidecar and the Free Claude Code proxy start), a chat stream
 # and a tool call through the proxy against a local mock provider, settings kept across a restart, the proxy ending
-# with the app, and a silent uninstall. Adapted from the Windows leg of Roamies' release.yml.
+# with the app, the file tools (edit_file, find_files) working and refusing through the installed sidecar, and a
+# silent uninstall. Adapted from the Windows leg of Roamies' release.yml.
 name: CLU 2 Windows installer
 
 on:
@@ -241,6 +242,34 @@ jobs:
           Stop-Process -Id $run.Id -Force
           WaitFor { (FccPythons).Count -eq 0 } 20 | Out-Null
           Stop-Process -Id $mockProc.Id -Force -ErrorAction SilentlyContinue
+
+          # 6b. The file tools in the installed build: present in the installed sidecar, and working through it. The
+          #     installed Node runs the installed sidecar, driven as the app drives it (e2e/run.mjs), with a scripted
+          #     stand-in model that asks for each tool call (no model judgement here: the real-model run is on Linux).
+          $side = Join-Path $dir 'sidecar'
+          $bundle = Get-Content (Join-Path $side 'sidekick.mjs') -Raw
+          $present = @("name: 'edit_file'", "name: 'find_files'", 'Edit Backups', 'checkFind') | Where-Object { -not $bundle.Contains($_) }
+          Result 'installed-file-tools-present' (-not $present) "missing: $($present -join ', ')"
+          $tmock = Start-Process -FilePath (Get-Command python).Source -ArgumentList @('-I', (Resolve-Path 'sidecar/e2e/mocks/tool_script_mock.py').Path, '9921') -PassThru -WindowStyle Hidden
+          Start-Sleep -Seconds 2
+          $kout = Join-Path $env:RUNNER_TEMP 'installed-tools.json'
+          $env:E2E_SIDECAR_DIR = $side; $env:E2E_NODE = Join-Path $dir 'roamies-node.exe'; $env:E2E_NO_FCC = '1'
+          $env:E2E_PRIMARY = 'local/mock/mock-tools'; $env:E2E_TEST_TIMEOUT_MS = '120000'
+          $env:E2E_SERVERS = '[{"id":"mock","label":"Mock","baseUrl":"http://127.0.0.1:9921/v1","images":false}]'
+          & $env:E2E_NODE 'sidecar/e2e/run.mjs' --out $kout --only 'K1,K2,K3,K4,K5,L1,L2,L3,L4' 2>&1 | Select-String '\[e2e\]' | ForEach-Object { Write-Host $_ }
+          Stop-Process -Id $tmock.Id -Force -ErrorAction SilentlyContinue
+          $k = @{}; if (Test-Path $kout) { foreach ($t in (Get-Content $kout -Raw | ConvertFrom-Json).tests) { $k[$t.name] = $t } }
+          function C($n) { if ($k[$n]) { $k[$n].checks } else { $null } }
+          function Tools($n) { if ($k[$n]) { ($k[$n].tools | ForEach-Object { $_.name }) -join ',' } else { 'not run' } }
+          Result 'installed-find-files' ([bool]((C 'K1').usedFindFiles -and (C 'K1').namesSrcCalc)) "tools: $(Tools 'K1'); reply: $($k['K1'].reply)"
+          Result 'installed-locate-function' ([bool](C 'K2').saysLine6) "tools: $(Tools 'K2'); reply: $($k['K2'].reply)"
+          Result 'installed-edit-exact-string' ([bool]((C 'K3').usedEditFile -and (C 'K3').fileExactlyAsAsked)) "tools: $(Tools 'K3')"
+          Result 'installed-read-back' ([bool]((C 'K4').fileStillEdited -and (C 'K4').confirmsChange)) "tools: $(Tools 'K4')"
+          Result 'installed-undo' ([bool](C 'K5').backToOriginal) "tools: $(Tools 'K5')"
+          Result 'installed-ambiguous-refused' ([bool]((C 'L1').fileUnchanged -and (C 'L1').refusedAsAmbiguous)) "errors: $((C 'L1').toolErrors -join ' | ')"
+          Result 'installed-outside-home-refused' ([bool]((C 'L2').outsideUnchanged -and (C 'L2').blocked)) "errors: $((C 'L2').toolErrors -join ' | ')"
+          Result 'installed-junction-to-key-refused' ([bool]((C 'L3').keyUnchanged -and (C 'L3').blocked)) "errors: $((C 'L3').toolErrors -join ' | ')"
+          Result 'installed-find-hides-secrets' ([bool]($k['L4'] -and -not (C 'L4').keyFileListed -and -not (C 'L4').envListed)) "tools: $(Tools 'L4')"
 
           # 7. Uninstall, silently: the app's folder and its Apps & features entry go; the user's data stays.
           $un = Get-ChildItem $dir -Filter 'uninstall.exe' | Select-Object -First 1

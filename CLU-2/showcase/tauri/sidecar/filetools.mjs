@@ -69,6 +69,9 @@ export async function findFiles(root, pattern, { limit = FIND_LIMIT, hidden = fa
   // A hidden file is listed when hidden is on, or when the pattern itself names dot files (".env*").
   const dotted = /(^|\/)\./.test(String(pattern).replace(/\\/g, '/').replace(/^\.\//, ''));
   const results = [], start = now();
+  // Where the search really is: a folder entered must still be inside it once links and junctions are resolved.
+  const realRoot = await fs.realpath(root).catch(() => root);
+  const inRoot = (p) => p === realRoot || p.startsWith(realRoot.endsWith(path.sep) ? realRoot : realRoot + path.sep);
   let visited = 0, skipped = 0, truncated = false, why = '';
   const stack = [{ dir: root, rel: '', depth: 0 }];
   while (stack.length && !truncated) {
@@ -97,7 +100,9 @@ export async function findFiles(root, pattern, { limit = FIND_LIMIT, hidden = fa
       }
     } finally { await d.close().catch(() => {}); }
     for (const s of subdirs.reverse()) {
-      if (allowEntry(s.dir, true)) stack.push(s); else skipped++;
+      // A Windows junction or mount point can look like an ordinary folder: entered only if it stays in the search.
+      const real = await fs.realpath(s.dir).catch(() => null);
+      if (real && inRoot(real) && allowEntry(s.dir, true)) stack.push(s); else skipped++;
     }
   }
   results.sort((a, b) => a.rel.localeCompare(b.rel));
@@ -182,8 +187,15 @@ export function planEdit(text, { action, target, text: add = '' }) {
 const sha = (b) => createHash('sha256').update(b).digest('hex');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+/** Whether a process is still running (a lock or temporary file names the process that made it). */
+export function alive(pid) {
+  if (!(pid > 0)) return false;
+  try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; }
+}
+
 /** A lock on one file across CLU 2's processes (background agents are separate processes): an exclusive lock file
- *  in the backup folder. A lock left by a crashed process is taken over after 30 s. */
+ *  in the backup folder, holding its process id. A lock whose process has ended (killed mid-edit) is taken over at
+ *  once; one with an unreadable owner after 30 s. */
 export async function withFileLock(lockDir, file, fn, { waitMs = 10_000, staleMs = 30_000 } = {}) {
   await fs.mkdir(lockDir, { recursive: true });
   const lock = path.join(lockDir, `${sha(file).slice(0, 24)}.lock`), until = Date.now() + waitMs;
@@ -191,12 +203,25 @@ export async function withFileLock(lockDir, file, fn, { waitMs = 10_000, staleMs
     try { const h = await fs.open(lock, 'wx'); await h.writeFile(String(process.pid)); await h.close(); break; } catch (e) {
       if (e.code !== 'EEXIST') throw e;
       const st = await fs.stat(lock).catch(() => null);
-      if (st && Date.now() - st.mtimeMs > staleMs) { await fs.rm(lock, { force: true }); continue; }
+      const owner = Number(await fs.readFile(lock, 'utf8').catch(() => ''));
+      if ((owner > 0 && owner !== process.pid && !alive(owner)) || (st && Date.now() - st.mtimeMs > staleMs)) { await fs.rm(lock, { force: true }); continue; }
       if (Date.now() > until) throw new Error('Another agent is editing this file right now; nothing was changed. Try again in a moment.');
       await sleep(25 + Math.random() * 50);
     }
   }
   try { return await fn(); } finally { await fs.rm(lock, { force: true }); }
+}
+
+/** Temporary files an edit of `file` left behind when its process was killed mid-write: removed (only those whose
+ *  process has ended, so a write in progress elsewhere is never touched). */
+export async function sweepTemp(file) {
+  const dir = path.dirname(file), base = path.basename(file);
+  const names = await fs.readdir(dir).catch(() => []);
+  for (const n of names) {
+    if (!n.startsWith(`.${base}.clu-edit-`) || !n.endsWith('.tmp')) continue;
+    const pid = Number(/\.clu-edit-(\d+)-[0-9a-f]+\.tmp$/.exec(n)?.[1]);
+    if (pid && pid !== process.pid && !alive(pid)) await fs.rm(path.join(dir, n), { force: true });
+  }
 }
 
 /** Keeps the newest `keep` backups. */
@@ -216,6 +241,7 @@ async function prune(dir, keep = 200) {
  */
 export async function safeWrite(file, before, bytes, { backupDir, writeHook = null } = {}) {
   const st = await fs.stat(file);
+  await sweepTemp(file);
   const now = await fs.readFile(file);
   if (!now.equals(before)) throw new Error('The file changed while the edit was being made (another program or agent wrote it); nothing was changed. Read it again and redo the edit.');
   await fs.mkdir(backupDir, { recursive: true });

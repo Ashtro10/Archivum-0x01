@@ -40,7 +40,7 @@ jobs:
     needs: plan
     name: ${{ matrix.part }} (${{ matrix.model }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 330
     strategy:
       fail-fast: false
       matrix:
@@ -75,7 +75,9 @@ jobs:
               print(f"\n===== RESEARCH {r['test']}: {r['query']} ({r['seconds']} s) =====")
               print(f"SOURCE: {r['source']} (search engine results: {r['engineResults']} from {r['engine']}; reference-wiki fallback results: {r['wikiResults']})")
               print("RANKED:"); [print('  ' + l) for l in r['ranked']]
-              print(f"PAGES READ: {r['pagesRead']}\nFACTS IN EXCERPTS: {r['facts']}\nPAGE READ TIMES (each alone, 30 s allowed): {r.get('pageTimes')}\nEXCERPTS (first 1500 chars):\n{r['sample']}")
+              print(f"PAGES READ: {r['pagesRead']}\nFACTS IN EXCERPTS: {r['facts']}")
+              for pt in r.get('pageTimes') or []: print('PAGE ' + json.dumps(pt))
+              print(f"EXCERPTS (first 1500 chars):\n{r['sample']}")
           print('\nLEXICANUM API:', json.dumps(d['lexicanum'], indent=1))
           PY
 
@@ -101,7 +103,9 @@ jobs:
         if: matrix.part != 'research'
         run: |
           # The settings CLU 2 starts it with (src-tauri/src/fcc.rs), and Ollama as its model.
-          export HOST=127.0.0.1 PORT=8082 FCC_OPEN_BROWSER=false MODEL_FALLBACKS="" PROVIDER_MAX_ATTEMPTS=2 HTTP_READ_TIMEOUT=600
+          # HTTP_READ_TIMEOUT is CLU 2's 600 s, except for the slow parts (Full mode on this 4-core CPU): 1800 s, stated as a
+          # test setting in the report.
+          export HOST=127.0.0.1 PORT=8082 FCC_OPEN_BROWSER=false MODEL_FALLBACKS="" PROVIDER_MAX_ATTEMPTS=2 HTTP_READ_TIMEOUT=${{ matrix.slow && '1800' || '600' }}
           export MODEL="ollama/$MODEL"
           nohup src-tauri/fcc/python/bin/python3 -I -c "from free_claude_code.cli.entrypoints import serve; serve(['--auto-started'])" > "$RUNNER_TEMP/fcc.log" 2>&1 &
           echo "FCC_PID=$!" >> "$GITHUB_ENV"
@@ -138,16 +142,25 @@ jobs:
           echo "== memory (MB), max:"; awk '{for(i=2;i<=NF;i++){split($i,a,"="); if(a[2]+0>m[a[1]]) m[a[1]]=a[2]+0}} END {for(k in m) print k, m[k]}' "$RUNNER_TEMP/memory.log"
 
       - name: Test ${{ matrix.part }} through the real sidecar
-        if: contains(fromJSON('["A","B","C","D","E","F","G-full","G-lite","A-lite","B-lite","C-lite"]'), matrix.part)
+        if: matrix.tests
         working-directory: CLU-2/showcase/tauri/sidecar
         env:
-          E2E_BACKUP: local/ollama/${{ matrix.model }}
-          E2E_TEST_TIMEOUT_MS: '2700000'
+          E2E_LITE: ${{ matrix.mode == 'lite' && '1' || '' }}
+          E2E_BACKUP: ${{ matrix.backup != false && format('local/ollama/{0}', matrix.model) || '' }}
+          # Test settings (the report states them): the slow parts get 30 min of inactivity and a 2 h deadline, because
+          # this CPU reads Full mode's prompt more slowly than CLU 2's 10 min limit allows; the watchdog parts set their own.
+          E2E_TEST_TIMEOUT_MS: ${{ matrix.slow && '7200000' || '2700000' }}
+          CLU2_LOCAL_STALL_MS: ${{ matrix.stall_ms || (matrix.slow && '1800000') || '' }}
+          E2E_DEADLINE_MIN: ${{ matrix.deadline_min || (matrix.slow && '120') || '' }}
+          E2E_STOP_AFTER_S: ${{ matrix.stop_after_s || '' }}
         run: |
           ( while true; do echo "$(date -u +%H:%M:%S) $(ps -eo rss,args --no-headers | awk '/ollama (serve|runner)/ && !/awk/ {o+=$1} /free_claude_code/ && !/awk/ {f+=$1} /sidekick.mjs/ && !/awk/ {n+=$1} END {printf "ollama=%d fcc=%d sidecar=%d", o/1024, f/1024, n/1024}') used=$(free -m | awk '/Mem:/ {print $3}')"; sleep 5; done ) > "$RUNNER_TEMP/memory.log" 2>&1 &
           export E2E_FCC_PID="$FCC_PID" E2E_OLLAMA_LOG="$RUNNER_TEMP/ollama.log"
-          case "$PART" in G-lite) export E2E_LITE=1; T=G ;; G-full) T=G ;; *-lite) export E2E_LITE=1; T="${PART%-lite}" ;; *) T="$PART" ;; esac
-          node e2e/run.mjs --out "$RUNNER_TEMP/e2e-results.json" --only "$T"
+          # route: FCC (the app's default) or the same model straight from Ollama.
+          if [ "${{ matrix.route }}" = "direct" ]; then export E2E_PRIMARY="local/ollama/$MODEL"; fi
+          echo "primary=$E2E_PRIMARY backup=${E2E_BACKUP:-none} lite=${E2E_LITE:-0} stall=${CLU2_LOCAL_STALL_MS:-default} deadline=${E2E_DEADLINE_MIN:-default}"
+          lscpu | grep -E 'Model name|^CPU\(s\)'; free -m | head -2
+          node e2e/run.mjs --out "$RUNNER_TEMP/e2e-results.json" --only "${{ matrix.tests }}"
           python3 - "$RUNNER_TEMP/e2e-results.json" <<'PY'
           import json, sys
           r = json.load(open(sys.argv[1]))
@@ -155,7 +168,7 @@ jobs:
           for t in r['tests']:
               print(f"\n===== TEST {t['name']} ({t['ms']//1000} s, first text {t.get('firstTextMs')} ms, ollama requests {t.get('ollamaRequests')}, timed out {t.get('timedOut')}) =====")
               print(f"Q: {t['question']}\nMODELS: {t['models']}\nTOOLS: {json.dumps(t['tools'])[:3000]}\nTOOL RESULTS: {json.dumps(t['toolResults'])[:4000]}")
-              print(f"TOOL TIME TOTAL: {t.get('toolMsTotal')} ms\nREQUEST STATS: {t.get('requestStats')}\nOLLAMA TIMINGS: {json.dumps(t.get('ollamaTimings'))}\nFALLBACK NOTICES: {t.get('fallbackNotices')}\nROUTES: {t['routes']}\nERRORS: {t['errors']}")
+              print(f"TOOL TIME TOTAL: {t.get('toolMsTotal')} ms\nREQUEST STATS: {t.get('requestStats')}\nOLLAMA TIMINGS: {json.dumps(t.get('ollamaTimings'))}\nFALLBACK NOTICES: {t.get('fallbackNotices')}\nEVIDENCE RULE: {json.dumps(t.get('evidence'))}\nROUTES: {t['routes']}\nERRORS: {t['errors']}")
               print(f"CHECKS: {json.dumps(t['checks'])[:6000]}\nREPLY:\n{t['reply']}\nTOOL TEXT (first 8000 chars):\n{t.get('toolText','')[:8000]}")
           print('\nSIDECAR STDERR (tail):\n' + r.get('sidecarStderrTail', '')[-4000:])
           PY

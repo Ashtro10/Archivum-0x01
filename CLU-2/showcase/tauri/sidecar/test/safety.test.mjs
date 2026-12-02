@@ -1,6 +1,6 @@
 // The safety rules: what runs on its own, what needs a yes, what never runs. Run: npm test
 import assert from 'node:assert/strict';
-import { ASK, BLOCK, SAFE, checkDrawAction, checkLink, checkOpen, checkRead, checkUrl, checkWrite, classifyCommand, isPrivateAddress, isYes, splitCommand } from '../safety.mjs';
+import { ASK, BLOCK, SAFE, checkDrawAction, checkFind, checkLink, checkOpen, checkRead, checkUrl, checkWrite, classifyCommand, isPrivateAddress, isYes, splitCommand } from '../safety.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import nodePath from 'node:path';
@@ -123,6 +123,46 @@ for (const n of ['no', 'nope', '', 'wait', 'why', 'cancel', 'nah', null]) assert
 assert.deepEqual(splitCommand('a | b && c; d').map((p) => [p.text, !!p.pipeIn]), [['a', false], ['b', true], ['c', false], ['d', false]]);
 assert.deepEqual(splitCommand('echo "a | b"').map((p) => p.text), ['echo "a | b"'], 'quoted pipes are text');
 assert.equal(splitCommand('echo "open'), null, 'unbalanced quotes');
+// Windows name quirks: trailing dots and spaces, letter case and alternate data streams reach the same file there.
+{
+  const WH = 'C:\\Users\\ken';
+  for (const p of ['C:\\Users\\ken\\proj\\.env.', 'C:\\Users\\ken\\proj\\.env ', 'C:\\Users\\ken\\proj\\.ENV', 'C:\\Users\\ken\\proj\\.env::$DATA',
+    'C:\\Users\\ken\\proj\\notes.txt:hidden', 'C:\\Users\\ken\\.SSH\\config', 'C:\\Users\\ken\\.ssh.\\config', 'C:\\Users\\ken\\.Aws\\credentials']) {
+    assert.equal(checkRead(p, WH).level, BLOCK, `read ${p}`);
+    assert.equal(checkWrite(p, WH).level, BLOCK, `write ${p}`);
+    assert.equal(checkWrite(p, WH, { exists: true }).level, BLOCK, `overwrite ${p}`);
+  }
+  assert.equal(checkWrite('C:\\Users\\ken\\.BASHRC', WH).level, BLOCK, 'startup files in any case');
+  for (const p of ['\\\\?\\C:\\Users\\ken\\proj\\.env::$DATA', '\\\\?\\C:\\Users\\ken\\proj\\.ENV', '\\\\?\\C:\\Users\\ken\\proj\\.env.',
+    '\\\\localhost\\C$\\Users\\ken\\proj\\.env::$DATA', '\\\\localhost\\C$\\Users\\ken\\.SSH\\config', '\\\\.\\C:\\Users\\ken\\.aws.\\credentials']) {
+    assert.equal(checkRead(p, WH).level, BLOCK, `read ${p}`);
+    assert.equal(checkWrite(p, WH).level, BLOCK, `write ${p}`);
+  }
+  assert.equal(checkRead('\\\\?\\C:\\Users\\ken\\Documents\\notes.txt', WH).level, SAFE, 'an ordinary file by its long path can still be read');
+  assert.equal(checkWrite('C:\\Users\\ken\\Documents\\Report.TXT', WH).level, SAFE, 'ordinary files are unaffected');
+  assert.equal(checkRead('C:\\Users\\ken\\Documents\\a.b.', WH).path, 'C:/Users/ken/Documents/a.b', 'the name Windows really opens');
+  assert.equal(checkWrite('/home/ken/notes:v2.txt', '/home/ken').level, SAFE, 'colons in Linux and macOS names are just characters');
+}
+// find_files (checkFind): checkRead for a search, kept to the workspace; elsewhere in home asks; outside never.
+{
+  const ws = { workspace: '/Users/ken/CLU 2/Agents/a1' };
+  assert.equal(checkFind('/Users/ken/CLU 2/Agents/a1/src', HOME, ws).level, SAFE, 'inside the agent folder');
+  assert.equal(checkFind('/Users/ken/CLU 2/Agents/a1/../a2', HOME, ws).level, ASK, 'another agent\'s folder: a yes');
+  assert.equal(checkFind('~/Documents', HOME, ws).level, ASK, 'elsewhere in home: a yes');
+  assert.equal(checkFind('~/Documents', HOME).level, SAFE, 'the chat works in home: no yes');
+  assert.equal(checkFind('/etc', HOME, ws).level, BLOCK, 'outside home');
+  assert.equal(checkFind('/Users/ken/CLU 2/Agents/a1/../../../../../etc', HOME, ws).level, BLOCK, 'traversal out of home');
+  assert.equal(checkFind('~/.ssh', HOME, ws).level, BLOCK, 'key folders');
+  assert.equal(checkFind('~', HOME).level, BLOCK, 'never all of home');
+  assert.equal(checkFind('/tmp/build', HOME, ws).level, ASK, 'the temp folder: a yes');
+  const WH = 'C:\\Users\\ken', wws = { workspace: 'C:\\Users\\ken\\CLU 2\\Agents\\a1' };
+  assert.equal(checkFind('C:\\Users\\ken\\CLU 2\\Agents\\a1\\src', WH, wws).level, SAFE);
+  assert.equal(checkFind('C:\\Users\\ken\\Documents', WH, wws).level, ASK);
+  assert.equal(checkFind('C:\\Windows', WH, wws).level, BLOCK);
+  assert.equal(checkFind('D:\\data', WH, wws).level, BLOCK, 'another drive');
+  assert.equal(checkFind('C:\\Users\\ken\\CLU 2\\Agents\\a1\\..\\..\\..\\..\\..\\Windows', WH, wws).level, BLOCK);
+  assert.equal(checkFind('C:\\Users\\ken\\.aws', WH, wws).level, BLOCK);
+}
 console.log('safety tests: passed');
 
 // Windows paths and commands get the same protection (the Windows build caught that they didn't).

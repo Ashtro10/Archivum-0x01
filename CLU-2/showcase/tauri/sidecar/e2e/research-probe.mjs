@@ -17,6 +17,20 @@ const QUERIES = [
 ];
 
 const fetchTool = createWebFetchTool(undefined, { guardUrl: guardFetch });
+const BROWSER_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36';
+/** One page requested directly, redirects not followed: what the server answered, or why the request failed. */
+async function diagnose(url) {
+  const t = Date.now();
+  try {
+    const res = await fetch(url, { redirect: 'manual', signal: AbortSignal.timeout(20_000), headers: { 'user-agent': BROWSER_UA, accept: 'text/markdown,text/plain;q=0.9,text/html;q=0.8,*/*;q=0.5' } });
+    const body = Buffer.from(await res.arrayBuffer());
+    const h = (k) => res.headers.get(k);
+    return { status: res.status, statusText: res.statusText, location: h('location'), contentType: h('content-type'), contentLength: h('content-length'),
+      bytes: body.length, retryAfter: h('retry-after'), server: h('server'), cache: h('x-cache'), ms: Date.now() - t, bodyStart: body.subarray(0, 200).toString('utf8') };
+  } catch (e) {
+    return { error: String(e?.message ?? e), cause: String(e?.cause?.code ?? e?.cause?.message ?? ''), ms: Date.now() - t };
+  }
+}
 const raw = createWebSearchTool(undefined, async () => null);
 const tool = withResearch(raw, fetchTool);
 const out = [];
@@ -36,14 +50,27 @@ for (const q of QUERIES) {
     engineResults: engineCount, engine: engineName, wikiResults: wikiCount,
     ranked: text.split('\n').filter((l) => /^\d+\. \[/.test(l)), pagesRead: (excerpts.match(/^\[[^\]]+\]/gm) ?? []),
     facts: q.facts(excerpts), excerptChars: excerpts.length, head: text.slice(0, 300), sample: excerpts.slice(0, 1500) };
-  // How long each ranked page takes to read on its own (30 s allowed), to set the per-page limit from evidence.
+  // How long each ranked page takes to read on its own (30 s allowed), to set the per-page limit from evidence. A page
+  // that fails is diagnosed: what web_fetch itself said, then the same request made directly (status, redirect, type,
+  // size, server's Retry-After, or the network error's cause), and once more after a 3 s pause.
   row.pageTimes = [];
   for (const line of row.ranked.slice(0, 4)) {
     const url = /\]\((\S+)\)/.exec(line)?.[1];
     if (!url) continue;
     const t = Date.now();
-    const page = await readPage(fetchTool, url, { signal: AbortSignal.timeout(30_000) }, 30_000);
-    row.pageTimes.push({ url, ms: Date.now() - t, chars: page?.length ?? 0, ok: page != null });
+    const said = await fetchTool.execute({ url, format: 'markdown', max_length: 20000 }, { signal: AbortSignal.timeout(30_000) }).catch((e) => `THREW ${e?.message ?? e}`);
+    const saidText = typeof said === 'string' ? said : said?.content ?? '';
+    const ms = Date.now() - t;
+    const page = /^(Error|Blocked for safety|Failed to fetch|THREW)/i.test(saidText.trim()) ? null : saidText;
+    const entry = { url, ms, chars: page?.length ?? 0, ok: page != null };
+    if (!page) {
+      entry.webFetchSaid = saidText.slice(0, 300);
+      entry.direct = await diagnose(url);
+      await new Promise((r) => setTimeout(r, 3000));
+      const again = await readPage(fetchTool, url, { signal: AbortSignal.timeout(30_000) }, 30_000);
+      entry.after3s = { ok: again != null, chars: again?.length ?? 0 };
+    }
+    row.pageTimes.push(entry);
   }
   out.push(row);
   console.error(`[research] ${q.test} ${row.seconds}s source=${row.source} engine=${row.engineResults} wiki=${row.wikiResults} read ${row.pagesRead.join(' ')} facts ${JSON.stringify(row.facts)}`);

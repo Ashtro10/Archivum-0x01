@@ -236,6 +236,9 @@ const ok = (name) => { passed++; console.log(`  ok ${name}`); };
   const baks = fs.readdirSync(backups).filter((n) => n.endsWith('.bak'));
   assert.ok(baks.some((n) => fs.readFileSync(path.join(backups, n), 'utf8') === 'original contents\n'), 'the original is in the backups');
   assert.equal(fs.statSync(path.join(backups, baks[0])).mode & 0o777, 0o600, 'backups are private to the user');
+  // Through the tool, a hard-linked file is refused (its other name could be a key file).
+  await assert.rejects(agentTools(dir).edit({ path: f, action: 'replace', target: 'new', text: 'x' }), /hard links/);
+  assert.equal(read(f), 'new contents\n');
   ok('rollback after a failed modification; a file changed mid-edit is not overwritten');
   assert.equal(planEdit('a\nb\n', { action: 'insert_after', target: 'a\n', text: 'x\n' }).text, 'a\nx\nb\n');
 }
@@ -271,6 +274,44 @@ console.log(JSON.stringify(out));`);
   await Promise.all([0, 1, 2, 3, 4].map((k) => edit({ path: 'shared.txt', action: 'insert_before', target: 'START', text: `same ${k}\n` })));
   assert.equal(read(shared).split('\n').filter(Boolean).length, 26);
   ok('4 agent processes x 5 edits to one file plus their own files: all applied, nothing corrupted');
+}
+
+// ---- 8b. Interrupted writes: an editing process killed at random moments. ----
+{
+  const dir = ws('killed');
+  const oldText = `HEADER\n${'a'.repeat(3 << 20)}\nFOOTER\n`, newText = oldText.replace('HEADER', 'HEADER2');
+  const f = put(path.join(dir, 'big.txt'), oldText);
+  const script = path.join(os.tmpdir(), `clu-edit-kill-${process.pid}.mjs`);
+  fs.writeFileSync(script, `import { createTools } from ${JSON.stringify(pathToFileURL(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../tools.mjs')).href)};
+const [dir, backups] = process.argv.slice(2);
+const { tools } = createTools({ allowActions: () => true, ui: () => {}, openUrl: () => {}, onCommitments: () => {}, showList: () => {}, fmtWhen: String, commitmentsText: () => '', userName: 'T', ask: async () => 'Allow', workdir: dir, own: dir, editBackupDir: backups });
+const edit = tools.find((t) => t.name === 'edit_file');
+process.stdout.write('ready\\n');
+for (;;) {
+  await edit.execute({ path: 'big.txt', action: 'replace', target: 'HEADER\\n', text: 'HEADER2\\n' }).catch(() => {});
+  await edit.execute({ path: 'big.txt', action: 'replace', target: 'HEADER2\\n', text: 'HEADER\\n' }).catch(() => {});
+}`);
+  const states = { old: 0, new: 0 };
+  for (let i = 0; i < 12; i++) {
+    const c = spawn(process.execPath, [script, dir, backups], { env: process.env });
+    await new Promise((r) => c.stdout.once('data', r));
+    await new Promise((r) => setTimeout(r, 20 + Math.floor(Math.random() * 400)));
+    c.kill('SIGKILL');
+    await new Promise((r) => c.once('exit', r));
+    const now = read(f);
+    assert.ok(now === oldText || now === newText, `after kill ${i + 1}, the file is whole (old or new), never partial`);
+    states[now === oldText ? 'old' : 'new']++;
+  }
+  fs.rmSync(script, { force: true });
+  // The next edit goes ahead at once (a dead process's lock doesn't block it) and clears its leftover temporary files.
+  const t0 = Date.now();
+  const { edit } = agentTools(dir);
+  const target = read(f).startsWith('HEADER2') ? 'HEADER2\n' : 'HEADER\n';
+  await edit({ path: f, action: 'replace', target, text: 'DONE\n' });
+  assert.ok(Date.now() - t0 < 5000, `edit after the kills took ${Date.now() - t0} ms`);
+  assert.ok(read(f).startsWith('DONE\n') && read(f).endsWith('FOOTER\n'));
+  assert.deepEqual(fs.readdirSync(dir).filter((n) => n.includes('.clu-edit-')), [], 'leftover temporary files from killed writes are removed');
+  ok(`12 editing processes killed mid-edit (${states.old} left old, ${states.new} new): never a partial file; no stuck lock`);
 }
 
 // ---- 9. Which agents get which tools. ----

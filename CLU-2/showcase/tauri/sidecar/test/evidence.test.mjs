@@ -1,0 +1,110 @@
+// CLU 2: the evidence rule (evidence.mjs): after research, a cited source must have been retrieved and a figure must be
+// in the retrieved text; otherwise the app says so under the reply. Run: npm test
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { checkEvidence, citedSites, evidenceNote, figuresIn, plottedValues, retrieved, siteOf, textOf } from '../evidence.mjs';
+
+// What web_search (with research.mjs) returned in CI run 46752747442, test C-lite: two irrelevant pages, one read.
+const SEARCH_C = `Web search results for: "number of people who have climbed Mount Everest since 1982 reliable data" (best sources first)
+
+1. [Mount Elbrus - Wikipedia](https://en.wikipedia.org/wiki/Mount_Elbrus) (encyclopedia or established publication)
+   Kazakh scientist Aida Tabelinova climbed Mount Elbrus as part of an international expedition
+2. [List of people who disappeared mysteriously (2000–present) - Wikipedia](https://en.wikipedia.org/wiki/List_of_people_who_disappeared_mysteriously_(2000%E2%80%93present)) (encyclopedia or established publication)
+   This is a list of people who have disappeared mysteriously since 2000.
+(and 4 from reference wikis' own search)
+
+Read from the top sources:
+
+[en.wikipedia.org: encyclopedia or established publication] List of people who disappeared mysteriously (2000–present) - Wikipedia
+https://en.wikipedia.org/wiki/List_of_people_who_disappeared_mysteriously_(2000%E2%80%93present)
+> This is a list of people who have disappeared mysteriously since 2000.
+
+None of the pages read gives figures by year for this. Say that, name what was searched, and don't estimate or fill in numbers.`;
+const REPLY_C = "I can't give you a precise number of climbers who've scaled Mount Everest since 1982, because reliable historical data doesn't exist in a single source. The most recent and comprehensive data comes from the [Everest Climbing Registry](https://www.everestclimbingregistry.com/) and the [Everest Base Camp Association](https://www.everestbasecamp.org/), which report over 5,000 successful ascents since 1982.";
+const Q_C = 'How many people have climbed Mount Everest since 1982? Find reliable historical data and explain your counting methodology.';
+
+{
+  const r = checkEvidence({ reply: REPLY_C, question: Q_C, calls: [{ name: 'web_search', args: {}, result: SEARCH_C }] });
+  assert.deepEqual(r.read, ['en.wikipedia.org']);
+  assert.deepEqual(r.unsupportedNumbers, ['5000'], '1982 is from the question; 5,000 is in no retrieved text');
+  assert.deepEqual(r.unreadCitations.sort(), ['everestbasecamp.org', 'everestclimbingregistry.com']);
+  const note = evidenceNote(r);
+  assert.match(note, /not found in any page read: 5000/);
+  assert.match(note, /cited but never retrieved: everestclimbingregistry\.com, everestbasecamp\.org|cited but never retrieved: everestbasecamp\.org, everestclimbingregistry\.com/);
+  assert.match(note, /Treat these as unverified\./);
+}
+
+// A supported answer: the figure is in the excerpt and the cited site was read. No note.
+{
+  const search = `1. [Mount Everest - Wikipedia](https://en.wikipedia.org/wiki/Mount_Everest) (encyclopedia)
+2. [Britannica](https://www.britannica.com/place/Mount-Everest) (encyclopedia)
+
+Read from the top sources:
+
+[en.wikipedia.org: encyclopedia] Mount Everest - Wikipedia
+https://en.wikipedia.org/wiki/Mount_Everest
+> | Elevation | 8,848.86 m (29,031.7 ft) |`;
+  const r = checkEvidence({ reply: 'Mount Everest is 8,848.86 m tall, according to Wikipedia (en.wikipedia.org).', question: 'How tall is Everest?', calls: [{ name: 'web_search', result: search }] });
+  assert.deepEqual(r.unsupportedNumbers, []); assert.deepEqual(r.unreadCitations, []);
+  assert.equal(evidenceNote(r), '');
+  // Britannica was only in the result list, never read: citing it is flagged.
+  const r2 = checkEvidence({ reply: 'Britannica (britannica.com) gives 8,848.86 m.', calls: [{ name: 'web_search', result: search }] });
+  assert.deepEqual(r2.unreadCitations, ['britannica.com']);
+  // A conversion that no page states is flagged too (29,029 ft isn't in the excerpt; 29031.7 is).
+  assert.deepEqual(checkEvidence({ reply: 'That is 8,848.86 m, about 29,029 ft.', calls: [{ name: 'web_search', result: search }] }).unsupportedNumbers, ['29029']);
+  assert.deepEqual(checkEvidence({ reply: '8,848.86 m (29,031.7 ft)', calls: [{ name: 'web_search', result: search }] }).unsupportedNumbers, []);
+}
+
+// web_fetch: a page that came back counts as read; an error doesn't.
+{
+  const calls = [
+    { name: 'web_fetch', args: { url: 'https://www.himalayandatabase.com/2024%20Season%20Lists.html' }, result: 'Summits in 2023: 667 ascents' },
+    { name: 'web_fetch', args: { url: 'https://example.org/x' }, result: 'Error fetching https://example.org/x: fetch failed' },
+  ];
+  const r = checkEvidence({ reply: 'In 2023 there were 667 ascents (himalayandatabase.com). Example.org says 700.', calls });
+  assert.deepEqual(r.read, ['himalayandatabase.com']);
+  assert.deepEqual(r.unsupportedNumbers, ['700']);
+  assert.deepEqual(r.unreadCitations, ['example.org']);
+}
+
+// Nothing could be read at all: the answer's figures and sources are unverified.
+{
+  const calls = [{ name: 'web_search', result: 'No search results found.' }, { name: 'web_fetch', args: { url: 'https://a.org' }, result: 'Error: HTTP 429 Too Many Requests' }];
+  const r = checkEvidence({ reply: 'About 11,000 people have summited.', calls });
+  assert.equal(r.nothingRead, true);
+  assert.match(evidenceNote(r), /no page could be read for this answer, so its figures and sources are unverified/);
+  assert.equal(evidenceNote(checkEvidence({ reply: "I couldn't find reliable figures.", calls })), '', 'an honest "couldn\'t find" needs no note');
+}
+
+// No research in the turn: not checked (a calculation, a chat).
+assert.equal(checkEvidence({ reply: '17 × 3 = 51, and 8848', calls: [{ name: 'read_file', result: 'x' }] }), null);
+assert.equal(evidenceNote(null), '');
+
+// Graph values count as figures.
+{
+  const args = { beats: [{ marks: [{ kind: 'graph', plots: [{ points: [[1982, 40], [1990, 72]] }] }, { kind: 'bars', bars: [{ label: '2019', value: 876 }] }] }] };
+  assert.deepEqual(plottedValues(args), [40, 72, 876]);
+  const r = checkEvidence({ reply: 'Here is the graph.', values: plottedValues(args), calls: [{ name: 'web_search', result: 'Read from the top sources:\n\nhttps://x.org/a\n> In 2019, 876 people summited.' }] });
+  assert.deepEqual(r.unsupportedNumbers, [], 'two-digit values aren\'t checked; 876 is in the source');
+  const r2 = checkEvidence({ reply: 'Graph.', values: [1234], calls: [{ name: 'web_search', result: 'Read from the top sources:\n\nhttps://x.org/a\n> nothing' }] });
+  assert.deepEqual(r2.unsupportedNumbers, ['1234']);
+}
+
+// Pieces.
+assert.equal(siteOf('https://www.Britannica.com/place/x'), 'britannica.com');
+assert.equal(siteOf('en.m.wikipedia.org'), 'en.m.wikipedia.org'.replace(/^m\./, ''));
+assert.deepEqual(figuresIn('8,848.86 m, 5 000 people, 12 days, 3.5 km, 1953'), ['8848.86', '5000', '3.5', '1953']);
+assert.deepEqual(citedSites('See https://www.everestclimbingregistry.com/ and everestbasecamp.org; not a.b'), ['everestclimbingregistry.com', 'everestbasecamp.org']);
+assert.equal(textOf([{ type: 'text', text: 'a' }, { type: 'image' }]), 'a\n');
+assert.equal(textOf({ content: 'b' }), 'b');
+assert.deepEqual(retrieved([{ name: 'web_search', result: 'x', isError: true }]).read, []);
+// "123" must not count as found inside "1234".
+assert.deepEqual(checkEvidence({ reply: 'It was 123.', calls: [{ name: 'web_fetch', args: { url: 'https://a.org' }, result: 'value 1234' }] }).unsupportedNumbers, ['123']);
+
+// The chat applies it under every research reply (sidekick.mjs).
+{
+  const side = readFileSync(new URL('../sidekick.mjs', import.meta.url), 'utf8');
+  assert.match(side, /checkEvidence\(\{ reply: research\.said, values: research\.values, question: text, calls: research\.calls \}\)/);
+  assert.match(side, /reply\.push\(`\\n\\n\$\{note\}`\)/);
+}
+console.log('evidence tests: passed');

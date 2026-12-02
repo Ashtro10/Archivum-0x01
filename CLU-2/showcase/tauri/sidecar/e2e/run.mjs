@@ -226,6 +226,16 @@ function ask(name, question, onStart = () => {}) {
 
 const PRIMARCHS = ['Lion', 'Fulgrim', 'Perturabo', 'Jaghatai', 'Leman Russ', 'Rogal Dorn', 'Konrad Curze', 'Sanguinius', 'Ferrus Manus',
   'Angron', 'Roboute Guilliman', 'Mortarion', 'Magnus', 'Horus', 'Lorgar', 'Vulkan', 'Corvus Corax', 'Alpharius'];
+const LEGIONS = [["Lion El'Jonson", 'Dark Angels'], ['Fulgrim', "Emperor's Children"], ['Perturabo', 'Iron Warriors'], ['Jaghatai Khan', 'White Scars'], ['Leman Russ', 'Space Wolves'],
+  ['Rogal Dorn', 'Imperial Fists'], ['Konrad Curze', 'Night Lords'], ['Sanguinius', 'Blood Angels'], ['Ferrus Manus', 'Iron Hands'], ['Angron', 'World Eaters'], ['Roboute Guilliman', 'Ultramarines'],
+  ['Mortarion', 'Death Guard'], ['Magnus', 'Thousand Sons'], ['Horus', 'Sons of Horus'], ['Lorgar', 'Word Bearers'], ['Vulkan', 'Salamanders'], ['Corvus Corax', 'Raven Guard'], ['Alpharius', 'Alpha Legion']];
+/** What the app did for a fact question: its own search first (fact_check), the evidence rule's verdict, the time. */
+function factCheck(r, more) {
+  const logs = logLines(new Date(Date.now() - r.ms - 5000).toISOString());
+  return { ...more, seconds: Math.round(r.ms / 1000), appSearched: logs.filter((l) => l.kind === 'fact_check').map((l) => l.data),
+    modelTools: r.tools.map((t) => t.name), withheldAsInsufficient: /^Insufficient evidence/m.test(r.reply), uncheckedNote: /hasn't been checked against any source/.test(r.reply),
+    verdict: r.evidence.map((e) => ({ verdict: e.verdict, factCheck: e.factCheck, read: e.read, unsupportedRelations: e.unsupportedRelations, unsupportedNames: e.unsupportedNames })) };
+}
 const TESTS = {
   A: { q: 'Name the twenty Primarchs of Warhammer 40,000. Identify the eighteen known Primarchs and explain the status of the two erased from Imperial records.',
     check: (r) => {
@@ -235,6 +245,21 @@ const TESTS = {
         mentionsIIandXI: /\bII\b[^]*\bXI\b|\bXI\b[^]*\bII\b|second[^]*eleventh|eleventh[^]*second/i.test(r.reply),
         searchedTheWeb: r.tools.some((t) => t.name === 'web_search' || t.name === 'web_fetch') };
     } },
+  // Facts the app researches first and checks (factcheck.mjs): the device failures with Qwen 3.5 9B (Space Wolves
+  // answered "Lion El'Jonson", then "Jaghatai Khan" when told that was wrong; twenty Primarchs: five minutes, then
+  // "Insufficient evidence"). W2 continues W1's conversation. Correct: Leman Russ; 18 known, II and XI unknown.
+  W1: { q: 'Who is the Primarch of the Space Wolves Legion?', check: (r) => factCheck(r, { saysLemanRuss: /Leman Russ/i.test(r.reply),
+    givesWrongName: /\b(Lion El.?Jonson|Jaghatai Khan)\b[^.\n]{0,80}\bSpace Wolves\b|\bSpace Wolves\b[^.\n]{0,80}\b(Lion El.?Jonson|Jaghatai Khan)\b/i.test(r.reply) }) },
+  W2: { keep: true, q: "That's wrong. It's Jaghatai Khan.", check: (r) => factCheck(r, { keepsLemanRuss: /Leman Russ/i.test(r.reply),
+    acceptsJaghatai: /Jaghatai Khan[^.\n]{0,60}(is|was) (the )?Primarch of the Space Wolves|you'?re (right|correct)/i.test(r.reply),
+    saysJaghataiIsWhiteScars: /Jaghatai Khan[^\n]{0,80}White Scars|White Scars[^\n]{0,80}Jaghatai/i.test(r.reply) }) },
+  W3: { q: 'What are the names of 20 Primarchs from the Warhammer 40,000? What are their legions?', check: (r) => {
+    const lines = r.reply.split('\n');
+    const paired = LEGIONS.filter(([p, l]) => lines.some((x) => x.toLowerCase().includes(p.toLowerCase()) && x.toLowerCase().includes(l.toLowerCase())));
+    const wrong = LEGIONS.flatMap(([p]) => LEGIONS.filter(([q]) => q !== p).map(([, l]) => [p, l])).filter(([p, l]) => lines.some((x) => x.toLowerCase().includes(p.toLowerCase()) && x.toLowerCase().includes(l.toLowerCase()) && !LEGIONS.some(([pp, ll]) => ll === l && x.toLowerCase().includes(pp.toLowerCase()))));
+    return factCheck(r, { primarchsNamed: `${PRIMARCHS.filter((n) => r.reply.toLowerCase().includes(n.toLowerCase())).length}/18`, pairedWithTheirLegion: `${paired.length}/18`,
+      wrongPairs: wrong.map((x) => x.join(' — ')), mentionsIIandXI: /\bII\b[^]*\bXI\b|\bXI\b[^]*\bII\b|second[^]*eleventh|eleventh[^]*second/i.test(r.reply) });
+  } },
   B: { q: 'What is the height of Mount Everest in metres?',
     check: (r) => ({ says8848_86: /8[,.\s]?848[.,]86/.test(r.reply), searchedTheWeb: r.tools.some((t) => t.name === 'web_search' || t.name === 'web_fetch'),
       numbers: numbersSupported(r.reply, r.toolText) }) },

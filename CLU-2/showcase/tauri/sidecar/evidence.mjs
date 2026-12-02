@@ -26,7 +26,7 @@ export function textOf(res) {
   if (Array.isArray(c)) return c.map((p) => (typeof p === 'string' ? p : p?.type === 'text' ? p.text ?? '' : '')).join('\n');
   return JSON.stringify(res);
 }
-const failed = (text) => /^\s*(Error|Blocked for safety|Failed to fetch|No search results)/i.test(String(text ?? ''));
+const failed = (text) => /^\s*(Error|Blocked for safety|Failed to fetch|No search results|Not searched)/i.test(String(text ?? ''));
 
 /**
  * What a turn retrieved, from its research tool calls ([{ name, args, result, isError }]):
@@ -85,7 +85,9 @@ export function namesIn(text, question = '') {
   // Links and their labels name sources, which the citation check covers.
   const plain = String(text ?? '').replace(/\[([^\]]*)\]\([^)]*\)/g, ' ').replace(/https?:\/\/\S+/g, ' ');
   const asked = new Set(squash(question).split(/[^\p{L}']+/u).filter(Boolean).flatMap((w) => [w, w.replace(/s$/, '')]));
-  const plainWord = (w) => COMMON.has(squash(w)) || asked.has(squash(w)) || asked.has(squash(w).replace(/s$/, ''));
+  // Contractions ("You're", "It's", "Don't") start sentences; they name nothing.
+  const plainWord = (w) => COMMON.has(squash(w)) || /^\p{L}+'(re|m|ve|ll|d|t)$/u.test(squash(w)) || COMMON.has(squash(w).replace(/'s$/, '')) || /n't$/.test(squash(w))
+    || asked.has(squash(w)) || asked.has(squash(w).replace(/s$/, ''));
   const out = new Set();
   for (const m of plain.matchAll(/(?<![\p{L}'’])\p{Lu}[\p{Ll}'’]+(?:[ \-]\p{Lu}[\p{L}'’]+){0,3}/gu)) {
     const words = m[0].split(/[ \-]/);
@@ -123,8 +125,71 @@ export function checkEvidence({ reply = '', values = [], question = '', calls = 
   };
   const unsupportedNames = names.filter((n) => !found(n));
   const supported = [...names.filter((n) => !unsupportedNames.includes(n)), ...figures.filter((f) => !unsupportedNumbers.includes(f))];
+  const rel = checkRelations(reply, question, got.text);
   return { read: got.read, figures, unsupportedNumbers, unreadCitations, names, unsupportedNames, supported, declines: DECLINES.test(reply),
-    nothingRead: got.read.length === 0 && !got.text, researched };
+    nothingRead: got.read.length === 0 && !got.text, researched, relations: rel.checked, unsupportedRelations: rel.failed,
+    searches: (calls ?? []).filter((c) => c?.name === 'web_search').map((c) => String(c.args?.query ?? '')).filter(Boolean) };
+}
+
+// Relations: a name being somewhere in the pages isn't enough. "Lion El'Jonson is the Primarch of the Space Wolves" names
+// two things every page about the Primarchs mentions; what it claims is that they go together. So the names an answer
+// pairs must be together in the pages too: in one sentence or line (or the next one), not just anywhere.
+//   - The direct answer: the question's own subject ("Space Wolves", from "Who is the Primarch of the Space Wolves
+//     Legion?") with each name the answer gives for it, in the sentence that answers it (or the first one).
+//   - Rows of a list or table ("Fulgrim – Emperor's Children"): the row's first name with the other names in it.
+// Narrative sentences beyond those are left to the name check above.
+const variantsOf = (name) => {
+  const q = squash(name).replace(/'s$/, ''), w = q.split(' ');
+  return w.length > 2 ? [q, w.slice(0, -1).join(' ')] : [q];
+};
+/** Sentences and lines of the retrieved text, each with the one after it (a fact can run over a sentence break). */
+export function windowsOf(text) {
+  // Within a paragraph, a sentence and the next; never across lines (a table's rows are each their own claim).
+  return String(text ?? '').split(/\n+/).flatMap((line) => {
+    const parts = line.split(/(?<=[.!?])\s+(?=[\p{Lu}\d(])/u).map(squash).filter(Boolean);
+    return parts.map((p, i) => (parts[i + 1] ? `${p} ${parts[i + 1]}` : p));
+  });
+}
+const inWindow = (w, name) => variantsOf(name).some((v) => new RegExp(`(^|[^\\p{L}])${v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}([^\\p{L}]|$)`, 'u').test(w));
+const together = (windows, a, b) => windows.some((w) => inWindow(w, a) && inWindow(w, b));
+const LIST_ROW = /^\s*(?:[-*•|]|\d{1,2}[.)]|[IVXL]{1,5}[.):]?\s)/;
+/** The answer's claims that pair names, checked against the retrieved text: { checked, failed: ['A — B', …] }. */
+export function checkRelations(reply, question, retrievedText) {
+  const windows = windowsOf(retrievedText);
+  if (!windows.length || !String(reply ?? '').trim()) return { checked: 0, failed: [] };
+  const asked = new Set(squash(question).split(/[^\p{L}']+/u).filter(Boolean).flatMap((w) => [w, w.replace(/s$/, '')]));
+  // A single word the question itself uses ("Primarch") is the topic, not a claim; the question's longer names are its subject.
+  const claimNames = (t) => namesIn(t, '').filter((n) => n.includes(' ') || !(asked.has(squash(n)) || asked.has(squash(n).replace(/s$/, ''))));
+  const subjects = namesIn(question, '').filter((n) => n.includes(' '));
+  const isSubject = (n) => subjects.some((s) => variantsOf(s).some((v) => variantsOf(n).some((x) => x === v || x.includes(v) || v.includes(x))));
+  const units = String(reply).replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').split(/\n+|(?<=[.!?])\s+(?=[\p{Lu}\d*(])/u).map((u) => u.trim()).filter(Boolean);
+  const failed = [];
+  let checked = 0;
+  units.forEach((u, i) => {
+    const names = claimNames(u.replace(/^\s*\|?\s*[IVXL]{1,5}\s*[|.):]/, ''));
+    if (!names.length) return;
+    const own = names.filter((n) => !isSubject(n));
+    // The direct answer: the sentence that names the subject, or the first sentence when the answer doesn't repeat it.
+    if (subjects.length && own.length && (names.some(isSubject) || i === 0) && !LIST_ROW.test(u)) {
+      for (const s of subjects) {
+        checked++;
+        const missing = own.filter((n) => !together(windows, s, n));
+        if (missing.length) failed.push(...missing.map((n) => `${n} — ${s}`));
+      }
+      return;
+    }
+    // A row of a list or table: its first name with each other name in it that's longer than one word; single words
+    // (Traitor, Loyal) are attributes, half of them enough.
+    if (names.length >= 2 && (LIST_ROW.test(u) || /\s[–—-]\s|\(|:/.test(u))) {
+      const [anchor, ...rest] = names;
+      const multi = rest.filter((n) => n.includes(' ')), single = rest.filter((n) => !n.includes(' '));
+      checked++;
+      const missing = multi.filter((n) => !together(windows, anchor, n));
+      const singleOk = single.filter((n) => together(windows, anchor, n)).length;
+      if (missing.length || (single.length && !multi.length && singleOk * 2 < single.length)) failed.push(...(missing.length ? missing : single).map((n) => `${anchor} — ${n}`));
+    }
+  });
+  return { checked, failed: [...new Set(failed)] };
 }
 
 /** Whether a research answer fails verification: an unsupported figure, a citation never retrieved, or names not in
@@ -135,15 +200,22 @@ export function insufficient(r) {
   if (r.unsupportedNumbers.length || r.unreadCitations.length) return true;
   if (r.declines) return false;
   if (r.nothingRead) return r.names.length > 0;
+  // Names paired wrongly ("Lion El'Jonson — Space Wolves"): a short answer with one is wrong; a list fails when a quarter
+  // of its rows do (fewer are named in a note under it).
+  const bad = r.unsupportedRelations?.length ?? 0;
+  if (bad && (r.relations <= 2 || bad / r.relations >= 0.25)) return true;
   return r.unsupportedNames.length >= 2 && r.unsupportedNames.length / Math.max(1, r.names.length) >= 0.25;
 }
 /** What the app shows instead of a research answer that failed verification: the answer is not given as fact. */
 export function insufficientText(r) {
   const lines = [`Insufficient evidence. I checked this answer against what I actually retrieved${r.read.length ? ` (${list(r.read)})` : ' (nothing could be read)'} and it isn't supported, so I'm not giving it.`];
   const missing = [...r.unsupportedNames, ...r.unsupportedNumbers];
+  if (r.unsupportedRelations?.length) lines.push(`- Not stated together in any page read: ${list(r.unsupportedRelations, 8)}.`);
   if (missing.length) lines.push(`- Not found in any page read: ${list(missing, 12)}.`);
   if (r.unreadCitations.length) lines.push(`- Cited, but never retrieved: ${list(r.unreadCitations)}.`);
   if (r.supported.length) lines.push(`- What the pages do support: ${list(r.supported)}.`);
+  if (r.searches?.length) lines.push(`- Searched for: ${list(r.searches.map((q) => `"${q}"`), 5)}.`);
+  if (!r.read.length) lines.push('- No page could be read: the searches gave only titles and snippets.');
   lines.push('Ask me to search again, or point me to a source to read.');
   return lines.join('\n');
 }
@@ -155,6 +227,7 @@ export function evidenceNote(r) {
   if (!r.researched) return `Note from CLU 2: no page was read for this answer, so the sources it names (${list(r.unreadCitations)}) weren't checked and its figures are unverified.`;
   if (r.nothingRead && (r.figures.length || r.unreadCitations.length)) return 'Note from CLU 2: no page could be read for this answer, so its figures and sources are unverified.';
   if (r.unsupportedNumbers.length) parts.push(`not found in any page read: ${list(r.unsupportedNumbers)}`);
+  if (r.unsupportedRelations?.length) parts.push(`not stated together in any page read: ${list(r.unsupportedRelations)}`);
   if (r.unreadCitations.length) parts.push(`cited but never retrieved: ${list(r.unreadCitations)}`);
   return parts.length ? `Note from CLU 2, checked against the pages read for this answer: ${parts.join('; ')}. Treat these as unverified.` : '';
 }

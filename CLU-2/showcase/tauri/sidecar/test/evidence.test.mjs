@@ -170,7 +170,7 @@ Sources: [Warhammer Guild](https://warhammerguild.com/lore/all-primarchs/) and [
 {
   const side = readFileSync(new URL('../sidekick.mjs', import.meta.url), 'utf8');
   assert.match(side, /if \(research\.holding\) \{ research\.held \+= t; continue; \}/);
-  assert.match(side, /const fails = research\.holding && !!answer && insufficient\(ev\);/);
+  assert.match(side, /const fails = research\.holding && !!answer && !unchecked && insufficient\(ev\);/);
   assert.match(side, /research\.holding \? \(fails \? insufficientText\(ev\) : `\$\{answer\}/);
 }
 console.log('evidence tests: passed');

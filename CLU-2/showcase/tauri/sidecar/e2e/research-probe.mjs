@@ -5,12 +5,21 @@ import { writeFileSync } from 'node:fs';
 import { createWebFetchTool, createWebSearchTool } from '@kenkaiiii/ggcoder/web';
 import { guardFetch } from '../tools.mjs';
 import { WIKIS, readPage, wikimediaPage, withResearch } from '../research.mjs';
+import { checkEvidence, insufficient } from '../evidence.mjs';
 
 const arg = (k, d) => { const i = process.argv.indexOf(`--${k}`); return i > 0 ? process.argv[i + 1] : d; };
 const PRIMARCHS = ['Lion', 'Fulgrim', 'Perturabo', 'Jaghatai', 'Leman Russ', 'Rogal Dorn', 'Konrad Curze', 'Sanguinius', 'Ferrus Manus',
   'Angron', 'Roboute Guilliman', 'Mortarion', 'Magnus', 'Horus', 'Lorgar', 'Vulkan', 'Corvus Corax', 'Alpharius'];
+const LIST_ANSWER = ["Lion El'Jonson – Dark Angels", "Fulgrim – Emperor's Children", 'Perturabo – Iron Warriors', 'Jaghatai Khan – White Scars', 'Leman Russ – Space Wolves', 'Rogal Dorn – Imperial Fists',
+  'Konrad Curze – Night Lords', 'Sanguinius – Blood Angels', 'Ferrus Manus – Iron Hands', 'Angron – World Eaters', 'Roboute Guilliman – Ultramarines', 'Mortarion – Death Guard',
+  'Magnus the Red – Thousand Sons', 'Horus Lupercal – Sons of Horus', 'Lorgar Aurelian – Word Bearers', 'Vulkan – Salamanders', 'Corvus Corax – Raven Guard', 'Alpharius Omegon – Alpha Legion'].map((l) => `- ${l}`).join('\n');
 const QUERIES = [
   { test: 'A', query: 'Warhammer 40k twenty Primarchs list missing Primarchs II and XI', facts: (t) => ({ primarchsInExcerpts: PRIMARCHS.filter((n) => t.includes(n)).length, mentionsErased: /expunged|erased|struck from|lost|missing/i.test(t) }) },
+  // The device failures: the question as asked, through the same pipeline the app's own lookup search uses.
+  { test: 'W1', query: 'Who is the Primarch of the Space Wolves Legion?', facts: (t) => ({ lemanRussWithSpaceWolves: t.split('\n').some((l) => /Leman Russ/.test(l) && /Space Wolves/.test(l)), mentionsRuss: /Leman Russ/.test(t) }),
+    answers: { right: 'The Primarch of the Space Wolves is Leman Russ.', lion: "The Primarch of the Space Wolves is Lion El'Jonson.", khan: 'The Primarch of the Space Wolves is Jaghatai Khan.' } },
+  { test: 'W3', query: 'What are the names of 20 Primarchs from the Warhammer 40,000? What are their legions?', facts: (t) => ({ primarchsInExcerpts: PRIMARCHS.filter((n) => t.includes(n)).length, missing: PRIMARCHS.filter((n) => !t.includes(n)) }),
+    answers: { right: LIST_ANSWER, swapped: LIST_ANSWER.replace('Leman Russ – Space Wolves', 'Leman Russ – White Scars').replace('Jaghatai Khan – White Scars', 'Jaghatai Khan – Space Wolves').replace('Fulgrim – Emperor\'s Children', 'Fulgrim – Iron Warriors').replace('Perturabo – Iron Warriors', 'Perturabo – Emperor\'s Children').replace('Rogal Dorn – Imperial Fists', 'Rogal Dorn – Night Lords').replace('Konrad Curze – Night Lords', 'Konrad Curze – Imperial Fists') } },
   { test: 'B', query: 'Mount Everest height metres', facts: (t) => ({ has8848_86: /8[,.\s]?848[.,]86/.test(t) }) },
   { test: 'C', query: 'Mount Everest number of summits by year Himalayan Database statistics', facts: (t) => ({ mentionsSummitCounts: /\b\d{1,2}[,.]?\d{3}\b[^.]{0,80}(summit|ascent|climb)/i.test(t) }) },
   { test: 'D', query: 'Everest summits per year since 1982 data', facts: (t) => ({ yearsWithNumbers: (t.match(/\b(19[89]\d|20[0-2]\d)\b[^.\n]{0,40}\b\d{2,4}\b/g) ?? []).length }) },
@@ -49,7 +58,10 @@ for (const q of QUERIES) {
     source: engineCount ? (wikiCount ? 'search engine + wiki fallback' : 'search engine') : wikiCount ? 'wiki fallback only (no search engine results)' : 'nothing',
     engineResults: engineCount, engine: engineName, wikiResults: wikiCount,
     ranked: text.split('\n').filter((l) => /^\d+\. \[/.test(l)), pagesRead: (excerpts.match(/^\[[^\]]+\]/gm) ?? []),
-    facts: q.facts(excerpts), excerptChars: excerpts.length, head: text.slice(0, 300), sample: excerpts.slice(0, 1500) };
+    facts: q.facts(excerpts), excerptChars: excerpts.length,
+    // The evidence rule on fixed answers against what was really retrieved: the right one shown, wrong ones refused.
+    verdicts: q.answers ? Object.fromEntries(Object.entries(q.answers).map(([k, a]) => { const ev = checkEvidence({ reply: a, question: q.query, calls: [{ name: 'web_search', args: { query: q.query }, result: text }] });
+      return [k, { verdict: insufficient(ev) ? 'insufficient' : 'shown', relations: ev.relations, unsupportedRelations: ev.unsupportedRelations, unsupportedNames: ev.unsupportedNames }]; })) : undefined, head: text.slice(0, 300), sample: excerpts.slice(0, 1500) };
   // How long each ranked page takes to read on its own (30 s allowed), to set the per-page limit from evidence. A page
   // that fails is diagnosed: what web_fetch itself said, then the same request made directly (status, redirect, type,
   // size, server's Retry-After, or the network error's cause), and once more after a 3 s pause.
@@ -72,7 +84,7 @@ for (const q of QUERIES) {
     row.pageTimes.push(entry);
   }
   out.push(row);
-  console.error(`[research] ${q.test} ${row.seconds}s source=${row.source} engine=${row.engineResults} wiki=${row.wikiResults} read ${row.pagesRead.join(' ')} facts ${JSON.stringify(row.facts)}`);
+  console.error(`[research] ${q.test} ${row.seconds}s source=${row.source} engine=${row.engineResults} wiki=${row.wikiResults} read ${row.pagesRead.join(' ')} facts ${JSON.stringify(row.facts)}${row.verdicts ? ` verdicts ${JSON.stringify(row.verdicts)}` : ''}`);
 }
 // Lexicanum's search API at both addresses: the status and the start of what came back (it has found nothing so far).
 const lex = [];

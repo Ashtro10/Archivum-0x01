@@ -67,7 +67,8 @@ import { deleteSkill, listSkills, readSkill, saveSkill, skillIndex } from './ski
 import { getJob, jobBrief, jobsText, listJobs, markRun, nextJobDue, removeJob, takeDueJobs, updateJob } from './jobs.mjs';
 import { lookLine, lookSeen } from './looknote.mjs';
 import { leanTools } from './lean.mjs';
-import { checkEvidence, evidenceNote, insufficient, insufficientText, isResearchTool, plottedValues } from './evidence.mjs';
+import { checkEvidence, evidenceNote, insufficient, insufficientText, isResearchTool, plottedValues, retrieved, textOf } from './evidence.mjs';
+import { checkPlan, sourcesNote, uncheckedNote } from './factcheck.mjs';
 import { createSlots, gatedFetch } from './localslot.mjs';
 import { DEFAULT_GLM_ENDPOINT, DEFAULT_ONLINE_MODEL, GLM, GLM_CHOICES, WHY, createGlmHealth, decide, probeGlm, statusLabel } from './brainroute.mjs';
 import { createUsageLog } from './usage.mjs';
@@ -225,6 +226,8 @@ let shellInfo = null; // resolves the shell's reply to it: screens, tray, panel,
 // and `defaultPick` holds the user's default. Only the default is ever saved.
 let routed = null, defaultPick = null;
 let turnWords = ''; // what they said this turn, verbatim: attached to every handoff (route, agents)
+// CLU 2: the last lookup asked in this conversation (factcheck.mjs): "that's wrong" right after it checks it again.
+let lastLookup = '';
 const savedConfig = () => ({ ...config, ...userDefault(config, routed, defaultPick) });
 const saveConfig = () => writeJson(CONFIG_PATH, savedConfig(), { backup: true });
 
@@ -1364,6 +1367,7 @@ function freshSession(why) {
   const old = session;
   session = newSession(config.provider, config.model); liveBlocks.clear(); agent = null; pendingFold = null; lastInput = null; quizDone = null; lastRequest = null; pruneSessions();
   forgetSeen(); // edit_file: files read in the old conversation have to be read again
+  lastLookup = ''; // a new conversation: "that's wrong" has nothing to correct
   return why && old?.messages.length ? memoryPass(old, why) : Promise.resolve([]);
 }
 
@@ -1448,6 +1452,33 @@ async function pruneUsage() {
   } catch {}
 }
 let lastReply = '', lastFailed = false;
+/**
+ * CLU 2: a lookup is researched by the app before the model answers (factcheck.mjs), with the same web_search the model
+ * has (research.mjs: ranked sources, pages read). What it finds goes to the model with the message, and into this
+ * request's research record, so the answer is held and checked against it (evidence.mjs). Returns the note for the model.
+ */
+async function researchFirst(plan, research, signal, turn) {
+  const search = tools.find((t) => t.name === 'web_search');
+  if (!search) return '';
+  const id = `factcheck-${turn}`, t0 = Date.now();
+  ui({ kind: 'agent', e: { type: 'tool', id, anim: anim('web_search', {}) } });
+  if (activity.start(id, 'web_search', { query: plan.query })) panel();
+  let result = '', failed = '';
+  try {
+    result = textOf(await search.execute({ query: plan.query, max_results: 6 }, { signal: AbortSignal.any([signal, AbortSignal.timeout(45_000)]), toolCallId: id }));
+    if (!retrieved([{ name: 'web_search', result }]).text) failed = /^\s*No search results/i.test(result) ? 'no search engine returned results' : 'the search returned nothing usable';
+  } catch (e) {
+    if (signal.aborted) throw e;
+    failed = e?.name === 'TimeoutError' ? 'the search took too long' : `the search failed: ${String(e?.message ?? e).slice(0, 120)}`;
+  }
+  ui({ kind: 'agent', e: { type: 'tool_end', id, isError: !!failed } });
+  activity.end(id, !!failed); panel();
+  research.holding = true; research.plan = plan;
+  if (failed) research.unchecked = failed;
+  else research.calls.push({ name: 'web_search', args: { query: plan.query }, result, isError: false, byApp: true });
+  logLine('fact_check', { turn, correction: plan.correction, ms: Date.now() - t0, read: failed ? [] : retrieved(research.calls).read, failed: failed || null });
+  return sourcesNote(plan, failed ? { failed } : { result });
+}
 // The agent for the next request, made or rebuilt if needed: null when ready, else what to tell the user.
 async function readyAgent() {
   await resumed;
@@ -1711,7 +1742,11 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     const nudge = !agentish && !intro && !news && !handoff ? delegateNote(text, crewNow(), config.delegate) : '';
     const toAgent = agentish ? `${stamped}\n(They asked for an agent: call send_agent.)` : nudge ? `${stamped}\n${nudge}` : stamped;
     const asked = handoff ? `${toAgent}\n${handoffNote({ userName, assistant: lookName(), reason: handoff.reason, from: handoff.from, kind: handoff.kind, words: turnWords, untilText: handoff.untilText, because: handoff.because, fix: handoff.fix, told: !!covering })}` : toAgent;
-    const sent = brief ? `${asked}\n(${brief.note})` : asked;
+    // CLU 2: a lookup of a fact, or "that's wrong" after one, is researched first and its answer checked (factcheck.mjs).
+    const plan = !agentish && !intro && !news && !image && !handoff && turnWords ? checkPlan(turnWords, lastLookup) : null;
+    lastLookup = plan ? plan.query : '';
+    const factNote = plan ? await researchFirst(plan, research, controller.signal, turn) : '';
+    const sent = `${brief ? `${asked}\n(${brief.note})` : asked}${factNote ? `\n${factNote}` : ''}`;
     // An area snap rides along as an image in the same message.
     const content = image ? [{ type: 'text', text: `${sent}\n(Attached: the area of the screen I ${note ? 'marked' : 'selected'}.${note ? ` ${note}` : ''})` }, image] : sent;
     lastReply = ''; lastFailed = false; lastInput = null;
@@ -1820,11 +1855,16 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     // Without research, a reply that names sources gets a note that they weren't checked.
     {
       const answer = research.holding ? research.held.trim() : research.said;
-      const ev = checkEvidence({ reply: answer, values: research.values, question: text, calls: research.calls });
-      const fails = research.holding && !!answer && insufficient(ev);
-      const note = fails ? '' : evidenceNote(ev);
-      if (ev) logLine('evidence', { turn, read: ev.read, figures: ev.figures.length, unsupported: ev.unsupportedNumbers, unread: ev.unreadCitations, names: ev.names.length,
-        unsupportedNames: ev.unsupportedNames, nothingRead: ev.nothingRead, verdict: fails ? 'insufficient' : 'shown', noted: !!note });
+      // A lookup's answer is checked against its own question (for "that's wrong", the question it corrects).
+      const ev = checkEvidence({ reply: answer, values: research.values, question: research.plan?.question ?? text, calls: research.calls });
+      // The app's search for a lookup failed, and the model's own searches (if any) found nothing either: the answer is
+      // shown with a line saying it couldn't be checked, and why; never as if it had been.
+      const unchecked = research.unchecked && !retrieved(research.calls).text ? research.unchecked : '';
+      const fails = research.holding && !!answer && !unchecked && insufficient(ev);
+      const note = fails ? '' : unchecked && answer ? uncheckedNote(unchecked) : evidenceNote(ev);
+      if (ev || research.plan) logLine('evidence', { turn, read: ev?.read ?? [], figures: ev?.figures.length ?? 0, unsupported: ev?.unsupportedNumbers ?? [], unread: ev?.unreadCitations ?? [], names: ev?.names.length ?? 0,
+        unsupportedNames: ev?.unsupportedNames ?? [], relations: ev?.relations ?? 0, unsupportedRelations: ev?.unsupportedRelations ?? [], nothingRead: ev?.nothingRead ?? null,
+        factCheck: research.plan ? (research.plan.correction ? 'correction' : 'lookup') : null, unchecked: unchecked || null, verdict: fails ? 'insufficient' : 'shown', noted: !!note });
       if (!launched) {
         const shown = research.holding ? (fails ? insufficientText(ev) : `${answer}${note ? `\n\n${note}` : ''}`) : note ? `\n\n${note}` : '';
         if (shown) { reply.push(shown); lastReply = research.holding ? shown : lastReply + shown; }

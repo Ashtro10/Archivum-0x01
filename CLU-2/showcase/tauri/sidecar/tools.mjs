@@ -300,6 +300,17 @@ export function oneYesNoAtATime(ask) {
   };
 }
 
+export const SEARCHES_PER_REQUEST = 4;
+/** CLU 2: web_search, limited to `max` calls in one request (turnNow: the request's number). */
+export function searchCap(tool, turnNow, max = SEARCHES_PER_REQUEST) {
+  let at = null, n = 0;
+  return { ...tool, async execute(args, context) {
+    if (at !== turnNow()) { at = turnNow(); n = 0; }
+    if (++n > max) return `Not searched: this request has already searched ${max} times. Answer now from what those searches found, naming the sources, and say plainly what you couldn't find or confirm.`;
+    return tool.execute(args, context);
+  } };
+}
+
 export function createTools({ allowActions, ui, ask, openUrl, onCommitments, focus = null, firedReminders = () => [], showList, fmtWhen, commitmentsText, userName, onPlan = () => {}, speak = () => false, onHandoff = () => {}, watchClicks = () => {}, onInkGone = () => {}, askShell = async () => ({ ok: false, error: 'Roamies isn\'t running.' }), workdir = HOME, own = null, sideSearch = async () => null, pointScale = () => 'pixels', skipAllow = () => false, jobs = null, skills = null, saveAvatarPin = () => {}, editBackupDir = null, onToolStop = () => {} }) {
   const webFetch = createWebFetchTool(undefined, { guardUrl: guardFetch });
   // Relative paths (and run_command) start in workdir: ~/Roamies for the chat, its own folder for an agent.
@@ -1197,14 +1208,16 @@ A drawing stays until it's cleared, the window changes or the next one replaces 
     },
     // GG Coder's own web tools: search with a side search or keyless engines, pages as Markdown with offset to read on.
     // CLU 2: search results ranked by source and read (research.mjs), with the same fetch tool and its safety checks.
-    withResearch(createWebSearchTool(undefined, async (req) => {
+    // CLU 2: at most SEARCHES_PER_REQUEST searches in one request (the app's own lookup search counts): a small model
+    // otherwise searches again and again for minutes instead of answering from what it found.
+    searchCap(withResearch(createWebSearchTool(undefined, async (req) => {
       const side = sideSearchFor(await Promise.resolve().then(sideSearch).catch(() => null));
       return side ? side(req) : null;
-    }), webFetch, { guard: guardFetch, wikiApi: true }),
+    }), webFetch, { guard: guardFetch, wikiApi: true }), () => turn),
     // CLU 2: the model's own web_fetch reads Wikimedia pages through their API too (their robot policy refuses it otherwise).
     withWikimediaFetch(webFetch, { guard: guardFetch }),
     {
-      name: 'open', description: 'Open a website, a file or folder, or an app by name (e.g. "Safari", "https://skool.com", "~/Documents"). Links open in the default browser; set app to open one in a particular browser or app (e.g. app "Safari" when the user says "in Safari").',
+      name: 'open', description: 'Open a website, a file or folder, or an app by name (e.g. "Safari", "https://skool.com", "~/Documents"), for the user to see: it reads nothing (to read a web page\'s text, use web_fetch). Links open in the default browser; set app to open one in a particular browser or app (e.g. app "Safari" when the user says "in Safari").',
       parameters: z.object({ target: z.string(), app: z.string().optional() }),
       execute: async ({ target, app }) => {
         let t = String(target).trim();
@@ -1231,7 +1244,8 @@ A drawing stays until it's cleared, the window changes or the next one replaces 
         if (r.err && /Unable to find application/i.test(r.stderr)) throw new Error(`There's no app called "${inApp.length ? app : t}" on ${THIS_COMPUTER} (not installed, or it has another name). Don't look for it another way; tell ${userName} and carry on with the rest.`);
         if (r.err) throw new Error(r.stderr.trim() || `Couldn't open ${t}.`);
         if (lastShot) lastShot.used = true;
-        return `Opened ${t}${inApp.length ? ` in ${app}` : ''}.`;
+        // CLU 2: a small model used to open pages in the browser as if that read them, then searched again for minutes.
+        return `Opened ${t}${inApp.length ? ` in ${app}` : ''}.${/^https?:\/\//i.test(t) ? ' That only shows it on screen: none of its text was read. To read a page, use web_fetch.' : ''}`;
       },
     },
     {

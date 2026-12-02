@@ -10,6 +10,7 @@ export const READ_PAGES = 3;
 export const PAGE_MS = 8_000;
 export const READ_BUDGET_MS = 20_000;
 const PER_SOURCE_CHARS = 1400;
+const LIST_CHARS = 3500; // a question for a list: room for its rows (about twenty)
 const PAGE_CHARS = 60_000; // deep enough for a long article's tables, which sit far down the page
 
 // Tier 1: official, primary sources. Tier 2: established reference databases and specialist references.
@@ -116,19 +117,37 @@ export function pagesToRead(ranked, n = READ_PAGES) {
 const SYNONYMS = { height: ['elevation', 'altitude', 'tall'], tall: ['height', 'elevation'], metres: ['m', 'meters', 'metre'], meters: ['m', 'metres'],
   climbed: ['summit', 'summits', 'ascent', 'ascents', 'summited'], climbers: ['summiters', 'summiteers', 'climber'], people: ['climbers', 'summiters', 'summiteers'],
   died: ['deaths', 'fatalities'], deaths: ['died', 'fatalities'] };
+/** A word's stem for passage matching: "primarchs" and "primarch", "legions" and "legion", "wolves" and "wolf". */
+const wordStem = (w) => (w.length > 4 ? w.replace(/ves$/, 'f').replace(/(?<=[^s])s$/, '') : w);
+/** A question asking for a list of things (names of, list, all the twenty …): its answer is rows of a list or table. */
+export const ASKS_FOR_LIST = /\b(names|list|all (?:the|of)|every|each of|who (?:are|were) the|what are the|which are the|(?:two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|\d{1,3})\s+\p{L}+s)\b/iu;
+const isRow = (b) => /^\s*(?:[-*•|]|\d{1,3}[.)]\s)/.test(b);
+const capitalisedRuns = (b) => (b.match(/(?<![\p{L}'’])\p{Lu}[\p{Ll}'’]+(?:[ \-]\p{Lu}[\p{L}'’]+)*/gu) ?? []).length;
 export function relevantPassages(markdown, query, max = PER_SOURCE_CHARS) {
-  const words = new Set(tokens(query).flatMap((w) => [w, ...(SYNONYMS[w] ?? [])]));
+  const listing = ASKS_FOR_LIST.test(query);
+  // A list's rows are long and many: more room for them, and a row's own words seldom repeat the question's.
+  if (listing) max = Math.max(max, LIST_CHARS);
+  const cut = listing ? 1500 : 700;
+  const words = new Set(tokens(query).filter((w) => !GENERIC.has(w) && !GENERIC.has(wordStem(w))).flatMap((w) => [w, ...(SYNONYMS[w] ?? [])]).map(wordStem));
   const blocks = String(markdown ?? '')
-    .split(/\n\s*\n|\n(?=\s*[-*|#])/)
+    .split(/\n\s*\n|\n(?=\s*[-*|#•]|\s*\d{1,3}[.)]\s)/)
     .map(readable)
-    .filter((b) => b.length >= 30 && !/^(cookie|subscribe|sign in|log in|share|advertisement)/i.test(b) && mostlyWords(b));
-  const hitsOf = (b) => new Set(tokens(b).filter((w) => words.has(w))).size;
+    .filter((b) => b.length >= (isRow(b) || /^#|:\s*$/.test(b) ? 12 : 30) && !/^(cookie|subscribe|sign in|log in|share|advertisement)/i.test(b) && mostlyWords(b) && !/^\|?[\s|:-]+\|?$/.test(b));
+  const hitsOf = (b) => new Set(tokens(b).map(wordStem).filter((w) => words.has(w))).size;
+  const own = blocks.map(hitsOf);
+  // Rows of a list or table under a matching heading, caption or row carry its match (the run of rows goes on until
+  // a block that isn't a row); likewise a row of figures right under a matching block (an infobox under its caption).
+  let carry = false;
   const scored = blocks.map((b, i) => {
-    // A table row of figures right under a matching block (an infobox under its caption) counts as matching too.
-    const hits = hitsOf(b) || (i > 0 && /\d/.test(b) && /^\|/.test(b) && hitsOf(blocks[i - 1]) ? 1 : 0);
-    const score = hits * 3 + Math.min(3, (b.match(/\b\d[\d,.]*\b/g) ?? []).length * 0.5) - (b.length > 900 ? 1 : 0);
-    return { b: b.length > 700 ? `${b.slice(0, 700)}…` : b, i, score, hits };
+    const row = isRow(b);
+    let hits = own[i];
+    if (!hits && row && carry) hits = 1;
+    carry = row ? carry || own[i] > 0 : own[i] > 0;
+    const names = listing ? Math.min(3, Math.floor(capitalisedRuns(b) / 2)) : 0;
+    const score = hits * 3 + names + Math.min(3, (b.match(/\b\d[\d,.]*\b/g) ?? []).length * 0.5) - (b.length > 900 ? 1 : 0);
+    return { b: b.length > cut ? `${b.slice(0, cut)}…` : b, i, score, hits };
   }).filter((x) => x.hits > 0);
+  // A list's rows stay in page order, as many as fit; other blocks best-first.
   scored.sort((a, b) => b.score - a.score || a.i - b.i);
   const keep = [];
   let used = 0;
@@ -155,7 +174,7 @@ export function readable(block) {
     .replace(/[ \t]+/g, ' ').replace(/ *\n */g, '\n').replace(/\n{2,}/g, '\n').trim();
 }
 /** Whether a block is reading text rather than leftover markup or a list of links: most of it is letters and spaces. */
-const mostlyWords = (b) => (b.match(/[\p{L}\p{N} ,.;:'"()%\-]/gu) ?? []).length / b.length > 0.8;
+const mostlyWords = (b) => (b.match(/[\p{L}\p{N} ,.;:'"()%\-|–—’]/gu) ?? []).length / b.length > 0.8; // table rows' bars count
 
 /** Whether the passages give figures by year (for "how many … since 1982", "per year", a graph of a series). */
 export const hasYearlyFigures = (texts) => (texts.join('\n').match(/\b(?:1[89]\d\d|20\d\d)\b[^\n.;]{0,60}?\b(?!(?:1[89]|20)\d\d\b)\d[\d,]*\b/g) ?? []).length >= 3;

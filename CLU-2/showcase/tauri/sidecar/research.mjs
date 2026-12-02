@@ -121,7 +121,8 @@ const SYNONYMS = { height: ['elevation', 'altitude', 'tall'], tall: ['height', '
 const wordStem = (w) => (w.length > 4 ? w.replace(/ves$/, 'f').replace(/(?<=[^s])s$/, '') : w);
 /** A question asking for a list of things (names of, list, all the twenty …): its answer is rows of a list or table. */
 export const ASKS_FOR_LIST = /\b(names|list|all (?:the|of)|every|each of|who (?:are|were) the|what are the|which are the|(?:two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|\d{1,3})\s+\p{L}+s)\b/iu;
-const isRow = (b) => /^\s*(?:[-*•|]|\d{1,3}[.)]\s)/.test(b);
+// A row: a bullet, a numbered line, or a table row (cells between bars, as wikiText and Markdown tables give them).
+const isRow = (b) => /^\s*(?:[-*•|]|\d{1,3}[.)]\s)/.test(b) || /^[^\n|]{1,40}(?:\s\|\s[^\n|]+){2,}\s*\|?$/.test(b);
 const capitalisedRuns = (b) => (b.match(/(?<![\p{L}'’])\p{Lu}[\p{Ll}'’]+(?:[ \-]\p{Lu}[\p{L}'’]+)*/gu) ?? []).length;
 export function relevantPassages(markdown, query, max = PER_SOURCE_CHARS) {
   const listing = ASKS_FOR_LIST.test(query);
@@ -306,7 +307,11 @@ export function wikiText(html) {
     .replace(/<li[^>]*>/gi, '- ').replace(/<[^>]+>/g, '')
     .replace(/&#(\d+);/g, (m, n) => String.fromCodePoint(Number(n))).replace(/&#x([0-9a-f]+);/gi, (m, n) => String.fromCodePoint(parseInt(n, 16)))
     .replace(/&([a-z]+);/gi, (m, n) => ENTITY[n.toLowerCase()] ?? ' ')
-    .replace(/[ \t]*\|[ \t]*\n/g, '\n').replace(/[ \t]+/g, ' ').replace(/\n[ \t]+/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+    .replace(/[ \t]*\|[ \t]*\n/g, '\n').replace(/[ \t]+/g, ' ').replace(/\n[ \t]+/g, '\n')
+    // A cell whose content ends a line (a paragraph inside it) left the row's next cell on a line of its own
+    // ("VIth\n| Leman Russ\n| Space Wolves"): one row, one line ("VIth | Leman Russ | Space Wolves").
+    .replace(/\n+\|[ \t]*/g, ' | ')
+    .replace(/\n{3,}/g, '\n\n').trim();
 }
 let wikiLine = Promise.resolve(); // one Wikimedia request at a time
 /** A Wikimedia article through the API (identifying User-Agent, one request at a time, Retry-After honoured once

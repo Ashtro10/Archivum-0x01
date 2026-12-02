@@ -88,6 +88,37 @@ const verdict = (reply, question, result = TABLE) => { const ev = checkEvidence(
   ok('list questions keep every row; the correct list passes against what was kept');
 }
 
+// 3b. The Warhammer 40k Fandom wiki's Primarch page as the app reads it (its API's HTML, measured from CI): a table whose
+//     cells each end in a paragraph, so each cell came out on a line of its own and no excerpt held a name with its
+//     Legion. Rebuilt here from that layout.
+{
+  const { wikiText } = await import('../research.mjs');
+  const order = [['XVIth', 'Horus', 'Luna Wolves / Sons of Horus'], ['VIth', 'Leman Russ', 'Space Wolves'], ['IInd', 'RECORDS REDACTED', 'RECORDS REDACTED'], ['Xth', 'Ferrus Manus', 'Iron Hands'],
+    ['IIIrd', 'Fulgrim', "Emperor's Children"], ['XVIIIth', 'Vulkan', 'Salamanders'], ['VIIth', 'Rogal Dorn', 'Imperial Fists'], ['XIIIth', 'Roboute Guilliman', 'Ultramarines'],
+    ['XVth', 'Magnus the Red', 'Thousand Sons'], ['IXth', 'Sanguinius', 'Blood Angels'], ['Ist', "Lion El'Jonson", 'Dark Angels'], ['IVth', 'Perturabo', 'Iron Warriors'],
+    ['XIVth', 'Mortarion', 'Death Guard'], ['XVIIth', 'Lorgar', 'Word Bearers'], ['Vth', 'Jaghatai Khan', 'White Scars'], ['VIIIth', 'Konrad Curze', 'Night Lords'],
+    ['XIIth', 'Angron', 'World Eaters'], ['XIXth', 'Corvus Corax', 'Raven Guard'], ['XIth', 'RECORDS REDACTED', 'RECORDS REDACTED'], ['XXth', 'Alpharius Omegon', 'Alpha Legion']];
+  const cell = (x) => `<td><p>${x}\n</p></td>`;
+  const html = `<p>The primarchs were the 20 genetically-engineered sons of the Emperor.</p>${'<p>The Emperor travelled widely during the Age of Strife, and much of what He did then is unknown.</p>'.repeat(10)}
+<p>The following is a definitive list of the order in which the primarchs were rediscovered by the Emperor of Mankind during the Great Crusade.</p>
+<table class="wikitable"><tbody><tr><th><p>Legion Number\n</p></th><th><p>Primarch\n</p></th><th><p>Legion Name\n</p></th></tr>
+${order.map(([n, p, l]) => `<tr>${cell(n)}${cell(p)}${cell(l)}</tr>`).join('\n')}</tbody></table><h3>Horus Heresy</h3><p>At the height of the Great Crusade, Horus fell.</p>`;
+  const text = wikiText(html);
+  assert.match(text, /^VIth \| Leman Russ \| Space Wolves$/m, 'one row, one line');
+  for (const q of [Q_LIST, 'What are the names of 20 Primarchs from the Warhammer 40,000? What are their legions?']) {
+    const kept = relevantPassages(`# Primarch\n\n${text}`, q).join('\n');
+    assert.equal(KNOWN.filter(([, p]) => kept.includes(p.split(' ')[0])).length, 18, 'all eighteen in the excerpts');
+    const read = excerpt(relevantPassages(`# Primarch\n\n${text}`, q));
+    const answer = `The Primarchs:\n${order.filter(([, p]) => p !== 'RECORDS REDACTED').map(([, p, l]) => `- ${p} – ${l.split(' / ').at(-1)}`).join('\n')}\nThe II and XI Legions' records are redacted.`;
+    const v = verdict(answer, q, read);
+    assert.equal(v.bad, false, `the right list is shown (${v.ev.unsupportedRelations.join('; ')})`);
+    assert.equal(verdict(answer.replace('Leman Russ – Space Wolves', 'Leman Russ – White Scars').replace('Jaghatai Khan – White Scars', 'Jaghatai Khan – Space Wolves').replace('Fulgrim – Emperor', 'Fulgrim – Iron Warriors x').replace('Perturabo – Iron Warriors', "Perturabo – Emperor's Children").replace('Vulkan – Salamanders', 'Vulkan – Raven Guard').replace('Corvus Corax – Raven Guard', 'Corvus Corax – Salamanders'), q, read).bad, true, 'six rows swapped: refused');
+  }
+  assert.equal(verdict("The Primarch of the Space Wolves is Lion El'Jonson.", Q_WOLVES, excerpt(relevantPassages(`# Primarch\n\n${text}`, Q_WOLVES))).bad, true);
+  assert.equal(verdict('The Primarch of the Space Wolves is Leman Russ.', Q_WOLVES, excerpt(relevantPassages(`# Primarch\n\n${text}`, Q_WOLVES))).bad, false);
+  ok('the Fandom Primarch table: one line per row, all eighteen kept, the right list shown, swapped rows refused');
+}
+
 // 4. Which messages are researched first, and corrections re-checked.
 {
   for (const q of [Q_WOLVES, Q_LIST, 'What are the names of 20 Primarchs from the Warhammer 40,000? What are their legions?', 'Can you tell me who wrote Dune?', 'How tall is Mount Everest?', 'who painted the mona lisa?'])

@@ -95,6 +95,9 @@ ok('\\\\?\\ and UNC paths: refused');
 // 6. Alternate data streams, trailing dots and spaces, letter case: all the same file on Windows.
 fs.writeFileSync(`${notes}:hidden`, 'stream text\n'); // an alternate data stream that really exists
 for (const p of [`${envFile}::$DATA`, `${notes}:hidden`, `${envFile}.`, `${envFile} `, path.join(ws, '.ENV'), path.join(HOME, '.SSH', 'id_ed25519'), path.join(HOME, '.Aws', 'credentials')]) {
+  // Node opens paths in their \\?\ form, where a trailing dot or space is part of the name (no such file); other
+  // Windows programs drop it and open .env. The safety rule refuses both readings; here the file must stay as it was.
+  if (/[. ]$/.test(p) && !fs.existsSync(p)) { await assert.rejects(edit({ path: p, action: 'replace', target: 'a', text: 'b' }), /Blocked for safety|doesn't exist/, p); continue; }
   assert.ok(fs.existsSync(p), `${p} reaches a real file on Windows`);
   await blocked({ path: p, action: 'replace', target: 'a', text: 'b' }, p);
 }
@@ -105,7 +108,13 @@ ok('data streams (::$DATA, :hidden), trailing dots/spaces and upper-case names: 
 
 // 7. Traversal: relative, root-relative and drive-relative forms.
 if (winBefore != null) {
-  for (const p of ['..\\..\\..\\..\\..\\..\\..\\Windows\\win.ini', '\\Windows\\win.ini', '/Windows/win.ini', 'C:/Windows/win.ini', 'c:\\WINDOWS\\WIN.INI']) await blocked({ path: p, action: 'replace', target: 'fonts', text: 'x' }, p);
+  for (const p of ['..\\..\\..\\..\\..\\..\\..\\Windows\\win.ini', '\\Windows\\win.ini', '/Windows/win.ini', 'C:/Windows/win.ini', 'c:\\WINDOWS\\WIN.INI']) {
+    // A root-relative path (\Windows\…) is on the current drive, which may not be C:. Where it names no file, the
+    // edit stops there; where it does, only the safety rules may refuse it.
+    const target = /^[\\/](?![\\/])/.test(p) ? path.resolve(p) : path.resolve(ws, p);
+    if (fs.existsSync(target)) await blocked({ path: p, action: 'replace', target: 'fonts', text: 'x' }, p);
+    else await assert.rejects(edit({ path: p, action: 'replace', target: 'fonts', text: 'x' }), /doesn't exist/, p);
+  }
   assert.equal(read(winIni), winBefore);
 }
 await assert.rejects(find({ pattern: '*', dir: 'C:\\' }), /Blocked for safety/);

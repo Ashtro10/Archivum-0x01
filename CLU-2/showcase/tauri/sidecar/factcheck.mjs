@@ -35,7 +35,14 @@ export function isLookup(text) {
 export function checkPlan(text, previous = '') {
   const t = String(text ?? '').trim();
   if (!t) return null;
-  if (previous && CORRECTION.test(t) && t.length < 300) return { query: previous, question: previous, correction: true };
+  // A correction is checked against the question it corrects, and what it claims is looked up too ("It's Jaghatai
+  // Khan": his own page says which Legion he led), so a right rebuttal can be confirmed and a wrong one caught.
+  if (previous && CORRECTION.test(t) && t.length < 300) {
+    const plain = /^(?:No|Nope|Wrong|That|That's|Thats|It|It's|Its|Actually|You|You're|Incorrect|Not|The|He|She|They|I|I'm|Is|Was)$/i;
+    const claimed = (t.replace(/’/g, "'").match(/\p{Lu}[\p{Ll}']+(?:[ \-]\p{Lu}[\p{L}']+)*/gu) ?? [])
+      .map((n) => { const w = n.split(/[ \-]/); while (w.length && plain.test(w[0])) w.shift(); return w.join(' '); }).filter(Boolean);
+    return { query: previous, question: previous, correction: true, ...(claimed.length ? { also: claimed.slice(0, 2).join(' ') } : {}) };
+  }
   return isLookup(t) ? { query: t.replace(POLITE, '').trim(), question: t, correction: false } : null;
 }
 
@@ -47,7 +54,7 @@ export function sourcesNote(plan, { result = '', failed = '' } = {}) {
   if (failed) {
     return `(CLU 2 tried to search the web for this before you answer, and couldn't: ${failed}. If you answer from what you know, say first that it couldn't be checked against any source, and never guess a name or number you aren't sure of.${fix})`;
   }
-  return `(CLU 2 searched the web for this before you answer. Answer from these sources: name the site each fact comes from; if they don't state something, say you couldn't confirm it rather than filling it in from memory.${fix}\n<sources>\n${String(result).trim()}\n</sources>)`;
+  return `(CLU 2 searched the web for this before you answer. Answer from these sources: name the site each fact comes from; if they don't state something, say you couldn't confirm it rather than filling it in from memory. Answer in words (no drawing or photo) unless they asked for a picture.${fix}\n<sources>\n${String(result).trim()}\n</sources>)`;
 }
 
 /** The line under an answer that couldn't be checked because the search failed. */

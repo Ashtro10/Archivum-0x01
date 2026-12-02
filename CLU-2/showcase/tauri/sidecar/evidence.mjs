@@ -197,7 +197,17 @@ export function checkRelations(reply, question, retrievedText, sites = []) {
     // the pages, or more are without it than with it: a single wrong name always fails.
     const own = names.filter((n) => !isSubject(n) && !isSource(n, sites) && !cited(u, n) && !common(n) && !negated(u, n));
     // "Jaghatai Khan led the White Scars, not the Space Wolves": a denial about the subject, not an answer for it.
-    if (names.some(isSubject) && names.filter(isSubject).every((n) => negated(u, n))) return;
+    // Its other names are still checked against each other ("Jaghatai Khan … is associated with the Death Guard — not
+    // the Space Wolves": Jaghatai Khan with the Death Guard).
+    if (names.some(isSubject) && names.filter(isSubject).every((n) => negated(u, n))) {
+      const rest = names.filter((n) => !isSubject(n) && !isSource(n, sites) && !cited(u, n) && !common(n) && !negated(u, n));
+      if (rest.length >= 2) {
+        const [anchor, ...others] = rest;
+        const multi = others.filter((n) => n.includes(' '));
+        if (multi.length) { checked++; const missing = multi.filter((n) => !together(windows, anchor, n)); if (missing.length) failed.push(...missing.map((n) => `${anchor} — ${n}`)); }
+      }
+      return;
+    }
     if (subjects.length && own.length && (names.some(isSubject) || i === 0) && !LIST_ROW.test(u)) {
       for (const s of subjects) {
         checked++;

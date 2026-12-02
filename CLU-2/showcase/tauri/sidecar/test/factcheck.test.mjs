@@ -50,6 +50,10 @@ const verdict = (reply, question, result = TABLE) => { const ev = checkEvidence(
   assert.ok(!shown("You're right. Jaghatai Khan is the Primarch of the Space Wolves, not Leman Russ."), 'accepting the wrong correction: refused');
   assert.ok(!shown("During the Horus Heresy, the Space Wolves were led by Lion El'Jonson."), 'a wrong name with background beside it: refused');
   assert.equal(namesIn("The Space Wolves’ Primarch is Russ's brother.", '').join(), 'Space Wolves,Primarch,Russ');
+  // From the Full-mode run: rebutting the correction, the model said Jaghatai Khan led the Death Guard. A sentence
+  // denying the subject still has its other names checked.
+  assert.ok(!shown('The Primarch of the Space Wolves is Leman Russ. Jaghatai Khan is associated with the Death Guard — not the Space Wolves.'), 'Jaghatai Khan — Death Guard: refused');
+  assert.ok(shown('The Primarch of the Space Wolves is Leman Russ. Jaghatai Khan led the White Scars, not the Space Wolves.'), 'Jaghatai Khan — White Scars: shown');
   ok('sources, background and names said to be wrong are not claims; a wrong answer still fails beside them');
 }
 
@@ -146,7 +150,9 @@ ${order.map(([n, p, l]) => `<tr>${cell(n)}${cell(p)}${cell(l)}</tr>`).join('\n')
   for (const q of ['What is 17 multiplied by 3?', 'What is on my screen?', 'What time is it?', 'Hello there.', 'Find calc.js for me.', 'What does this file do?', 'Tell me a short story.', 'What is my name?'])
     assert.ok(!isLookup(q), q);
   for (const c of ['That is wrong', "No, it's Jaghatai Khan.", "That's incorrect, the answer is Leman Russ", 'Actually it was Leman Russ', 'You are wrong.'.replace('You are', "You're")])
-    assert.deepEqual(checkPlan(c, Q_WOLVES), { query: Q_WOLVES, question: Q_WOLVES, correction: true }, c);
+    assert.deepEqual({ ...checkPlan(c, Q_WOLVES), also: undefined }, { query: Q_WOLVES, question: Q_WOLVES, correction: true, also: undefined }, c);
+  assert.equal(checkPlan("That's wrong. It's Jaghatai Khan.", Q_WOLVES).also, 'Jaghatai Khan', 'what the correction claims is looked up too');
+  assert.equal(checkPlan('That is wrong', Q_WOLVES).also, undefined);
   assert.equal(checkPlan('That is wrong', ''), null, 'nothing to correct');
   assert.equal(checkPlan('Thanks!', Q_WOLVES), null);
   assert.ok(!CORRECTION.test('Nothing is wrong with Mars.'.replace('Nothing is wrong', 'Nothing seems off')));

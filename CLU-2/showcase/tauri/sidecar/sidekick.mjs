@@ -1476,7 +1476,12 @@ async function researchFirst(plan, research, signal, turn) {
   research.holding = true; research.plan = plan;
   if (failed) research.unchecked = failed;
   else research.calls.push({ name: 'web_search', args: { query: plan.query }, result, isError: false, byApp: true });
-  logLine('fact_check', { turn, correction: plan.correction, ms: Date.now() - t0, read: failed ? [] : retrieved(research.calls).read, failed: failed || null });
+  // A correction's own claim ("It's Jaghatai Khan") is looked up too.
+  if (plan.also && !signal.aborted) {
+    const more = textOf(await search.execute({ query: plan.also, max_results: 4 }, { signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]), toolCallId: `${id}-b` }).catch(() => ''));
+    if (retrieved([{ name: 'web_search', result: more }]).text) { research.calls.push({ name: 'web_search', args: { query: plan.also }, result: more, isError: false, byApp: true }); result = `${result}\n\n${more}`; if (failed) { failed = ''; delete research.unchecked; } }
+  }
+  logLine('fact_check', { turn, correction: plan.correction, also: plan.also ?? null, ms: Date.now() - t0, read: failed ? [] : retrieved(research.calls).read, failed: failed || null });
   return sourcesNote(plan, failed ? { failed } : { result });
 }
 // The agent for the next request, made or rebuilt if needed: null when ready, else what to tell the user.

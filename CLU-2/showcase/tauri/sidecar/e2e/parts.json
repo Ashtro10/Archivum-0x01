@@ -1,14 +1,9 @@
 [
-  {"part": "research", "model": "none"},
-  {"part": "research-full-A", "model": "qwen3-vl:4b-instruct", "tests": "A", "mode": "full", "slow": true},
-  {"part": "research-full-B", "model": "qwen3-vl:4b-instruct", "tests": "B", "mode": "full", "slow": true},
-  {"part": "research-full-C", "model": "qwen3-vl:4b-instruct", "tests": "C", "mode": "full", "slow": true},
-  {"part": "research-full-D", "model": "qwen3-vl:4b-instruct", "tests": "D", "mode": "full", "slow": true},
-  {"part": "research-lite", "model": "qwen3-vl:4b-instruct", "tests": "A,B,C", "mode": "lite"},
-  {"part": "tools-K", "model": "qwen3-vl:4b-instruct", "tests": "K1,K2,K3,K4,K5", "mode": "full", "slow": true},
+  {"part": "tools-K0", "model": "qwen3-vl:4b-instruct", "tests": "K0", "mode": "full", "slow": true},
   {"part": "tools-L", "model": "qwen3-vl:4b-instruct", "tests": "L1,L2,L3,L4", "mode": "full", "slow": true},
-  {"part": "stuck-fcc", "model": "qwen3:1.7b", "tests": "WS", "mode": "lite", "route": "fcc", "backup": false, "stall_ms": 60000, "stop_after_s": 40},
-  {"part": "stuck-direct", "model": "qwen3:1.7b", "tests": "WS", "mode": "lite", "route": "direct", "backup": false, "stall_ms": 60000, "stop_after_s": 40},
-  {"part": "deadline-fcc", "model": "qwen3:1.7b", "tests": "WD", "mode": "lite", "route": "fcc", "backup": false, "stall_ms": 1200000, "deadline_min": 2, "stop_after_s": 40},
-  {"part": "deadline-direct", "model": "qwen3:1.7b", "tests": "WD", "mode": "lite", "route": "direct", "backup": false, "stall_ms": 1200000, "deadline_min": 2, "stop_after_s": 40}
+  {"part": "research-full-A", "model": "qwen3-vl:4b-instruct", "tests": "A", "mode": "full", "slow": true},
+  {"part": "research-lite", "model": "qwen3-vl:4b-instruct", "tests": "A,B,C", "mode": "lite"},
+  {"part": "slot-direct", "model": "qwen3:1.7b", "tests": "P1,P2", "mode": "lite", "route": "direct", "backup": false, "stall_ms": 60000},
+  {"part": "slot-direct-control", "model": "qwen3:1.7b", "tests": "P1,P2", "mode": "lite", "route": "direct", "backup": false, "stall_ms": 60000, "no_slot": true},
+  {"part": "slot-fcc", "model": "qwen3:1.7b", "tests": "P1,P2", "mode": "lite", "route": "fcc", "backup": false, "stall_ms": 60000}
 ]

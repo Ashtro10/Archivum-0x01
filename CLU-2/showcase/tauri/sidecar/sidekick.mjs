@@ -67,7 +67,8 @@ import { deleteSkill, listSkills, readSkill, saveSkill, skillIndex } from './ski
 import { getJob, jobBrief, jobsText, listJobs, markRun, nextJobDue, removeJob, takeDueJobs, updateJob } from './jobs.mjs';
 import { lookLine, lookSeen } from './looknote.mjs';
 import { leanTools } from './lean.mjs';
-import { checkEvidence, evidenceNote, isResearchTool, plottedValues } from './evidence.mjs';
+import { checkEvidence, evidenceNote, insufficient, insufficientText, isResearchTool, plottedValues } from './evidence.mjs';
+import { createSlots, gatedFetch } from './localslot.mjs';
 import { createUsageLog } from './usage.mjs';
 import { z } from 'zod';
 
@@ -651,7 +652,9 @@ const userName = (() => {
 // ---------- tools ----------
 // The open request's voice, if replies are spoken: draw's beat lines are said on it, in order with the reply.
 let turnVoice = null;
-const { tools, hands, whereNow, frontNow: frontData, frontBounds, ink, nextTurn } = createTools({
+let onToolStop = null; // set for the request under way: the tool guard (toolguard.mjs) ended it
+const { tools, hands, whereNow, frontNow: frontData, frontBounds, ink, nextTurn, forgetSeen } = createTools({
+  onToolStop: (reason) => onToolStop?.(reason),
   focus: HANDS_OK ? { start: (m, t) => startFocus(m, t), stop: () => stopFocus() } : null,
   firedReminders: () => firedReminders,
   allowActions: () => config.allowActions, skipAllow: () => !!config.allowActions && !!config.skipAllow, ui, ask, openUrl, userName,
@@ -689,10 +692,14 @@ tools.push({
 // Background agents (agents.mjs): each runs in its own process on the model picked when it starts.
 let turnImage = null; // the picture sent with the request being answered, for send_agent's "snap"
 const skillsUsed = new Set(); // skills followed during the request being answered (the learning pass may improve one)
+// CLU 2: one model on this computer answers one request at a time: the chat's requests go first; the memory pass and
+// background agents wait, or give way and are sent again (localslot.mjs).
+const slots = createSlots({ slots: 1, log: (k, d) => logLine(k, d) });
 const agents = createAgents({
   fork, ui, root: agentsRoot(), userName, runner: fileURLToPath(new URL('./agentrun.mjs', import.meta.url)),
   safety: { checkRead, checkWrite, checkOpen, checkLink }, log: (kind, data) => { logLine(kind, data); if (kind === 'agent_end') panel(); }, // a scheduled job's row shows how its run went
   config: {
+    slots,
     model: agentModel, subagent: (name) => { const s = config.subagents ? findSubagent(name, crewNow()) : null; return s ? { id: s.id, label: s.label, type: s.type, role: s.role, spec: s.spec.spec, slot: s.slot } : null; }, userWords: () => turnWords, openUrl: (u) => openUrl(u), creds: (m) => credsFor(m.provider, m.model), allowActions: () => !!config.allowActions, skipAllow: () => !!config.allowActions && !!config.skipAllow, image: () => turnImage,
     open: (p) => (process.platform === 'win32' ? winOpen(p) : new Promise((r) => execFile(MAC ? 'open' : 'xdg-open', [p], () => r()))),
     reveal: async (p) => reveal(p),
@@ -990,6 +997,8 @@ async function agentModel(override) {
     provider, model, route: cc ? 'claude-code' : 'api', cc: cc ?? undefined, images: !!cc || seesImages(provider, model),
     thinking: thinkingFor(slot, provider, model),
     baseUrl: c.baseUrl, modelInfo: provider === 'local' ? m : undefined, budget: Math.round(getContextWindow(model, { provider }) * 0.6),
+    // On this computer: the agent's model requests wait for, and give way to, the chat (localslot.mjs).
+    slot: !cc && onThisComputer(model, provider),
   };
 }
 let agentRoute = null;
@@ -1055,7 +1064,12 @@ function makeAgent(cc) {
   });
 }
 let onModelActivity = null; // set for the request under way: reasoning seen in the model's stream
-const localTransport = watchReasoning(modelTransport(), () => onModelActivity?.());
+const plainTransport = modelTransport();
+// CLU2_NO_SLOT=1 (tests only): without the slot, to show what it prevents.
+const slotOn = () => onThisComputer() && process.env.CLU2_NO_SLOT !== '1';
+const chatSlotFetch = gatedFetch(plainTransport, slots, 'foreground');
+const sideSlotFetch = gatedFetch(plainTransport, slots, 'background');
+const localTransport = watchReasoning((url, init) => (slotOn() ? chatSlotFetch : plainTransport)(url, init), () => onModelActivity?.());
 let credsBaseUrl;
 
 // One run at a time: a new request waits for (or interrupts) the current one. Folding waits until none is left.
@@ -1212,7 +1226,9 @@ function applyPendingFold() {
 // ---------- the memory pass ----------
 // Facts come only from here: what the fold call returns, and a pass over a conversation as it ends.
 async function sideRoute() {
-  return { provider: config.provider, model: config.model, cc: await claudeCodeRoute(), credsFor: (m) => credsFor(config.provider, m), cwd: WORKDIR, chatThinking: CHAT_THINKING };
+  return { provider: config.provider, model: config.model, cc: await claudeCodeRoute(), credsFor: (m) => credsFor(config.provider, m), cwd: WORKDIR, chatThinking: CHAT_THINKING,
+    // A side call to a model on this computer waits for (and gives way to) the chat.
+    ...(onThisComputer() ? { fetch: (url, init) => (slotOn() ? sideSlotFetch : plainTransport)(url, init) } : {}) };
 }
 async function learnFacts(facts) {
   const added = [];
@@ -1336,6 +1352,7 @@ async function lessonPass(r, correction) {
 function freshSession(why) {
   const old = session;
   session = newSession(config.provider, config.model); liveBlocks.clear(); agent = null; pendingFold = null; lastInput = null; quizDone = null; lastRequest = null; pruneSessions();
+  forgetSeen(); // edit_file: files read in the old conversation have to be read again
   return why && old?.messages.length ? memoryPass(old, why) : Promise.resolve([]);
 }
 
@@ -1540,7 +1557,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
   turnVoice = voice;
   if (voice && intro) guideVoices.add(voice.id);
   const spoken = voice && new SpeechText((t) => voice.say(t), speech.localOpts?.());
-  let stalled = false, gaveUp = null, deadlineHit = false, deadline = null, watch = null, learnAfter = false, rated = false, learn = null;
+  let stalled = false, gaveUp = null, deadlineHit = false, toolStopped = null, deadline = null, watch = null, learnAfter = false, rated = false, learn = null;
   try {
     // Voice: a short first line before a tool ("On it, checking Paris.") is a beat: it's spoken, but not
     // shown, so the card or bubble starts with the answer. It shows after all if no tool follows.
@@ -1577,7 +1594,8 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     if (covering) { reply.push(`${covering}\n\n`); logLine('fallback_notice', { turn, model: config.model, from: handoff.from, reason: handoff.reason }); }
     const use = { t: Date.now(), model: config.model, calls: 0, tools: 0, in: 0, cacheRead: 0, cacheWrite: 0, out: 0 };
     // CLU 2's evidence rule (evidence.mjs): what this request's research tools retrieved, and what the reply claims.
-    const research = { calls: [], args: new Map(), values: [], said: '' };
+    // Once a research tool has run, the answer is held back (not streamed) until it's checked against what was retrieved.
+    const research = { calls: [], args: new Map(), values: [], said: '', holding: false, held: '' };
     learn = { ok: 0, bad: 0, saved: false }; // for the skill pass: tools that worked, ones that failed
     const soon = frontSoon; frontSoon = null;
     frontNow = await frontWithin(soon && Date.now() - soon.at < 8000 ? soon.p : whereNow());
@@ -1612,6 +1630,8 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     watch = stallWatch(stallLimit(), () => { stalled = true; logLine('stalled', { turn, ms: Date.now() - use.t }); ctl.abort(); });
     // CLU 2: reasoning in the stream is the model working (the watchdog waits on); a keep-alive ping isn't.
     onModelActivity = () => watch?.event({ type: 'model_activity' });
+    // CLU 2: too many failed tool calls (or a model repeating a refused one): the app ends the request and says why.
+    onToolStop = (reason) => { if (toolStopped) return; toolStopped = reason; stalled = true; logLine('tool_stop', { turn, reason }); ctl.abort(); };
     // And a limit on the whole request, apart from the inactivity limits: settings.json requestDeadlineMinutes (30).
     deadline = setTimeout(() => { stalled = true; deadlineHit = true; logLine('deadline', { turn, ms: Date.now() - use.t }); ctl.abort(); }, deadlineMs(config.requestDeadlineMinutes));
     const retries = retryBudget();
@@ -1629,13 +1649,15 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
         const t = echo.push(e.text);
         if (launched) continue;
         if (hold != null) { hold += t; continue; }
+        if (research.holding) { research.held += t; continue; }
         reply.push(t); if (fresh) { lastReply = ''; fresh = false; } lastReply += t;
       }
       else if (e.type === 'turn_end') {
         doneWriting();
         if (hold != null) { hold += echo.flush(); if (e.stopReason !== 'tool_use') release(); }
         fresh = true;
-        { const t = echo.flush(); if (!launched) { reply.push(t); lastReply += t; } }
+        { const t = echo.flush(); if (!launched) { if (research.holding) research.held += t; else { reply.push(t); lastReply += t; } } }
+        if (research.holding && research.held.trim() && !/\n\s*$/.test(research.held)) research.held += '\n\n';
         reply.endTurn();
         spoken?.flush();
         releaseBeat(false);
@@ -1666,7 +1688,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
         noteTool(e.name);
         logLine('tool', { turn, id: e.toolCallId, name: e.name, args: redactArgs(e.name, e.args ?? {}) });
         toolNames.set(e.toolCallId, e.name);
-        if (isResearchTool(e.name)) research.args.set(e.toolCallId, e.args ?? {});
+        if (isResearchTool(e.name)) { research.args.set(e.toolCallId, e.args ?? {}); research.holding = true; }
         if (e.name === 'draw') research.values.push(...plottedValues(e.args));
         if (process.env.ROAMIES_USAGE) { toolT.set(e.toolCallId, Date.now()); console.error(`[tool] ${e.name} ${JSON.stringify(e.args ?? {}).slice(0, 160)}`); }
         ui({ kind: 'agent', e: { type: 'tool', id: e.toolCallId, anim: anim(e.name, e.args ?? {}) } });
@@ -1687,15 +1709,20 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     }
     doneWriting();
     if (hold != null) { hold += echo.flush(); release(); }
-    { const t = echo.flush(); if (!launched) { reply.push(t); lastReply += t; } }
-    // The evidence rule: after research, sources the reply cites and figures it gives must be in what was retrieved;
-    // what isn't is named by the app under the reply.
+    { const t = echo.flush(); if (!launched) { if (research.holding) research.held += t; else { reply.push(t); lastReply += t; } } }
+    // The evidence rule (evidence.mjs). After research, the held answer is checked against what was retrieved: names,
+    // figures and cited sites. If it isn't supported, the app gives an insufficient-evidence result instead of it.
+    // Without research, a reply that names sources gets a note that they weren't checked.
     {
-      const ev = checkEvidence({ reply: research.said, values: research.values, question: text, calls: research.calls });
-      if (ev) {
-        const note = evidenceNote(ev);
-        logLine('evidence', { turn, read: ev.read, figures: ev.figures.length, unsupported: ev.unsupportedNumbers, unread: ev.unreadCitations, nothingRead: ev.nothingRead, noted: !!note });
-        if (note && !launched) { reply.push(`\n\n${note}`); lastReply += `\n\n${note}`; }
+      const answer = research.holding ? research.held.trim() : research.said;
+      const ev = checkEvidence({ reply: answer, values: research.values, question: text, calls: research.calls });
+      const fails = research.holding && !!answer && insufficient(ev);
+      const note = fails ? '' : evidenceNote(ev);
+      if (ev) logLine('evidence', { turn, read: ev.read, figures: ev.figures.length, unsupported: ev.unsupportedNumbers, unread: ev.unreadCitations, names: ev.names.length,
+        unsupportedNames: ev.unsupportedNames, nothingRead: ev.nothingRead, verdict: fails ? 'insufficient' : 'shown', noted: !!note });
+      if (!launched) {
+        const shown = research.holding ? (fails ? insufficientText(ev) : `${answer}${note ? `\n\n${note}` : ''}`) : note ? `\n\n${note}` : '';
+        if (shown) { reply.push(shown); lastReply = research.holding ? shown : lastReply + shown; }
       }
     }
     reply.finish();
@@ -1714,7 +1741,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     autoTurn = listen ? turn : null;
     rated = !stalled && !controller.signal.aborted && !!turnWords && learn.ok + learn.bad > 0;
     const rate = rated && learningOn();
-    ui({ kind: 'agent', e: stalled ? { type: 'error', message: deadlineHit ? deadlineMessage() : stallMessage(), speech: voice?.id ?? null } : { type: 'done', speech: voice?.id ?? null, ...(listen ? { listen } : {}), ...(rate ? { rate } : {}) } });
+    ui({ kind: 'agent', e: stalled ? { type: 'error', message: toolStopped ?? (deadlineHit ? deadlineMessage() : stallMessage()), speech: voice?.id ?? null } : { type: 'done', speech: voice?.id ?? null, ...(listen ? { listen } : {}), ...(rate ? { rate } : {}) } });
     logUsage({ ...use, ms: Date.now() - use.t });
     learnAfter = !config.lite && shouldLearn({ on: config.learnSkills !== false, okTools: learn.ok, errors: learn.bad, aborted: stalled || controller.signal.aborted, system: !turnWords, saved: learn.saved });
     logLine('request_done', { turn, ms: Date.now() - use.t, calls: use.calls, tools: use.tools, in: use.in, cacheRead: use.cacheRead, cacheWrite: use.cacheWrite, out: use.out });
@@ -1746,14 +1773,14 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
       // the last of the models they set up, which ones were tried.
       const tried = [...(retrying?.tried ?? []), modelName(config.model)];
       const all = tried.length > 1 ? ` I tried ${tried.join(', then ')}; none of them answered.` : '';
-      const msg = stalled ? (deadlineHit ? deadlineMessage() : stallMessage()) : stopped ? 'Okay, stopping.' : aloud(problem('reply', err, { who: whoFailed(err), local: failedHere(err) })) + all;
+      const msg = stalled ? (toolStopped ?? (deadlineHit ? deadlineMessage() : stallMessage())) : stopped ? 'Okay, stopping.' : aloud(problem('reply', err, { who: whoFailed(err), local: failedHere(err) })) + all;
       logLine('reply_failed', { model: config.model, who: whoFailed(err), tried });
       console.error('prompt failed', err);
       ui({ kind: 'agent', e: { type: 'error', message: msg, speech: voice?.id ?? null } });
     }
   } finally {
     watch?.stop();
-    clearTimeout(deadline); onModelActivity = null;
+    clearTimeout(deadline); onModelActivity = null; onToolStop = null;
     busy = false; turnVoice = null; turnImage = null;
     if (controller.signal.aborted) holdWake(false); // stopped: let go of the wake hold now, not when the reply would have ended
     stir(); saidCap = setTimeout(() => { saidPending = false; holdWake(false); stir(); }, 90_000);
@@ -1787,8 +1814,8 @@ const STALL_MS = Number(process.env.CLU2_STALL_MS) || 120_000; // tests set it s
 // two minutes of quiet there isn't a hung connection. Models on this computer (Ollama, LM Studio, a server of their own
 // on this computer, or one Free Claude Code reaches on it) get ten.
 const LOCAL_STALL_MS = Number(process.env.CLU2_LOCAL_STALL_MS) || 600_000; // tests set it shorter
-const onThisComputer = (model = config.model) => {
-  if (config.provider !== 'local') return false;
+const onThisComputer = (model = config.model, provider = config.provider) => {
+  if (provider !== 'local') return false;
   const s = serverFor(servers(), model);
   if (!s) return false;
   if (s.id === FCC.id) return /^(ollama|lmstudio|llamacpp)\//.test(parseLocalModelId(model ?? '')?.rawId ?? '');

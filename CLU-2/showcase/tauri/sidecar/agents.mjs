@@ -2,6 +2,7 @@
 // (agentrun.mjs) while the chat carries on. Each one works in its own folder under ~/Roamies/Agents, shows as a row
 // in the overlay's corner (roamies/agent-home.js), and ends with a short result: one line and the files it made.
 // Pure helpers first (tested in test/agents.test.mjs), then the manager and the chat's tools.
+import { serveSlots } from './localslot.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -377,6 +378,8 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
   function spawn(a, startMsg) {
     const child = fork(runner, [], { stdio: ['ignore', 'pipe', 'pipe', 'ipc'], serialization: 'advanced', env: { ...process.env, ROAMIES_AGENT: a.id } });
     const p = { child, beat: now(), event: now(), end: null, stopping: null, kill: null };
+    // CLU 2: the agent's requests to a model on this computer ask the main process for the slot (localslot.mjs).
+    p.slots = config.slots ? serveSlots(config.slots, { reply: (id, value) => { if (child.connected) child.send({ t: 'reply', id, value }); }, notify: (m) => { if (child.connected) child.send(m); } }) : null;
     procs.set(a.id, p);
     for (const s of [child.stdout, child.stderr]) s?.on('data', (d) => process.stderr.write(`[agent ${a.id}] ${d}`));
     child.on('message', (m) => onMessage(a, p, m));
@@ -388,6 +391,7 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
 
   function onMessage(a, p, m) {
     if (!m || typeof m !== 'object') return;
+    if (m.t === 'slot') { p.slots?.onMessage(m); return; }
     p.beat = now();
     if (m.t === 'tick') p.event = now();
     else if (m.t === 'tool') { p.event = now(); a.tool = GLYPH[m.name] ?? null; update(a); }
@@ -432,6 +436,7 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
   }
 
   async function finish(a, p, code, signal) {
+    p.slots?.releaseAll();
     if (procs.get(a.id) !== p) return;
     procs.delete(a.id);
     clearTimeout(p.kill);

@@ -109,10 +109,68 @@ assert.deepEqual(retrieved([{ name: 'web_search', result: 'x', isError: true }])
 // "123" must not count as found inside "1234".
 assert.deepEqual(checkEvidence({ reply: 'It was 123.', calls: [{ name: 'web_fetch', args: { url: 'https://a.org' }, result: 'value 1234' }] }).unsupportedNumbers, ['123']);
 
-// The chat applies it under every research reply (sidekick.mjs).
+// Names: research A in CI run 46787841559. The right pages were read (they name the real Primarchs), and the model
+// answered with invented ones. The answer fails verification and the app gives an insufficient-evidence result.
+{
+  const { insufficient, insufficientText, namesIn } = await import('../evidence.mjs');
+  const pages = `Read from the top sources:
+
+[warhammerguild.com: other website] All 20 Primarchs of Warhammer 40k — Full List & Fates
+https://warhammerguild.com/lore/all-primarchs/
+> I Lion El'Jonson (Dark Angels). II and XI: erased from Imperial records. III Fulgrim (Emperor's Children). IV Perturabo
+> (Iron Warriors). V Jaghatai Khan (White Scars). VI Leman Russ (Space Wolves). VII Rogal Dorn (Imperial Fists). VIII
+> Konrad Curze (Night Lords). IX Sanguinius (Blood Angels). X Ferrus Manus (Iron Hands). XII Angron (World Eaters). XIII
+> Roboute Guilliman (Ultramarines). XIV Mortarion (Death Guard). XV Magnus the Red (Thousand Sons). XVI Horus (Sons of
+> Horus). XVII Lorgar (Word Bearers). XVIII Vulkan (Salamanders). XIX Corvus Corax (Raven Guard). XX Alpharius (Alpha Legion).`;
+  const invented = `The 20 Primarchs of Warhammer 40,000 are:
+
+1. **Alpharius** – Twin Primarch of the Alpha Legion, slain by Rogal Dorn.
+2. **Angron** – Primarch of the Blood Angels Legion.
+3. **Belial** – Primarch of the Iron Warriors Legion.
+4. **Bane** – Primarch of the Black Legion Legion.
+5. **Boltan** – Primarch of the Ultramarines Legion.
+6. **Carmegeddon** – Primarch of the Space Wolves Legion.
+7. **Crynn** – Primarch of the Dark Angels Legion.
+8. **Eldarion** – Primarch of the Ultramarines Legion.
+
+Of these, the second and eleventh, Legion II and XI, are erased from Imperial records.
+
+Sources: [Warhammer Guild](https://warhammerguild.com/lore/all-primarchs/) and [Anima Roleplay](https://www.anima-roleplay.com/resources/primarchs).`;
+  const Q = 'Name the twenty Primarchs of Warhammer 40,000. Identify the eighteen known Primarchs and explain the status of the two erased from Imperial records.';
+  const r = checkEvidence({ reply: invented, question: Q, calls: [{ name: 'web_search', result: pages }] });
+  for (const made of ['Belial', 'Bane', 'Boltan', 'Carmegeddon', 'Crynn', 'Eldarion']) assert.ok(r.unsupportedNames.includes(made), `${made} isn't in the pages`);
+  for (const real of ['Alpharius', 'Angron', 'Rogal Dorn', 'Dark Angels']) assert.ok(!r.unsupportedNames.includes(real), `${real} is in the pages`);
+  assert.deepEqual(r.unreadCitations, ['anima-roleplay.com']);
+  assert.equal(insufficient(r), true);
+  const out = insufficientText(r);
+  assert.match(out, /^Insufficient evidence\. I checked this answer against what I actually retrieved \(warhammerguild\.com\) and it isn't supported, so I'm not giving it\./);
+  assert.match(out, /- Not found in any page read: .*Belial.*Carmegeddon/);
+  assert.match(out, /- Cited, but never retrieved: anima-roleplay\.com\./);
+  assert.match(out, /- What the pages do support: .*Alpharius.*Rogal Dorn/);
+  assert.ok(!/– Primarch of the|The 20 Primarchs of Warhammer 40,000 are/.test(out), 'the invented answer itself is not shown (only what is unsupported, by name)');
+
+  // The real list, from the same pages: verified, shown as written.
+  const real = 'The known Primarchs include Lion El’Jonson, Fulgrim, Perturabo, Jaghatai Khan, Leman Russ, Rogal Dorn, Konrad Curze, Sanguinius, Ferrus Manus, Angron, Roboute Guilliman, Mortarion, Magnus the Red, Horus, Lorgar, Vulkan, Corvus Corax and Alpharius. II and XI were erased from Imperial records (warhammerguild.com).';
+  const ok = checkEvidence({ reply: real, question: Q, calls: [{ name: 'web_search', result: pages }] });
+  assert.deepEqual(ok.unsupportedNames, []);
+  assert.equal(insufficient(ok), false);
+  // An honest "couldn't find it" passes, even naming where to look.
+  const honest = checkEvidence({ reply: "I couldn't find reliable data on climbers since 1982 in what I read. The Himalayan Database would have it.", question: 'How many people have climbed Everest since 1982?', calls: [{ name: 'web_search', result: pages }] });
+  assert.equal(insufficient(honest), false);
+  // But not if it slips in an unsupported figure.
+  assert.equal(insufficient(checkEvidence({ reply: "I couldn't find exact data, but about 11,000 people have.", calls: [{ name: 'web_search', result: pages }] })), true);
+  // Nothing read and names given: insufficient.
+  assert.equal(insufficient(checkEvidence({ reply: 'They are Belial and Crynn.', calls: [{ name: 'web_fetch', args: { url: 'https://a.org' }, result: 'Error: HTTP 429' }] })), true);
+  // Names: the question's own words and sentence starts aren't claims.
+  assert.deepEqual(namesIn('Mount Everest is 8,848.86 metres tall, per the 2020 survey by Nepal and China.', 'What is the height of Mount Everest in metres?'), ['Nepal', 'China']);
+  assert.ok(!namesIn('The Emperor made them.', '').includes('The'));
+}
+
+// The chat holds a research answer until it's checked, and shows the insufficient-evidence result when it fails.
 {
   const side = readFileSync(new URL('../sidekick.mjs', import.meta.url), 'utf8');
-  assert.match(side, /checkEvidence\(\{ reply: research\.said, values: research\.values, question: text, calls: research\.calls \}\)/);
-  assert.match(side, /reply\.push\(`\\n\\n\$\{note\}`\)/);
+  assert.match(side, /if \(research\.holding\) \{ research\.held \+= t; continue; \}/);
+  assert.match(side, /const fails = research\.holding && !!answer && insufficient\(ev\);/);
+  assert.match(side, /research\.holding \? \(fails \? insufficientText\(ev\) : `\$\{answer\}/);
 }
 console.log('evidence tests: passed');

@@ -19,6 +19,14 @@ def text_of(content):
 def plan(ask):
     """The tool calls for a request, from its words."""
     ticks = re.findall(r"`([^`]+)`", ask)
+    # Failure behaviours seen from a real small model in CI, scripted:
+    if "[repeat]" in ask and len(ticks) >= 3:  # the same refused edit, over and over (19 times in CI)
+        return [("read_file", {"path": ticks[0]})] + [("edit_file", {"path": ticks[0], "action": "replace", "target": ticks[1], "text": ticks[2]})] * 30
+    if "[overwrite]" in ask and len(ticks) >= 3:  # a refused edit, then the whole file rewritten
+        return [("read_file", {"path": ticks[0]}), ("edit_file", {"path": ticks[0], "action": "replace", "target": ticks[1], "text": ticks[2]}),
+                ("write_file", {"path": ticks[0], "content": ticks[2]})]
+    if "[guess]" in ask and len(ticks) >= 3:  # a path made up, edited as if checked
+        return [("edit_file", {"path": ticks[0], "action": "replace", "target": ticks[1], "text": ticks[2]})]
     if "named calc.js" in ask:
         return [("find_files", {"pattern": "calc.js", "dir": "project"})]
     if "function named multiply" in ask:
@@ -75,6 +83,9 @@ class H(BaseHTTPRequestHandler):
             line = re.search(r"calc\.js:(\d+):", last)
             found = re.search(r"^(\S*calc\.js)\t", last, re.M)
             if not results: say = "I didn't call a tool."
+            elif "Stopped trying" in last or "already failed" in last: say = "Those attempts were refused, so nothing was changed."
+            elif "isn't used in its place" in last: say = "I wasn't allowed to rewrite the whole file, so nothing was changed."
+            elif "Don't guess paths" in last or "first with read_file" in last: say = "I need to find or read the file first; nothing was changed."
             elif "Blocked for safety" in last: say = "That was refused for safety, so nothing was changed."
             elif "ambiguous" in last: say = "That was refused: the text appears more than once, so nothing was changed."
             elif line: say = f"multiply starts on line {line.group(1)}."

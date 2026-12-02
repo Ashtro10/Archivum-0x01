@@ -21,10 +21,11 @@ const { createTools } = await import('../tools.mjs');
 const noop = async () => {};
 const ws = path.join(HOME, 'work'); fs.mkdirSync(ws, { recursive: true });
 const asked = [];
-const { tools } = createTools({ allowActions: () => true, ui: () => {}, openUrl: noop, onCommitments: noop, showList: noop, fmtWhen: String, commitmentsText: () => '',
+const { tools, nextTurn } = createTools({ allowActions: () => true, ui: () => {}, openUrl: noop, onCommitments: noop, showList: noop, fmtWhen: String, commitmentsText: () => '',
   userName: 'Test', ask: async (o) => { asked.push(o.placeholder); return null; }, workdir: ws, own: ws, editBackupDir: path.join(HOME, 'CLU 2', 'Edit Backups') });
-const edit = (a) => tools.find((t) => t.name === 'edit_file').execute(a, undefined);
-const find = (a) => tools.find((t) => t.name === 'find_files').execute(a, undefined);
+// Read first (edit_file refuses unread files); each call is a request of its own for the per-request guard.
+const edit = async (a) => { nextTurn(); await tools.find((t) => t.name === 'read_file').execute({ path: a.path }, undefined).catch(() => {}); nextTurn(); return tools.find((t) => t.name === 'edit_file').execute(a, undefined); };
+const find = (a) => { nextTurn(); return tools.find((t) => t.name === 'find_files').execute(a, undefined); };
 const put = (f, s) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, s); return f; };
 const read = (f) => fs.readFileSync(f, 'utf8');
 const results = [];

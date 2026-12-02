@@ -12,6 +12,8 @@ import { parseSipsSize, readProblem, rematch, sameBounds, shotFits, shotMap, sho
 import { ASK, BLOCK, checkDrawAction, checkFetch, checkFind, checkOpen, checkRead, checkWrite, classifyCommand, isRiskyClick, isYes, riskyKind } from './safety.mjs';
 import { EDIT_ACTIONS, EDIT_MAX_BYTES, FIND_LIMIT, FIND_MAX_LIMIT, decodeFile, encodeFile, findFiles, findText, hashOf, planEdit, safeWrite, withFileLock } from './filetools.mjs';
 import { roamiesDir } from './datadir.mjs';
+import { createToolGuard } from './toolguard.mjs';
+import { realpathSync } from 'node:fs';
 import { CARDS, DrawArgs, drawModelSchema, LIMITS, checkDraw, createLists, createParts, createPhotos, describeParts, faviconFor, pickTextMatch, quizNote, readSecs, resolveTargets, unjson } from './draw.mjs';
 import { plain } from './intro.mjs';
 import { withResearch, withWikimediaFetch } from './research.mjs';
@@ -298,7 +300,7 @@ export function oneYesNoAtATime(ask) {
   };
 }
 
-export function createTools({ allowActions, ui, ask, openUrl, onCommitments, focus = null, firedReminders = () => [], showList, fmtWhen, commitmentsText, userName, onPlan = () => {}, speak = () => false, onHandoff = () => {}, watchClicks = () => {}, onInkGone = () => {}, askShell = async () => ({ ok: false, error: 'Roamies isn\'t running.' }), workdir = HOME, own = null, sideSearch = async () => null, pointScale = () => 'pixels', skipAllow = () => false, jobs = null, skills = null, saveAvatarPin = () => {}, editBackupDir = null }) {
+export function createTools({ allowActions, ui, ask, openUrl, onCommitments, focus = null, firedReminders = () => [], showList, fmtWhen, commitmentsText, userName, onPlan = () => {}, speak = () => false, onHandoff = () => {}, watchClicks = () => {}, onInkGone = () => {}, askShell = async () => ({ ok: false, error: 'Roamies isn\'t running.' }), workdir = HOME, own = null, sideSearch = async () => null, pointScale = () => 'pixels', skipAllow = () => false, jobs = null, skills = null, saveAvatarPin = () => {}, editBackupDir = null, onToolStop = () => {} }) {
   const webFetch = createWebFetchTool(undefined, { guardUrl: guardFetch });
   // Relative paths (and run_command) start in workdir: ~/Roamies for the chat, its own folder for an agent.
   const at = (p) => { const s = String(p ?? ''); return /^~(?=$|\/|\\)/.test(s) || path.isAbsolute(s) || /^[a-z]:[\\/]/i.test(s) ? s : path.join(workdir, s); };
@@ -384,6 +386,12 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, foc
   // Only the yes/no is skipped (skipAllow: the user turned "Skip Allow prompts" on). BLOCK verdicts never reach here.
   // edit_file's undo: the backup of the last edit to each file, while the file is still as that edit left it.
   const undoable = new Map();
+  // CLU 2: files whose contents or place the model has seen (read, found, listed, searched, written). edit_file changes
+  // only these: a guessed path is never edited as if it had been checked.
+  const seen = new Set();
+  const realOrSame = (p) => { try { return realpathSync.native(p); } catch { return p; } };
+  const markSeen = (p) => { const e = expand(p); seen.add(e); seen.add(realOrSame(e)); };
+  const notFound = (p) => `${p} doesn't exist. Don't guess paths: find_files looks in your working folder (${workdir}) or a folder the user names; then use the path it gives.`;
   async function confirm(question, ctx) {
     if (skipAllow()) return true;
     const answer = await ask({ placeholder: question, choices: ['Allow', "Don't allow"] }, ctx?.signal);
@@ -1052,15 +1060,24 @@ A drawing stays until it's cleared, the window changes or the next one replaces 
       },
     },
     {
-      name: 'read_file', description: 'Read a text file. Paths may start with ~. Files with passwords or keys (.ssh, .env, auth.json, keychains) are off limits.',
+      name: 'read_file', description: `Read a text file. Relative paths start in your working folder (${workdir}); paths may start with ~. Each line comes with its number and a tab in front (not part of the file: leave them out of edit_file's target). Files with passwords or keys (.ssh, .env, auth.json, keychains) are off limits.`,
       parameters: z.object({ path: z.string() }),
-      execute: async ({ path: p }) => clip(await fs.readFile(allowed(checkRead(at(p), HOME)), 'utf8'), 60_000),
+      execute: async ({ path: p }) => {
+        const f = allowed(checkRead(at(p), HOME));
+        const text = await fs.readFile(f, 'utf8').catch((e) => { throw e.code === 'ENOENT' ? new Error(notFound(at(p))) : e; });
+        markSeen(f);
+        const lines = text.split('\n'), w = String(lines.length).length;
+        if (lines.at(-1) === '') lines.pop();
+        return clip(lines.map((l, i) => `${String(i + 1).padStart(w)}\t${l}`).join('\n'), 60_000);
+      },
     },
     {
       name: 'list_files', description: 'List the files and folders in a directory.',
       parameters: z.object({ dir: z.string() }),
       execute: async ({ dir }) => {
-        const ents = await fs.readdir(allowed(checkRead(at(dir), HOME)), { withFileTypes: true });
+        const d = allowed(checkRead(at(dir), HOME));
+        const ents = await fs.readdir(d, { withFileTypes: true }).catch((e) => { throw e.code === 'ENOENT' ? new Error(notFound(at(dir))) : e; });
+        for (const e of ents.slice(0, 300)) if (e.isFile()) markSeen(path.join(d, e.name));
         return ents.slice(0, 300).map((e) => (e.isDirectory() ? e.name + '/' : e.name)).join('\n') + (ents.length > 300 ? `\n…and ${ents.length - 300} more` : '');
       },
     },
@@ -1069,7 +1086,9 @@ A drawing stays until it's cleared, the window changes or the next one replaces 
       parameters: z.object({ pattern: z.string(), dir: z.string() }),
       execute: async ({ pattern, dir }) => {
         const d = allowed(checkRead(at(dir), HOME, { recursive: true }));
-        return clip(await searchText(pattern, d), 12_000);
+        const out = await searchText(pattern, d);
+        for (const m of out.matchAll(/^(.+?):\d+:/gm)) markSeen(path.isAbsolute(m[1]) ? m[1] : path.join(d, m[1]));
+        return clip(out, 12_000);
       },
     },
     {
@@ -1084,6 +1103,7 @@ A drawing stays until it's cleared, the window changes or the next one replaces 
         if (v.level === ASK && !(await confirm(v.reason, ctx))) throw new Error(`${userName} said no, so I didn't write ${p}.`);
         await fs.mkdir(path.dirname(f), { recursive: true });
         await fs.writeFile(f, content);
+        markSeen(f);
         return `Wrote ${content.length} characters to ${f}.`;
       },
     },
@@ -1099,7 +1119,7 @@ A drawing stays until it's cleared, the window changes or the next one replaces 
         if (!allowActions()) throw new Error(actionsOff);
         p = at(p);
         const st = await fs.stat(expand(p)).catch(() => null);
-        if (!st) throw new Error(`${p} doesn't exist, so nothing was changed. edit_file only changes existing files; to make one, use write_file.`);
+        if (!st) throw new Error(`${notFound(p)} Nothing was changed (edit_file only changes existing files).`);
         if (!st.isFile()) throw new Error(`${p} isn't a file, so nothing was changed.`);
         if (st.size > EDIT_MAX_BYTES) throw new Error(`${p} is over ${EDIT_MAX_BYTES >> 20} MB, too big for edit_file.`);
         // A file with hard links has other names that no path check can see (one could be a key file under an
@@ -1109,6 +1129,7 @@ A drawing stays until it's cleared, the window changes or the next one replaces 
         // agent's own folder: a yes). It also covers where a symlink really leads; the real file is what gets written.
         const v = checkWrite(p, HOME, { exists: true, own });
         const f = await fs.realpath(allowed(v));
+        if (!seen.has(f) && !seen.has(expand(p))) throw new Error(`Read ${p} first with read_file (or find it with find_files), then edit it: edit_file only changes a file you have looked at in this conversation, so the path and the text are checked, not guessed. Nothing was changed.`);
         const backups = editBackupDir ?? path.join(roamiesDir(), 'Edit Backups');
         return withFileLock(path.join(backups, 'locks'), f, async () => {
           const before = await fs.readFile(f);
@@ -1128,12 +1149,13 @@ A drawing stays until it's cleared, the window changes or the next one replaces 
           const bytes = encodeFile(plan.text, file);
           const { backup, hash } = await safeWrite(f, before, bytes, { backupDir: backups });
           undoable.set(f, { backup, hash });
+          markSeen(f);
           return `Edited ${f}: ${what}${plan.added ? `, ${plan.added} line${plan.added === 1 ? '' : 's'} in` : ''}. The file is now ${bytes.length} bytes (${file.encoding}${file.bom ? ' with BOM' : ''}${plan.text.includes('\r\n') ? ', CRLF' : ''}, as before). Backed up first; edit_file with action "undo" reverts it. Read it back to check the change.`;
         });
       },
     },
     {
-      name: 'find_files', description: `Find files and folders by name or glob pattern ("*.md", "report*.pdf", "src/**/*.test.js") under one folder (default: the folder you work in). Skips node_modules, .git, build output and caches, and hidden files unless hidden is true; include lists skipped folder names to search anyway. Returns each path with its type, size and when it changed, at most limit (default ${FIND_LIMIT}).`,
+      name: 'find_files', description: `Find files and folders by name or glob pattern ("*.md", "report*.pdf", "src/**/*.test.js") under one folder (default: your working folder, ${workdir}). Skips node_modules, .git, build output and caches, and hidden files unless hidden is true; include lists skipped folder names to search anyway. Returns each path with its type, size and when it changed, at most limit (default ${FIND_LIMIT}).`,
       parameters: z.object({
         pattern: z.string(),
         dir: z.string().optional(),
@@ -1150,7 +1172,9 @@ A drawing stays until it's cleared, the window changes or the next one replaces 
         // Each folder entered and each result goes through the same read check as read_file: key and password files
         // and other apps' private data are left out, also when a symlink leads there.
         const allowEntry = (abs) => checkRead(abs, HOME).level !== BLOCK;
-        return clip(findText(root, pattern, await findFiles(root, pattern, { limit, hidden, include, allowEntry })), 40_000);
+        const found = await findFiles(root, pattern, { limit, hidden, include, allowEntry });
+        for (const r of found.results) if (r.type === 'file') markSeen(r.path);
+        return clip(findText(root, pattern, found), 40_000);
       },
     },
     {
@@ -1401,5 +1425,14 @@ A drawing stays until it's cleared, the window changes or the next one replaces 
     const b = r?.window?.bounds;
     return Array.isArray(b) && b.length === 4 && b.every(Number.isFinite) ? b : null;
   }
-  return { tools, hands, whereNow, frontNow, frontBounds, ink: inkEvents, nextTurn: () => ++turn };
+  // CLU 2: every tool's failures go through the guard (toolguard.mjs), per request.
+  const guard = createToolGuard({
+    scope: () => turn,
+    target: (name, a) => (typeof a?.path === 'string' ? realOrSame(expand(at(a.path))) : typeof a?.dir === 'string' ? realOrSame(expand(at(a.dir))) : typeof a?.url === 'string' ? a.url : name === 'run_command' ? String(a?.command ?? '') : null),
+    exists: (p) => existsSync(p),
+    onStop: (reason) => onToolStop(reason),
+  });
+  return { tools: tools.map(guard.wrap), hands, whereNow, frontNow, frontBounds, ink: inkEvents, nextTurn: () => ++turn, guard,
+    // A new conversation: no file counts as looked at yet.
+    forgetSeen: () => seen.clear() };
 }

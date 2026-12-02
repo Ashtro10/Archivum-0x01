@@ -165,6 +165,14 @@ export function planEdit(text, { action, target, text: add = '' }) {
   const fit = (s) => (crlf ? s.replace(/\r?\n/g, '\r\n') : s);
   let t = target, at = indexesOf(text, t);
   if (!at.length && crlf) { t = fit(target); at = indexesOf(text, t); }
+  // Copied from read_file with its line numbers ("  12\tcode"): the numbers aren't in the file.
+  const numbered = (x) => typeof x === 'string' && x.split('\n').filter(Boolean).length > 0 && x.split('\n').filter(Boolean).every((l) => /^ *\d+\t/.test(l));
+  if (!at.length && numbered(target)) {
+    target = target.replace(/^ *\d+\t/gm, '');
+    if (numbered(add)) add = add.replace(/^ *\d+\t/gm, '');
+    t = target; at = indexesOf(text, t);
+    if (!at.length && crlf) { t = fit(target); at = indexesOf(text, t); }
+  }
   if (!at.length) {
     const loose = indexesOf(text.replace(/[ \t]+/g, ' '), target.replace(/[ \t]+/g, ' ')).length;
     throw new Error(`The target text isn't in the file, so nothing was changed.${loose ? ' It is there with different spacing: copy it exactly, spaces and tabs included.' : ' Read the file again and copy the exact text.'}`);

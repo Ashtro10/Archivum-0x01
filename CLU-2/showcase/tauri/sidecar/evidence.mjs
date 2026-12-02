@@ -71,6 +71,36 @@ export function citedSites(text) {
   return [...out];
 }
 
+// Capitalised words that start sentences or name nothing in particular: not claims to check.
+const COMMON = new Set(('the a an this that these those here there in on at of and or but if when while so as to for with by from i it its they ' +
+  'their them we you he she his her our your my me us one two three four five six seven eight nine ten first second third last also however both ' +
+  'each all some most many several other others another according note sources source yes no not unknown known official overall total today ' +
+  'currently later earlier after before during since until about above below between among including include includes based see read let ' +
+  'what which who whom whose why how where then than thus therefore although though because instead even still just only very much more less ' +
+  'january february march april may june july august september october november december monday tuesday wednesday thursday friday saturday sunday').split(' '));
+const squash = (x) => String(x ?? '').toLowerCase().replace(/[’‘`]/g, "'").replace(/[\s\-‐‑–—_]+/g, ' ').trim();
+/** Proper names in a reply: runs of capitalised words (Roboute Guilliman, Lion El'Jonson, Horus), not counting words
+ *  that start sentences, common words, or the question's own words. */
+export function namesIn(text, question = '') {
+  // Links and their labels name sources, which the citation check covers.
+  const plain = String(text ?? '').replace(/\[([^\]]*)\]\([^)]*\)/g, ' ').replace(/https?:\/\/\S+/g, ' ');
+  const asked = new Set(squash(question).split(/[^\p{L}']+/u).filter(Boolean).flatMap((w) => [w, w.replace(/s$/, '')]));
+  const plainWord = (w) => COMMON.has(squash(w)) || asked.has(squash(w)) || asked.has(squash(w).replace(/s$/, ''));
+  const out = new Set();
+  for (const m of plain.matchAll(/(?<![\p{L}'’])\p{Lu}[\p{Ll}'’]+(?:[ \-]\p{Lu}[\p{L}'’]+){0,3}/gu)) {
+    const words = m[0].split(/[ \-]/);
+    // Leading common words drop off ("The Emperor" → Emperor); what remains is a name unless it's the question's own.
+    while (words.length && plainWord(words[0])) words.shift();
+    while (words.length && plainWord(words.at(-1))) words.pop();
+    if (!words.length) continue;
+    const name = words.join(' ');
+    if (words.length === 1 && name.length < 3) continue;
+    out.add(name);
+  }
+  return [...out];
+}
+const DECLINES = /couldn'?t (find|confirm|verify)|could not (find|confirm|verify)|wasn'?t able to (find|confirm)|no (reliable |specific )?(data|figures|information|statistics)|didn'?t find|not (able|possible) to (find|confirm)|don'?t contain/i;
+
 /**
  * The check for one turn. `reply`: the text shown; `values`: numbers it plotted (graphs); `question`: what was asked
  * (figures from the question itself aren't claims); `calls`: the turn's research tool calls.
@@ -84,10 +114,40 @@ export function checkEvidence({ reply = '', values = [], question = '', calls = 
   const figures = [...new Set([...figuresIn(reply), ...values.flatMap((v) => figuresIn(String(v)))])].filter((n) => !asked.has(n));
   const unsupportedNumbers = figures.filter((n) => !new RegExp(`(^|[^\\d.])${n.replace('.', '\\.')}(?![\\d])`).test(ev));
   const unreadCitations = citedSites(reply).filter((s) => !got.read.some((r) => sameSite(r, s)));
-  return { read: got.read, figures, unsupportedNumbers, unreadCitations, nothingRead: got.read.length === 0 && !got.text, researched };
+  const text = squash(got.text), names = namesIn(reply, question);
+  // A name is in the pages as written, or (for a longer one) without its last word, that word also being in them:
+  // "Blood Angels Legion" when the pages say "Blood Angels" and "Legion"; "Horus Leucotus" is not ("Leucotus" isn't).
+  const found = (n) => {
+    const q = squash(n).replace(/'s$/, ''), w = q.split(' ');
+    return text.includes(q) || (w.length > 1 && text.includes(w.slice(0, -1).join(' ')) && new RegExp(`(^|[^\\p{L}])${w.at(-1)}([^\\p{L}]|$)`, 'u').test(text));
+  };
+  const unsupportedNames = names.filter((n) => !found(n));
+  const supported = [...names.filter((n) => !unsupportedNames.includes(n)), ...figures.filter((f) => !unsupportedNumbers.includes(f))];
+  return { read: got.read, figures, unsupportedNumbers, unreadCitations, names, unsupportedNames, supported, declines: DECLINES.test(reply),
+    nothingRead: got.read.length === 0 && !got.text, researched };
 }
 
-const list = (xs) => xs.slice(0, 8).join(', ') + (xs.length > 8 ? ` and ${xs.length - 8} more` : '');
+/** Whether a research answer fails verification: an unsupported figure, a citation never retrieved, or names not in
+ *  the retrieved text (two or more, and at least a quarter of those named), or claims when nothing could be read. An
+ *  answer that says it couldn't find the information and names no figure or source passes. */
+export function insufficient(r) {
+  if (!r?.researched) return false;
+  if (r.unsupportedNumbers.length || r.unreadCitations.length) return true;
+  if (r.declines) return false;
+  if (r.nothingRead) return r.names.length > 0;
+  return r.unsupportedNames.length >= 2 && r.unsupportedNames.length / Math.max(1, r.names.length) >= 0.25;
+}
+/** What the app shows instead of a research answer that failed verification: the answer is not given as fact. */
+export function insufficientText(r) {
+  const lines = [`Insufficient evidence. I checked this answer against what I actually retrieved${r.read.length ? ` (${list(r.read)})` : ' (nothing could be read)'} and it isn't supported, so I'm not giving it.`];
+  const missing = [...r.unsupportedNames, ...r.unsupportedNumbers];
+  if (missing.length) lines.push(`- Not found in any page read: ${list(missing, 12)}.`);
+  if (r.unreadCitations.length) lines.push(`- Cited, but never retrieved: ${list(r.unreadCitations)}.`);
+  if (r.supported.length) lines.push(`- What the pages do support: ${list(r.supported)}.`);
+  lines.push('Ask me to search again, or point me to a source to read.');
+  return lines.join('\n');
+}
+const list = (xs, n = 8) => xs.slice(0, n).join(', ') + (xs.length > n ? ` and ${xs.length - n} more` : '');
 /** The app's line under a reply that breaks the rule, or '' when everything checks out. */
 export function evidenceNote(r) {
   if (!r) return '';

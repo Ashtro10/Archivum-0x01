@@ -9,7 +9,8 @@ import { pointScale, registerRuntimeModels } from '@kenkaiiii/gg-core';
 import { pathToFileURL } from 'node:url';
 import { z } from 'zod';
 import { ClaudeCodeAgent } from './claudecode.mjs';
-import { agentEvents } from './agentstream.mjs';
+import { agentEvents, modelTransport } from './agentstream.mjs';
+import { gatedFetch, remoteSlots } from './localslot.mjs';
 import { createTools } from './tools.mjs';
 import { leanTools } from './lean.mjs';
 import { agentSystem, checkFinish, toolsFor } from './agents.mjs';
@@ -33,7 +34,8 @@ function request(msg, signal) {
   });
 }
 
-let allow = true, agent = null, route = 'api', started = false;
+const slotsRemote = remoteSlots({ request: (msg, signal) => request(msg, signal), send: (m) => send(m) });
+let allow = true, agent = null, route = 'api', started = false, toolStopped = null;
 const queued = [];
 function steer(text) {
   const t = `(Message from the user while you work: ${text})`;
@@ -43,10 +45,11 @@ function steer(text) {
 }
 
 process.on('message', (m) => {
-  if (m?.t === 'start' && !started) { started = true; run(m).catch((e) => end(false, String(e?.message ?? e).slice(0, 300))); }
+  if (m?.t === 'start' && !started) { started = true; run(m).catch((e) => end(false, (toolStopped ?? String(e?.message ?? e)).slice(0, 300))); }
   else if (m?.t === 'reply') { const r = waiting.get(m.id); waiting.delete(m.id); r?.(m.value ?? null); }
   else if (m?.t === 'steer' && typeof m.text === 'string') steer(m.text.slice(0, 4000));
   else if (m?.t === 'allow') allow = !!m.on;
+  else if (m?.t === 'slot_preempt') slotsRemote.onPreemptMessage(m);
 });
 
 function end(ok, error) {
@@ -93,6 +96,8 @@ async function run({ agent: a, model: md, content }) {
   let result = null;
   const ask = (opts, signal) => request({ t: 'ask', question: String(opts?.placeholder ?? '').slice(0, 300), ...(opts?.always ? { always: true } : {}) }, signal).then((yes) => (yes ? 'yes' : null));
   const { tools: all } = createTools({
+    // CLU 2: the tool guard ended the run (too many failed calls, or a refused one repeated): it ends, saying why.
+    onToolStop: (reason) => { if (!toolStopped) { toolStopped = reason; ctl?.abort(); } },
     allowActions: () => allow, ui: () => {}, openUrl: () => {}, onCommitments: () => {}, showList: () => {}, fmtWhen: (ms) => new Date(ms).toLocaleString(),
     commitmentsText: () => '', userName: a.userName || 'The user', workdir: a.dir, own: a.dir, pointScale: () => pointScale(md.model ?? ''),
     ask,
@@ -137,7 +142,9 @@ async function run({ agent: a, model: md, content }) {
   else if (route === 'claude-code') agent = new ClaudeCodeAgent({ ...common, executable: md.cc.executable, env: md.cc.env, cwd: a.dir });
   else {
     agent = new Agent({
-      ...common, provider: md.provider, maxTurnExtensions: 0, baseUrl: md.baseUrl, transportSessionId: a.id ? `roamies-agent-${a.id}` : undefined,
+      ...common, provider: md.provider, maxTurnExtensions: 0, baseUrl: md.baseUrl,
+      // CLU 2: a model on this computer: each request waits for the slot the main process holds, the chat first.
+      ...(md.slot ? { fetch: gatedFetch(modelTransport(), slotsRemote, 'background') } : {}), transportSessionId: a.id ? `roamies-agent-${a.id}` : undefined,
       resolveCredentials: async () => {
         const c = await request({ t: 'creds' });
         if (!c?.apiKey) throw new Error(c?.error || 'No sign-in for this model.');
@@ -159,7 +166,8 @@ async function run({ agent: a, model: md, content }) {
       else if (e.type === 'error') throw e.error;
     }
   };
-  await once(content);
+  await once(content).catch((e) => { if (!toolStopped) throw e; });
+  if (toolStopped) return end(false, toolStopped);
   // Claude Code has no mid-run steering: what was said meanwhile is the next turn.
   while (queued.length && !outOfTurns) await once(queued.splice(0).join('\n'));
   if (!result && !outOfTurns) await once('(You stopped without calling finish. Call finish now with what you made. If you couldn\'t make it, finish with an outcome that says so in plain words.)');

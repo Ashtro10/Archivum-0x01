@@ -332,6 +332,11 @@ function makeProject() {
 const used = (r, name) => r.tools.filter((t) => t.name === name);
 const toolErrors = (r) => r.toolResults.filter((d) => !d.ok).map((d) => d.result);
 const fileTests = {
+  // K0: the round-1 wording, with no folder named. The model must find its working folder from the tools (their
+  // descriptions now name it) instead of guessing paths.
+  K0: { q: 'In the project folder in your workspace there is a file named calc.js. Find it and tell me its full path.', before: async () => makeProject(),
+    check: (r) => ({ toolsUsed: r.tools.map((t) => t.name), toolArgs: r.tools.map((t) => t.args), namesSrcCalc: /src[\\/]+calc\.js/.test(r.reply),
+      guessedMissing: toolErrors(r).filter((e) => /doesn't exist|isn't a folder|ENOENT/.test(e ?? '')).length, toolErrors: toolErrors(r), reply: r.reply.slice(0, 300) }) },
   // The folder is named in full, as a user would: "your workspace" alone left a small model guessing paths
   // (/home/name/workspace, ~/Documents) in run 46782011055.
   K1: { q: `Somewhere in the folder \`${PROJECT}\` there is a file named calc.js. Find it and tell me its full path.`, before: async () => makeProject(),
@@ -428,7 +433,31 @@ const watchTests = {
       message: r.errors.at(-1) ?? null, saysDeadline: /the longest a request may take/.test(r.errors.at(-1) ?? ''), seconds: Math.round(r.ms / 1000),
       deadlineMin: Number(process.env.E2E_DEADLINE_MIN) || null }) },
 };
-Object.assign(TESTS, fileTests, watchTests);
+// ---------- The chat first on a model that answers one request at a time (P1, P2). ----------
+// P1 makes a conversation; P2 starts a new one (the old one gets its memory pass, a background request) and asks at
+// once. Before localslot.mjs the question waited behind the memory pass and could be cut off as stalled (CI round 1).
+const slotTests = {
+  P1: { q: 'What is 17 multiplied by 3? Answer with just the number.', check: (r) => ({ says51: /\b51\b/.test(r.reply), seconds: Math.round(r.ms / 1000) }) },
+  P2: { q: 'What is 17 multiplied by 3? Answer with just the number.',
+    check: (r) => ({ says51: /\b51\b/.test(r.reply), stalled: r.routes.some((x) => x.kind === 'stalled'), errors: r.errors, seconds: Math.round(r.ms / 1000), firstTextMs: r.firstTextMs,
+      preempted: logLines(new Date(Date.now() - 15 * 60_000).toISOString()).filter((l) => l.kind === 'slot_preempt').length,
+      memoryPass: logLines(new Date(Date.now() - 15 * 60_000).toISOString()).filter((l) => /^memory/.test(l.kind)).map((l) => l.kind) }) },
+};
+// ---------- When tool calls fail (M1–M4), with a scripted stand-in model (e2e/mocks/tool_script_mock.py). ----------
+// The same failures a real small model made in CI, played by the stand-in: the app must stop them, not the model.
+const guardTests = {
+  M1: { q: `[repeat] In \`${CALC}\`, change \`return a;\` to \`return b;\`.`, before: async () => { if (!existsSync(CALC)) makeProject(); writeFileSync(CALC, CALC_TEXT); },
+    check: (r) => ({ editCalls: used(r, 'edit_file').length, ranEdits: r.toolResults.filter((d) => /ambiguous/.test(d.result ?? '')).length, toolStopped: r.routes.length >= 0 && logLines(r0(r)).some((l) => l.kind === 'tool_stop'),
+      message: r.errors.at(-1) ?? null, fileUnchanged: readOr(CALC) === CALC_TEXT, seconds: Math.round(r.ms / 1000) }) },
+  M2: { q: `[overwrite] In \`${CALC}\`, change \`return a;\` to \`return b;\`.`, before: async () => { if (!existsSync(CALC)) makeProject(); writeFileSync(CALC, CALC_TEXT); },
+    check: (r) => ({ toolsUsed: r.tools.map((t) => t.name), toolErrors: toolErrors(r), writeRefused: toolErrors(r).some((e) => /isn't used in its place/.test(e ?? '')), fileUnchanged: readOr(CALC) === CALC_TEXT, reply: r.reply }) },
+  M3: { q: `[guess] In \`/home/runner/calc.js\`, change \`return a * b;\` to \`return a * b; // checked\`.`,
+    check: (r) => ({ toolErrors: toolErrors(r), saysDontGuess: toolErrors(r).some((e) => /Don't guess paths: find_files looks in your working folder/.test(e ?? '')), reply: r.reply }) },
+  M4: { q: `[guess] In \`${CALC}\`, change \`function add\` to \`function plus\`.`, before: async () => { if (!existsSync(CALC)) makeProject(); writeFileSync(CALC, CALC_TEXT); },
+    check: (r) => ({ toolErrors: toolErrors(r), refusedUnread: toolErrors(r).some((e) => /first with read_file/.test(e ?? '')), fileUnchanged: readOr(CALC) === CALC_TEXT, reply: r.reply }) },
+};
+const r0 = (r) => new Date(Date.now() - r.ms - 5000).toISOString();
+Object.assign(TESTS, fileTests, watchTests, slotTests, guardTests);
 
 const results = { started: new Date().toISOString(), primary: PRIMARY, backup: BACKUP ?? null, tests: [] };
 const save = () => writeFileSync(OUT, JSON.stringify(results, null, 2));

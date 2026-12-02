@@ -29,9 +29,12 @@ const backups = path.join(HOME, 'CLU 2', 'Edit Backups');
 function agentTools(dir, { allow = true, answer = 'Allow' } = {}) {
   const asked = [];
   const ask = async (o) => { asked.push(o.placeholder); return answer; };
-  const { tools } = createTools({ ...base, allowActions: () => allow, ask, workdir: dir, own: dir, editBackupDir: backups });
+  const { tools, nextTurn } = createTools({ ...base, allowActions: () => allow, ask, workdir: dir, own: dir, editBackupDir: backups });
   const t = (n) => tools.find((x) => x.name === n);
-  return { edit: (a) => t('edit_file').execute(a, undefined), find: (a) => t('find_files').execute(a, undefined), asked, tools };
+  // As an agent does now: the file is read before it's edited (edit_file refuses unread files). Each call is a request of
+  // its own, so one section's deliberate failures don't add up in the per-request guard (tested in toolguard.test.mjs).
+  const edit = async (a) => { nextTurn(); await t('read_file').execute({ path: a.path }, undefined).catch(() => {}); nextTurn(); return t('edit_file').execute(a, undefined); };
+  return { edit, find: (a) => { nextTurn(); return t('find_files').execute(a, undefined); }, asked, tools };
 }
 const ws = (name) => { const d = path.join(HOME, 'work', name); fs.mkdirSync(d, { recursive: true }); return d; };
 const put = (f, s) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, s); return f; };
@@ -96,7 +99,7 @@ const ok = (name) => { passed++; console.log(`  ok ${name}`); };
   const before = read(f);
   await assert.rejects(edit({ path: f, action: 'replace', target: '- missing', text: 'x' }), /isn't in the file, so nothing was changed/);
   await assert.rejects(edit({ path: f, action: 'replace', target: '-  other', text: 'x' }), /isn't in the file/);
-  await assert.rejects(edit({ path: path.join(dir, 'nope.md'), action: 'replace', target: 'a', text: 'b' }), /doesn't exist, so nothing was changed/);
+  await assert.rejects(edit({ path: path.join(dir, 'nope.md'), action: 'replace', target: 'a', text: 'b' }), /doesn't exist\. Don't guess paths: find_files looks in your working folder .* Nothing was changed/);
   assert.ok(!fs.existsSync(path.join(dir, 'nope.md')), 'edit_file never creates a file');
   ok('missing target text and missing file: refused, nothing created');
   await assert.rejects(edit({ path: f, action: 'replace', target: '- item', text: '- thing' }), /2 times \(lines 2, 3\).*ambiguous/);
@@ -211,6 +214,7 @@ const ok = (name) => { passed++; console.log(`  ok ${name}`); };
   // The chat (no folder of its own): every edit of an existing file asks, as write_file's overwrite does.
   const asked = [];
   const { tools } = createTools({ ...base, allowActions: () => true, ask: async (o) => { asked.push(o.placeholder); return 'Allow'; }, workdir: HOME, editBackupDir: backups });
+  await tools.find((t) => t.name === 'read_file').execute({ path: f });
   await tools.find((t) => t.name === 'edit_file').execute({ path: f, action: 'replace', target: 'one', text: 'two' });
   assert.equal(asked.length, 1); assert.equal(read(f), 'two\n');
   assert.deepEqual(redactArgs('edit_file', { path: f, action: 'replace', target: 'sk-secret-value', text: 'hunter2' }), { path: f, action: 'replace', target: '[15 chars]', text: '[7 chars]' });
@@ -252,6 +256,8 @@ const ok = (name) => { passed++; console.log(`  ok ${name}`); };
 const [dir, i, backups] = process.argv.slice(2);
 const { tools } = createTools({ allowActions: () => true, ui: () => {}, openUrl: () => {}, onCommitments: () => {}, showList: () => {}, fmtWhen: String, commitmentsText: () => '', userName: 'T', ask: async () => 'Allow', workdir: dir, own: dir, editBackupDir: backups });
 const edit = tools.find((t) => t.name === 'edit_file');
+const read = tools.find((t) => t.name === 'read_file');
+await read.execute({ path: 'shared.txt' }); await read.execute({ path: 'own' + i + '.txt' });
 const out = [];
 for (let k = 0; k < 5; k++) out.push(await edit.execute({ path: 'shared.txt', action: 'insert_after', target: 'START\\n', text: 'agent ' + i + ' line ' + k + '\\n' }).then(() => 'ok', (e) => e.message));
 out.push(await edit.execute({ path: 'own' + i + '.txt', action: 'insert_before', target: 'END', text: 'by agent ' + i + '\\n' }).then(() => 'ok', (e) => e.message));
@@ -284,12 +290,13 @@ console.log(JSON.stringify(out));`);
   const script = path.join(os.tmpdir(), `clu-edit-kill-${process.pid}.mjs`);
   fs.writeFileSync(script, `import { createTools } from ${JSON.stringify(pathToFileURL(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../tools.mjs')).href)};
 const [dir, backups] = process.argv.slice(2);
-const { tools } = createTools({ allowActions: () => true, ui: () => {}, openUrl: () => {}, onCommitments: () => {}, showList: () => {}, fmtWhen: String, commitmentsText: () => '', userName: 'T', ask: async () => 'Allow', workdir: dir, own: dir, editBackupDir: backups });
+const { tools, nextTurn } = createTools({ allowActions: () => true, ui: () => {}, openUrl: () => {}, onCommitments: () => {}, showList: () => {}, fmtWhen: String, commitmentsText: () => '', userName: 'T', ask: async () => 'Allow', workdir: dir, own: dir, editBackupDir: backups });
 const edit = tools.find((t) => t.name === 'edit_file');
+await tools.find((t) => t.name === 'read_file').execute({ path: 'big.txt' });
 process.stdout.write('ready\\n');
 for (;;) {
-  await edit.execute({ path: 'big.txt', action: 'replace', target: 'HEADER\\n', text: 'HEADER2\\n' }).catch(() => {});
-  await edit.execute({ path: 'big.txt', action: 'replace', target: 'HEADER2\\n', text: 'HEADER\\n' }).catch(() => {});
+  nextTurn(); await edit.execute({ path: 'big.txt', action: 'replace', target: 'HEADER\\n', text: 'HEADER2\\n' }).catch(() => {});
+  nextTurn(); await edit.execute({ path: 'big.txt', action: 'replace', target: 'HEADER2\\n', text: 'HEADER\\n' }).catch(() => {});
 }`);
   const states = { old: 0, new: 0 };
   for (let i = 0; i < 12; i++) {

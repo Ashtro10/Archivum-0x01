@@ -116,6 +116,10 @@ ${order.map(([n, p, l]) => `<tr>${cell(n)}${cell(p)}${cell(l)}</tr>`).join('\n')
   }
   assert.equal(verdict("The Primarch of the Space Wolves is Lion El'Jonson.", Q_WOLVES, excerpt(relevantPassages(`# Primarch\n\n${text}`, Q_WOLVES))).bad, true);
   assert.equal(verdict('The Primarch of the Space Wolves is Leman Russ.', Q_WOLVES, excerpt(relevantPassages(`# Primarch\n\n${text}`, Q_WOLVES))).bad, false);
+  // The table says "Horus" and "Lorgar"; an answer's "Horus Lupercal – Sons of Horus" still pairs (not "Horus Lupercal – Dark Angels").
+  const rows = excerpt(relevantPassages(`# Primarch\n\n${text}`, Q_LIST));
+  assert.deepEqual(checkRelations('- Horus Lupercal – Sons of Horus\n- Lorgar Aurelian – Word Bearers', Q_LIST, rows).failed, []);
+  assert.deepEqual(checkRelations('- Horus Lupercal – Dark Angels', Q_LIST, rows).failed, ['Horus Lupercal — Dark Angels']);
   // The live page also has long bullet notes about the primarchs and a second table: the list still reaches the model.
   const notes = Array.from({ length: 20 }, (_, i) => `- Primarch ${i} of the Legion - ${'a long note about how this primarch died in the Horus Heresy and what his Legion did afterwards. '.repeat(3)}`).join('\n');
   const second = `Number | Primarch | Legion | Allegiance | Current Status\n\n${Array.from({ length: 18 }, (_, i) => `I${i} | Name${i} | Legion${i} | Loyalist | Unknown`).join('\n\n')}`;

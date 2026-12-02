@@ -211,8 +211,12 @@ export function checkRelations(reply, question, retrievedText, sites = []) {
       const [anchor, ...rest] = names;
       const multi = rest.filter((n) => n.includes(' ')), single = rest.filter((n) => !n.includes(' '));
       checked++;
-      const missing = multi.filter((n) => !together(windows, anchor, n));
-      const singleOk = single.filter((n) => together(windows, anchor, n)).length;
+      // The row's first name as the pages may give it: in full, or by its first word ("Horus Lupercal" where the
+      // table says "Horus"; "Lorgar Aurelian", "Lorgar"), when that word is a name on its own (five letters or more).
+      const first = anchor.split(' ')[0];
+      const pair = (n) => together(windows, anchor, n) || (anchor.includes(' ') && first.length >= 5 && !COMMON.has(squash(first)) && together(windows, first, n));
+      const missing = multi.filter((n) => !pair(n));
+      const singleOk = single.filter((n) => pair(n)).length;
       if (missing.length || (single.length && !multi.length && singleOk * 2 < single.length)) failed.push(...(missing.length ? missing : single).map((n) => `${anchor} — ${n}`));
     }
   });

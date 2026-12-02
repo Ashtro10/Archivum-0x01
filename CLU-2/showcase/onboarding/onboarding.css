@@ -448,3 +448,8 @@ input:focus-visible { outline: none; }
   .step, .mb-me, .summon.recording .caps, .led.busy { animation: none; }
   .px, .px::before, .link, .switch::after, .quip, .quip-tail, .progress li, .dl i, .pen-keys .cap { transition: none; }
 }
+
+/* CLU 2: the voice download bar (step 3). */
+.progress { height: 4px; margin: 0 0 12px; background: rgba(120, 255, 226, 0.12); overflow: hidden; }
+.progress[hidden] { display: none; }
+.progress > span { display: block; height: 100%; width: calc(var(--p, 0) * 100%); background: var(--accent, #78ffe2); transition: width 0.3s ease; }

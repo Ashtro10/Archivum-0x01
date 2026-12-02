@@ -190,27 +190,6 @@
   };
   const REDUCED = matchMedia('(prefers-reduced-motion: reduce)');
   const tokens = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n));
-  // Why pick each voice model: a line under the choice, and more in its tooltip with the cost.
-  const WHY = { 'drama-3': 'More emotion. Slower, and costs more.', 's2.1-pro': 'Natural pace. Less emotion, costs less.' };
-  const WHY_LONG = {
-    'drama-3': 'The most expressive: whispers, laughs and real excitement. It talks slower, with pauses between sentences.',
-    's2.1-pro': 'A natural, quicker pace. Feelings only come through lightly.',
-  };
-  // A spoken reply is about 200 characters (1 to 3 short sentences), so 100 replies are about 20,000. The offer's
-  // last day is shown in Pacific time, as Fish states it (it ends Dec 1, 00:00 PT).
-  const price = (c) => {
-    const per100 = (perM) => `$${(perM * 0.02).toFixed(2)}`;
-    const promo = c.promo && Date.now() < Date.parse(c.promo.until)
-      ? ` (${per100(c.promo.perM)} until ${new Date(Date.parse(c.promo.until) - 1).toLocaleDateString(undefined, { day: 'numeric', month: 'short', timeZone: 'America/Los_Angeles' })})` : '';
-    return `$${c.perM} per million characters: about ${per100(c.perM)} per 100 replies${promo}. Billed to your Fish Audio account.`;
-  };
-  // Gemini's two: a reply is about 12 seconds of speech, so 100 replies are about 20 minutes.
-  const GEMINI_WHY = { 'gemini-3.8-flash-lite-tts': 'Quick. Costs less.', 'gemini-3.8-flash-tts': 'Studio quality. Costs more.' };
-  const GEMINI_WHY_LONG = {
-    'gemini-3.8-flash-lite-tts': 'The quick, cheaper one: good for everyday replies.',
-    'gemini-3.8-flash-tts': "Google's best voice quality, with more feeling in it.",
-  };
-  const geminiPrice = (c) => `About $${(c.per10s * 120).toFixed(2)} per 100 replies, billed to your Google AI Studio account (it has a free tier).`;
   const where = () => (state?.os === 'mac' ? 'your Keychain' : state?.os === 'win' ? 'Windows, encrypted for your account' : state?.os === 'linux' ? 'your keyring' : 'this computer');
 
   // ---------------------------------------------------------------- header
@@ -811,26 +790,6 @@
     }));
     return g;
   }
-  // VoiceStudio on this computer: whether it's ready (or exactly why not), its engine, the voice, and Check again.
-  function studioRows() {
-    const vs = state.studio ?? { checking: true };
-    const status = vs.checking ? 'Checking VoiceStudio…' : vs.ok ? `Connected${vs.engine ? ` · ${vs.engine}` : ''}` : vs.message || "VoiceStudio isn't available.";
-    const voices = vs.voices ?? [];
-    return [
-      el('div', { className: 'setting' },
-        el('span', {}, 'VoiceStudio', el('small', { className: vs.ok || vs.checking ? '' : 'bad', textContent: status, role: vs.ok || vs.checking ? null : 'alert' })),
-        el('span', { className: 'row-btns' }, link('Check again', () => act('voicestudio_check'), { k: 'voicestudio_check', aria: 'Check VoiceStudio again' }))),
-      vs.ok ? el('div', { className: 'reveal', 'data-anim': 'studio-voice' },
-        el('p', { className: 'sub', textContent: `Voice for ${state.name}` }),
-        el('span', { className: 'px field select' },
-          el('select', { 'aria-label': 'VoiceStudio voice', 'data-k': 'studiovoice', on: { change: (e) => act(`studiovoice:${e.target.value}`) } },
-            el('option', { value: 'default', textContent: 'Engine default', selected: !vs.voice || !voices.some((x) => x.id === vs.voice) }),
-            voices.map((x) => el('option', { value: x.id, textContent: x.name, selected: x.id === vs.voice })))),
-        voices.length ? null : el('p', { className: 'why', textContent: 'Save a voice in VoiceStudio (clone or design one) to pick it here.' }),
-      ) : null,
-    ];
-  }
-  const TTS_NAMES = { fish: 'Fish Audio', gemini: 'Gemini', voicestudio: 'VoiceStudio' };
   // How loud I am: my voice and my sounds together (#136). Moving it shows the level; letting go saves it.
   function volumeRow() {
     const said = el('p', { className: 'why', 'aria-hidden': 'true' });
@@ -847,71 +806,93 @@
     show(Number(range.value));
     return el('div', { className: 'effort' }, el('p', { className: 'sub', textContent: 'Volume' }), range, said);
   }
+  // CLU 2: a slider like the volume's, for the voice's speed and quality: shows the value while moving, saves on release.
+  function slider(label, k, { min, max, step, value, fmt, hint }, onSave) {
+    const said = el('p', { className: 'why', 'aria-hidden': 'true' });
+    const show = (n) => { range.style.setProperty('--p', (n - min) / (max - min)); range.setAttribute('aria-valuetext', fmt(n)); said.textContent = fmt(n); };
+    const range = el('input', { type: 'range', className: 'effort-range', min, max, step, value, 'data-k': k, 'aria-label': label,
+      on: { input: (e) => show(Number(e.target.value)), change: (e) => onSave(Number(e.target.value)) } });
+    show(Number(value));
+    return el('div', { className: 'effort' }, el('p', { className: 'sub', textContent: label }), hint ? el('p', { className: 'why wrap', textContent: hint }) : null, range, said);
+  }
+  const mb = (n) => `${Math.round(n / 1e6)} MB`;
+  // The voice model's files: installed (offline-ready), missing, damaged, or downloading (with progress and Cancel).
+  function voiceModelRow(m) {
+    const p = m.progress, pct = p?.total ? Math.floor((p.done / p.total) * 100) : 0;
+    const status = m.installing ? `Downloading… ${pct}% (${mb(p?.done ?? 0)} of ${mb(m.bytes)})`
+      : m.state === 'ready' ? 'Installed. Works offline.'
+      : m.state === 'checking' ? 'Checking the voice files…'
+      : m.state === 'corrupt' ? `${m.bad} file${m.bad === 1 ? '' : 's'} damaged. Repair downloads only what's wrong.`
+      : m.state === 'incomplete' ? `${m.missing} file${m.missing === 1 ? '' : 's'} missing. Repair downloads only those.`
+      : `Not installed. A one-time ${mb(m.bytes)} download, then no network is needed.`;
+    const bad = !m.installing && (m.state === 'corrupt' || m.state === 'incomplete' || !!m.error);
+    return [
+      el('div', { className: 'setting voice-model', 'data-k': 'tts-model' },
+        el('span', {}, `${m.name ?? 'Supertonic 3'}`, el('small', { className: bad ? 'bad' : m.state === 'ready' ? 'good' : '', role: bad ? 'alert' : 'status', textContent: m.error ? `${status} ${m.error}` : status })),
+        el('span', { className: 'row-btns' },
+          m.installing ? link('Cancel', () => act('tts:cancel'), { k: 'tts:cancel', aria: 'Cancel the voice download' })
+            : m.state === 'ready' ? link('Check files', () => act('tts:recheck'), { k: 'tts:recheck', aria: 'Check every voice file against its checksum' })
+            : m.state === 'missing' ? btn('Install', () => act('tts:install'), { k: 'tts:install', aria: `Download the voice (${mb(m.bytes)})` })
+            : m.state === 'checking' ? null
+            : btn('Repair', () => act('tts:repair'), { k: 'tts:repair', aria: 'Repair the voice files' }))),
+      m.installing ? el('div', { className: 'progress', role: 'progressbar', 'aria-label': 'Voice download', 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-valuenow': pct },
+        el('span', { style: `--p: ${pct / 100}` })) : null,
+    ];
+  }
+  // One voice: its id and what its file says about it (the M/F naming and its source recording's rate), Hear and pick.
+  function voiceTile(v, on) {
+    const what = `${v.group === 'male' ? 'Male' : 'Female'} · ${v.sourceRate / 1000} kHz source`;
+    return el('div', { className: `vtile${on ? ' on' : ''}` },
+      el('button', { type: 'button', className: 'vpick', 'aria-pressed': String(on), 'data-k': `voice:${v.id}`, 'aria-label': `Use voice ${v.id}, ${what}`, on: { click: () => act(`tts:voice:${v.id}`) } },
+        el('b', { textContent: v.id }), el('small', { textContent: v.group === 'male' ? 'Male' : 'Female' }), el('small', { textContent: `${v.sourceRate / 1000} kHz source` })),
+      el('button', { type: 'button', className: 'vhear', 'data-k': `hear:${v.id}`, 'aria-label': `Hear voice ${v.id}`, 'data-tip': `Hear ${v.id}: “${state.tts?.previewText ?? ''}”`, on: { click: () => act(`tts:preview:${v.id}`) } },
+        el('span', { className: 'play', 'aria-hidden': 'true' })));
+  }
+  // A folder path typed in (Enter saves, Esc closes): plain text, not a key field.
+  function folderForm(id, now, onsave) {
+    const input = el('input', { type: 'text', id: `key-${id}`, autocomplete: 'off', spellcheck: false, placeholder: now || 'Full folder path', 'aria-label': 'Folder for the voice files', maxLength: 1000 });
+    const save = () => { const v = input.value.trim(); if (!v) return input.focus(); onsave(v); input.value = ''; closeKey(); };
+    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') save(); else if (e.key === 'Escape') { e.stopPropagation(); closeKey(); } });
+    return el('div', { className: 'keyform', hidden: ui.key !== id, 'data-anim': `key-${id}` }, el('span', { className: 'px field' }, input), btn('Use', save, { k: `save:${id}` }));
+  }
   function speakingPage() {
-    // The service that speaks, each with its own key: Fish Audio's voice is the look's and it has models to pick
-    // from; Gemini has a list of voices and two models; VoiceStudio runs on this computer and needs no key.
-    const tts = TTS_NAMES[state.tts] ? state.tts : 'fish', T = TTS_NAMES[tts], local = tts === 'voicestudio', hasKey = local || !!state[`${tts}Key`];
-    // Gemini can speak with the key the AI already has (the Model page), until the voice gets one of its own.
-    const shared = tts === 'gemini' && hasKey && !!state.geminiShared;
+    const t = state.tts ?? { model: { state: 'checking' } }, m = t.model ?? { state: 'checking' };
+    const ready = m.state === 'ready' && !m.installing;
+    const why = m.installing ? 'My voice is still downloading.' : m.state === 'missing' ? 'Install my voice below first: a one-time download.' : 'Repair my voice files below first.';
+    const voices = t.voices ?? [];
     return [
       group('Spoken replies', 'Hear me as well as read me.', null,
         picks('Replies', [['text', 'Text only'], ['voice', 'Voice and text']], state.replies, (x) => {
-          if (x === 'voice' && !hasKey) { ui.key = tts; render(`key-${tts}`); note(`Add a ${T} key to hear me talk.`); return; }
+          if (x === 'voice' && !ready) { note(why, true); render('tts-model'); return; }
           act(`replies:${x}`);
-        }, 'replies', { text: 'I answer in writing only.', voice: `I say my answers out loud too, in the voice below${hasKey ? '' : `. Needs a ${T} key`}.` }),
-        volumeRow(),
-        el('p', { className: 'sub', textContent: 'Voice provider' }),
-        picks('Voice provider', Object.entries(TTS_NAMES), tts, (x) => {
-          if (x !== 'voicestudio' && !state[`${x}Key`]) { ui.key = x; note(`Add a ${TTS_NAMES[x]} key to hear me talk.`); } // its key field opens with it
-          act(`tts:${x}`);
-        }, 'tts', { fish: 'A voice for each look, acted out with feeling. Billed to your Fish Audio account.', gemini: "Google's voices: pick one of 30. Billed to your Google AI Studio account.", voicestudio: 'The free VoiceStudio app on this computer, in the engine and voices you set up there. Nothing leaves your computer.' }),
-        local ? el('div', { className: 'reveal', 'data-anim': 'studio' }, studioRows()) : null,
-        local ? el('div', { className: 'reveal', 'data-anim': 'studio-speak' },
-          el('p', { className: 'sub', textContent: 'How much it speaks' }),
-          picks('How much it speaks', [['short', 'Short'], ['medium', 'Medium'], ['full', 'Everything']], state.voice?.studioSpeak ?? 'short', (x) => act(`studiospeak_${x}`), 'studiospeak'),
-          el('p', { className: 'why wrap', textContent: 'VoiceStudio is slow. The full answer always shows as text.' })) : null,
-        tts === 'gemini' && hasKey && state.geminiVoices?.length ? el('div', { className: 'reveal', 'data-anim': 'gemini-voice' },
-          el('p', { className: 'sub', textContent: `Voice for ${state.name}` }),
+        }, 'replies', { text: 'I answer in writing only.', voice: 'I say my answers out loud too, in the voice below.' }),
+        volumeRow()),
+      group('Voice', 'Supertonic 3, on this computer: no account and no key, and it works offline.', null,
+        voiceModelRow(m),
+        ready ? el('div', { className: 'reveal', 'data-anim': 'voices' },
+          el('p', { className: 'sub', textContent: 'Voices' }),
+          el('p', { className: 'why wrap', textContent: 'Press ▶ to hear one, made on this computer. Every voice says the same words.' }),
+          ['male', 'female'].map((g) => el('div', { className: 'vgrid', role: 'group', 'aria-label': g === 'male' ? 'Male voices' : 'Female voices' },
+            voices.filter((v) => v.group === g).map((v) => voiceTile(v, v.id === t.voice))))) : null,
+        ready ? el('div', { className: 'reveal', 'data-anim': 'tts-lang' },
+          el('p', { className: 'sub', textContent: 'Language' }),
+          el('p', { className: 'why wrap', textContent: 'What I read my replies in. Pronunciation is better in some languages than others; Hindi text in an English reply is read as Hindi.' }),
           el('span', { className: 'px field select' },
-            el('select', { 'aria-label': 'Gemini voice', 'data-k': 'geminivoice', on: { change: (e) => act(`geminivoice:${e.target.value}`) } },
-              state.geminiVoices.map((g) => el('option', { value: g.id, textContent: `${g.id} · ${g.style}`, selected: g.id === state.geminiVoice })))),
-        ) : null,
-        tts === 'gemini' && hasKey && state.geminiModels?.length ? el('div', { className: 'reveal', 'data-anim': 'gemini-model' },
-          el('p', { className: 'sub', textContent: 'Voice model' }),
-          picks('Voice model', state.geminiModels.map((c) => [c.id, c.name]), state.geminiModel, (x) => act(`geminimodel:${x}`), 'geminimodel',
-            Object.fromEntries(state.geminiModels.map((c) => [c.id, `${GEMINI_WHY_LONG[c.id] ?? ''} ${geminiPrice(c)}`.trim()]))),
-          el('p', { className: 'why', textContent: GEMINI_WHY[state.geminiModel] ?? '' }),
-        ) : null,
-        tts === 'fish' && state.replies === 'voice' && state.fishModels?.length ? el('div', { className: 'reveal', 'data-anim': 'fish-model' },
-          el('p', { className: 'sub', textContent: 'Voice model' }),
-          picks('Voice model', state.fishModels.map((c) => [c.id, c.name]), state.fishModel, (x) => act(`fishmodel:${x}`), 'fishmodel',
-            Object.fromEntries(state.fishModels.map((c) => [c.id, `${WHY_LONG[c.id] ?? ''} ${price(c)}`.trim()]))),
-          el('p', { className: `why${state.fishFree ? ' late' : ''}`, textContent: state.fishFree ? "No credit left, so it's on Fish's free tier" : WHY[state.fishModel] ?? '' }),
-          fishVoiceRow(),
-        ) : null,
-        local ? null : el('div', { className: 'setting' },
-          el('span', {}, `${T} key`, el('small', { textContent: shared ? 'Shared with the Model page' : hasKey ? `Saved in ${where()}` : 'Needed for spoken replies' })),
+            el('select', { 'aria-label': 'Language I speak in', 'data-k': 'tts-lang', on: { change: (e) => act(`tts:lang:${e.target.value}`) } },
+              (t.langs ?? []).map((l) => el('option', { value: l.code, textContent: `${l.name} (${l.code})`, selected: l.code === t.lang }))))) : null,
+        ready ? slider('Speed', 'tts-speed', { min: t.limits.speed.min, max: t.limits.speed.max, step: 0.05, value: t.speed, fmt: (n) => `${n.toFixed(2)}×` }, (n) => act(`tts:speed:${n}`)) : null,
+        ready ? slider('Quality', 'tts-steps', { min: t.limits.steps.min, max: t.limits.steps.max, step: 1, value: t.steps, fmt: (n) => `${n} steps`, hint: 'More steps sound cleaner and take longer.' }, (n) => act(`tts:steps:${n}`)) : null),
+      group('Voice files', 'Where the model is kept, and its licence.', null,
+        el('div', { className: 'setting' },
+          el('span', {}, 'Folder', el('small', { title: m.dir ?? '', textContent: m.dir ?? '' })),
           el('span', { className: 'row-btns' },
-            link(ui.key === tts ? 'Cancel' : shared ? 'Use another' : hasKey ? 'Change' : 'Add', () => toggleKey(tts), { k: `addkey:${tts}`, aria: hasKey ? `Change the ${T} key` : `Add a ${T} key` }),
-            hasKey && !shared && ui.key !== tts ? armed('Remove', 'Confirm', `${tts}key-remove`, `${tts}key_remove`, `Remove the ${T} key`) : null)),
-        local ? null : keyForm(tts, T, (key) => send({ type: `panel_${tts}key`, key }))),
+            link(ui.key === 'ttsdir' ? 'Cancel' : 'Change', () => toggleKey('ttsdir'), { k: 'addkey:ttsdir', aria: 'Use another folder for the voice files' }),
+            m.custom && ui.key !== 'ttsdir' ? link('Use default', () => act('tts:dir_default'), { k: 'tts:dir_default', aria: 'Go back to the default folder' }) : null)),
+        folderForm('ttsdir', m.dir ?? '', (dir) => send({ type: 'panel_ttsdir', dir })),
+        el('div', { className: 'setting' },
+          el('span', {}, 'Licence', el('small', { className: 'wrap', textContent: `${m.name ?? 'Supertonic 3'} by ${m.maker ?? 'Supertone Inc.'}, ${m.license ?? 'OpenRAIL-M'}: free to use, with use restrictions. The licence file is in the folder above. Revision ${m.revision ?? ''}.` })))),
       group('On screen', 'How long my replies stay up.', null,
         toggle('Keep replies up', state.keepReplies ? 'They stay until you click them or press Esc.' : 'They go once you’ve had time to read them.', state.keepReplies, () => act('keepreplies'), 'keepreplies')),
-    ];
-  }
-  // This look's Fish Audio voice (#133): its own, or an ID or link pasted from fish.audio, with Reset to go back.
-  function fishVoiceRow() {
-    const K = 'fishvoice', mine = state.fishVoice;
-    const input = el('input', { type: 'text', id: `key-${K}`, autocomplete: 'off', spellcheck: false, placeholder: 'Voice ID or fish.audio link', 'aria-label': `Fish Audio voice ID for ${state.name}`, maxLength: 300 });
-    const save = () => { const v = input.value.trim(); if (!v) return input.focus(); send({ type: 'panel_fishvoice', id: v }); input.value = ''; closeKey(); };
-    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') save(); else if (e.key === 'Escape') { e.stopPropagation(); closeKey(); } });
-    return [
-      el('div', { className: 'setting' },
-        el('span', {}, `Voice for ${state.name}`, el('small', { title: mine ?? '', textContent: mine ? `Your own Fish voice · ${mine.slice(0, 8)}…` : `${state.name}'s own voice` })),
-        el('span', { className: 'row-btns' },
-          link(ui.key === K ? 'Cancel' : mine ? 'Change' : 'Use my own', () => toggleKey(K), { k: `addkey:${K}`, aria: `Use your own Fish Audio voice for ${state.name}` }),
-          mine && ui.key !== K ? link('Reset', () => act('fishvoice_reset'), { k: 'fishvoice_reset', aria: `Go back to ${state.name}'s own voice` }) : null)),
-      el('div', { className: 'keyform', hidden: ui.key !== K, 'data-anim': `key-${K}` }, el('span', { className: 'px field' }, input), btn('Save', save, { k: `save:${K}` })),
     ];
   }
   // Which mic I listen on (from #59, by overspend1): automatic (the system's default, or on a Mac the built-in mic while
@@ -1387,14 +1368,17 @@
         { name: 'files', remote: false, where: 'npx -y @modelcontextprotocol/server-filesystem ~/Desktop', enabled: false, state: 'off', toolCount: 0, error: null }],
       name: 'Classic', look: 'classic', looks: [['classic', 'Classic'], ['jarvis', 'CLU'], ['glayos', 'GlayOS'], ['ultren', 'Ultren'], ['anime', 'Anime Girl'], ['sarah', 'Sarah'], ['adrian', 'Adrian'], ['rita', 'Rita X']],
       size: 'default', sizes: [['default', 'Default'], ['small', 'Small'], ['cursor', 'Cursor']],
-      replies: 'voice', fishKey: true, fishModel: 'drama-3', fishFree: false,
-      // ?tts=gemini: Gemini as the voice, its key saved.
-      tts: new URLSearchParams(location.search).get('tts') === 'gemini' ? 'gemini' : 'fish', geminiKey: new URLSearchParams(location.search).get('tts') === 'gemini', geminiVoice: 'Kore',
-      geminiVoices: [['Zephyr', 'Bright'], ['Puck', 'Upbeat'], ['Charon', 'Informative'], ['Kore', 'Firm']].map(([id, style]) => ({ id, style })),
-      // &shared: speaking with the AI's Gemini key, none saved for the voice.
-      geminiShared: new URLSearchParams(location.search).has('shared'), geminiModel: 'gemini-3.8-flash-lite-tts',
-      geminiModels: [{ id: 'gemini-3.8-flash-lite-tts', name: 'Flash Lite', per10s: 0.0015 }, { id: 'gemini-3.8-flash-tts', name: 'Flash', per10s: 0.00225 }],
-      fishModels: [{ id: 'drama-3', name: 'Drama 3', perM: 50, promo: { perM: 10, until: '2026-12-01T08:00:00Z' } }, { id: 's2.1-pro', name: 'S2.1 Pro', perM: 15 }],
+      replies: 'voice',
+      // ?tts=missing | installing | corrupt | incomplete: the voice model in that state (installed by default).
+      tts: {
+        model: { state: ['missing', 'corrupt', 'incomplete'].includes(q.get('tts')) ? q.get('tts') : 'ready', missing: q.get('tts') === 'incomplete' ? 2 : 0, bad: q.get('tts') === 'corrupt' ? 1 : 0,
+          installing: q.get('tts') === 'installing', progress: q.get('tts') === 'installing' ? { done: 152e6, total: 401291751 } : null, error: null, bytes: 401291751,
+          dir: 'C:\\Users\\you\\AppData\\Local\\CLU 2\\models\\supertonic-3', custom: false, name: 'Supertonic 3', maker: 'Supertone Inc.', revision: 'aafc6e32416a', license: 'OpenRAIL-M' },
+        voices: [['M1', 'male', 44100], ['M2', 'male', 44100], ['M3', 'male', 24000], ['M4', 'male', 24000], ['M5', 'male', 24000], ['F1', 'female', 44100], ['F2', 'female', 44100], ['F3', 'female', 48000], ['F4', 'female', 24000], ['F5', 'female', 24000]].map(([id, group, sourceRate]) => ({ id, group, sourceRate })),
+        voice: 'M1', lang: 'en', speed: 1.05, steps: 5, limits: { speed: { min: 0.7, max: 1.5, def: 1.05 }, steps: { min: 2, max: 12, def: 5 } },
+        langs: [['en', 'English'], ['hi', 'Hindi'], ['ar', 'Arabic'], ['de', 'German'], ['es', 'Spanish'], ['fr', 'French'], ['ja', 'Japanese'], ['ko', 'Korean'], ['na', 'Any language (language-agnostic)']].map(([code, name]) => ({ code, name })),
+        previewText: "Hello, I'm CLU. This is how I sound in this voice.",
+      },
       // Hybrid models: a job on a model picked here (the sidecar sends these; active is the one a heavy job is on right now).
       hybrid: { on: true, jobs: [
         { kind: 'code', label: 'Coding and commands', value: '' },
@@ -1411,7 +1395,7 @@
       fallbacks: { on: true, slots: ['gemini:gemini-3.8-flash', ''], limited: [{ label: 'Claude', until: at + 40 * 60e3 }], using: 'gemini:gemini-3.8-flash' },
       // Effort per slot: '' is automatic (low); computer use is set to High, and backup 1 (Gemini, which only thinks at High) too.
       efforts: { default: '', computer: 'high', code: '', agents: '', draw: '', web: '', backup1: 'high', backup2: '' },
-      voice: { on: true, keys: '⌃⌥', ready: true, mac: true, lang: 'auto', langOnline: null, studioSpeak: 'short', mute: true, autoListen: q.has('listen'), listenEvery: false, listenSecs: 8, listenChoices: [3, 5, 8, 10, 15], mics: [{ id: 'BuiltIn', name: 'MacBook Pro Microphone' }, { id: 'airpods', name: 'AirPods Pro' }], mic: '', micAuto: 'MacBook Pro Microphone', wake: !q.has('nowake'), wakeWord: false, wakeName: 'Roamies', download: null }, askKeys: '⌥⌘', brief: { on: true, todoist: false, canTodoist: true }, focus: { until: null, task: '', list: ['YouTube', 'Reddit', 'X', 'Steam', 'Netflix'], custom: false }, sync: { dir: '', at: null, error: null, paused: false }, shortcuts: { talk: { value: 'control+option', pairs: [['control+option', 'Control+Option'], ['option+command', 'Option+Command'], ['control+command', 'Control+Command'], ['control+shift', 'Control+Shift'], ['option+shift', 'Option+Shift']] }, keys: [{ id: 'summon', words: 'Control+Option+S' }, { id: 'snap', words: 'Control+Option+A' }, { id: 'list', words: 'Control+Option+L' }] }, writeKeys: { value: 'option+command', pairs: [['option+command', 'Option+Command'], ['control+command', 'Control+Command'], ['control+shift', 'Control+Shift'], ['option+shift', 'Option+Shift']] },
+      voice: { on: true, keys: '⌃⌥', ready: true, mac: true, lang: 'auto', langOnline: null, mute: true, autoListen: q.has('listen'), listenEvery: false, listenSecs: 8, listenChoices: [3, 5, 8, 10, 15], mics: [{ id: 'BuiltIn', name: 'MacBook Pro Microphone' }, { id: 'airpods', name: 'AirPods Pro' }], mic: '', micAuto: 'MacBook Pro Microphone', wake: !q.has('nowake'), wakeWord: false, wakeName: 'Roamies', download: null }, askKeys: '⌥⌘', brief: { on: true, todoist: false, canTodoist: true }, focus: { until: null, task: '', list: ['YouTube', 'Reddit', 'X', 'Steam', 'Netflix'], custom: false }, sync: { dir: '', at: null, error: null, paused: false }, shortcuts: { talk: { value: 'control+option', pairs: [['control+option', 'Control+Option'], ['option+command', 'Option+Command'], ['control+command', 'Control+Command'], ['control+shift', 'Control+Shift'], ['option+shift', 'Option+Shift']] }, keys: [{ id: 'summon', words: 'Control+Option+S' }, { id: 'snap', words: 'Control+Option+A' }, { id: 'list', words: 'Control+Option+L' }] }, writeKeys: { value: 'option+command', pairs: [['option+command', 'Option+Command'], ['control+command', 'Control+Command'], ['control+shift', 'Control+Shift'], ['option+shift', 'Option+Shift']] },
       sound: true, notch: q.has('notch') || q.has('capsule') ? 'drop' : null, notchReal: q.has('notch'), actions: false, skipAllow: false, login: { on: true },
       update: { available: new URLSearchParams(location.search).has('update') && new URLSearchParams(location.search).get('update') !== 'failed' ? '0.9.1' : null, installing: false, checking: false, result: null },
       intro: false,
@@ -1431,15 +1415,6 @@
     if (q.get('update') === 'failed') s.update.result = { ok: false, error: "Couldn't check for updates. Check your internet." };
     if (q.has('checking')) s.update.checking = true;
     if (q.has('norecent')) s.recentActivity = false;
-    if (q.has('fishvoice')) s.fishVoice = 'e13fa398a7f445a685316a3de6089ce7';
-    // ?studio: VoiceStudio is the voice provider (?studio=off: it isn't running; ?studio=engine: its engine isn't ready; ?studio=empty: no saved voices).
-    const STUDIO = {
-      on: { ok: true, engine: 'OmniVoice', voices: [{ id: 'a642d572', name: 'Ben' }, { id: 'fa08aff1', name: 'British · Female · Young Adult · High' }], voice: 'fa08aff1' },
-      empty: { ok: true, engine: 'KittenTTS', voices: [], voice: null },
-      off: { ok: false, reason: 'offline', message: 'Run VoiceStudio first.' },
-      engine: { ok: false, reason: 'engine', message: "VoiceStudio's voice engine isn't ready (CosyVoice): not installed. Pick or install an engine in VoiceStudio, then press Check again." },
-    };
-    if (q.has('studio')) Object.assign(s, { tts: 'voicestudio', studio: STUDIO[q.get('studio')] ?? STUDIO.on });
     if (q.has('uptodate')) s.update.result = { ok: true, at: Date.now() + 60e3 };
     // ?v=0.1.36&from=0.1.35: What's new as it looks just after updating from one version to the other.
     if (q.get('v')) s.version = q.get('v');
@@ -1453,8 +1428,12 @@
       if (args.msg?.type === 'copy_problem') setTimeout(() => window.__panel({ kind: 'copied', which: 'problem', ok: q.get('copy') !== 'fail' }), 150);
       const id = args.msg?.id ?? '';
       if (id.startsWith('size:')) { s.size = id.slice(5); setTimeout(() => window.__panel({ kind: 'state', state: s }), 120); }
-      if (id.startsWith('tts:')) { s.tts = id.slice(4); s.studio = s.tts === 'voicestudio' ? STUDIO[q.get('studio')] ?? STUDIO.on : null; setTimeout(() => window.__panel({ kind: 'state', state: s }), 120); }
-      if (id.startsWith('studiovoice:') && s.studio) { s.studio.voice = id.slice(12) === 'default' ? null : id.slice(12); setTimeout(() => window.__panel({ kind: 'state', state: s }), 120); }
+      // The voice: picks change the state as the sidecar would; Install runs a short pretend download.
+      { const [, k, v] = id.split(':'); if (id.startsWith('tts:') && ['voice', 'lang', 'speed', 'steps'].includes(k)) { s.tts[k] = k === 'speed' || k === 'steps' ? Number(v) : v; setTimeout(() => window.__panel({ kind: 'state', state: s }), 120); } }
+      if (id === 'tts:install' || id === 'tts:repair') {
+        Object.assign(s.tts.model, { installing: true, progress: { done: 0, total: s.tts.model.bytes } });
+        const tick = setInterval(() => { const p = s.tts.model.progress; p.done = Math.min(p.total, p.done + p.total / 8); if (p.done >= p.total) { clearInterval(tick); Object.assign(s.tts.model, { installing: false, progress: null, state: 'ready', missing: 0, bad: 0 }); } window.__panel({ kind: 'state', state: s }); }, 300);
+      }
       if (id === 'lite') { s.lite = !s.lite; setTimeout(() => window.__panel({ kind: 'state', state: s }), 120); }
       if (id === 'keepreplies') { s.keepReplies = !s.keepReplies; setTimeout(() => window.__panel({ kind: 'state', state: s }), 120); }
       if (id === 'hybrid') { s.hybrid.on = !s.hybrid.on; setTimeout(() => window.__panel({ kind: 'state', state: s }), 120); }

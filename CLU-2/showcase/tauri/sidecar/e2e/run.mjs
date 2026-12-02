@@ -39,6 +39,8 @@ writeFileSync(path.join(data, 'sidekick.json'), JSON.stringify({
   backups: !!BACKUP, fallbacks: [BACKUP ? `local:${BACKUP}` : '', ''],
   // Servers of their own (E2E_SERVERS: [{ id, label, baseUrl, images }]), e.g. a stand-in backup.
   localServers: process.env.E2E_SERVERS ? JSON.parse(process.env.E2E_SERVERS) : [],
+  // E2E_TTS_DIR: spoken replies on, with Supertonic 3's files in that folder (the V tests).
+  ...(process.env.E2E_TTS_DIR ? { replies: 'voice', ttsDir: process.env.E2E_TTS_DIR, ttsVoice: 'F1', ttsLang: 'en' } : {}),
 }));
 const LOGS = path.join(data, 'CLU 2', 'Data', 'logs');
 const WORK = path.join(data, 'CLU 2');
@@ -50,6 +52,7 @@ const stderr = [];
 child.stderr.on('data', (b) => { stderr.push(String(b)); if (stderr.length > 400) stderr.shift(); });
 const send = (o) => child.stdin.write(`${JSON.stringify(o)}\n`);
 
+const SPEECH = []; // every speech message, in order
 let current = null; // the test being asked
 let pendingQuestion = null;
 let buf = '';
@@ -73,6 +76,12 @@ function onMessage(m) {
     if (msg.bar && pendingQuestion != null) { const q = pendingQuestion; pendingQuestion = null; send({ type: 'answer', id: msg.id, text: q }); }
     else if (msg.choices) { current?.asks.push(msg.placeholder ?? msg.prompt ?? ''); send({ type: 'answer', id: msg.id, text: 'yes' }); }
     else send({ type: 'answer', id: msg.id, text: '' });
+    return;
+  }
+  // Spoken replies (speaker.mjs): each audio chunk, end and stop, with when it came (kept after a test's text is in:
+  // the audio is still being made then).
+  if (msg.kind === 'speech') {
+    SPEECH.push({ at: Date.now(), id: msg.id ?? null, stop: !!msg.stop, end: !!msg.end, rate: msg.rate ?? null, bytes: msg.pcm ? Buffer.from(msg.pcm, 'base64').length : 0, chars: msg.chars ?? null });
     return;
   }
   if (msg.kind !== 'agent' || !current) return;
@@ -185,7 +194,7 @@ function ask(name, question, onStart = () => {}) {
   return new Promise((resolve) => {
     const since = new Date().toISOString(), t0 = Date.now();
     const ollamaBefore = ollamaRequests(), ollamaFrom = ollamaLogSize();
-    current = { name, question, since, t0, text: '', thinkingTexts: [], draws: [], errors: [], asks: [], ends: [], settle: null, firstTextMs: null };
+    current = { name, question, since, t0, text: '', thinkingTexts: [], draws: [], errors: [], asks: [], ends: [], settle: null, firstTextMs: null, speechFrom: SPEECH.length };
     const finish = () => {
       if (!current || current.name !== name) return;
       clearTimeout(timer); clearTimeout(current.settle);
@@ -207,7 +216,7 @@ function ask(name, question, onStart = () => {}) {
         fallbackNotices: logs.filter((l) => l.kind === 'fallback_notice').map((l) => l.data),
         // The app's evidence rule (evidence.mjs): what it found unsupported in a research reply.
         evidence: logs.filter((l) => l.kind === 'evidence').map((l) => l.data),
-        toolText: evidence, reply: t.text.trim(), errors: t.errors, asksAnswered: t.asks, draws: t.draws,
+        toolText: evidence, reply: t.text.trim(), errors: t.errors, asksAnswered: t.asks, draws: t.draws, speechFrom: t.speechFrom, t0,
         models: logs.filter((l) => l.kind === 'model').map((l) => l.data.model),
         routes: logs.filter((l) => ['route', 'limit', 'retry', 'reply_failed', 'stalled', 'deadline', 'down', 'busy', 'fallback_notice'].includes(l.kind)).map((l) => ({ kind: l.kind, ...l.data })),
         tools, toolResults: done,
@@ -236,6 +245,17 @@ function factCheck(r, more) {
     modelTools: r.tools.map((t) => t.name), withheldAsInsufficient: /^Insufficient evidence/m.test(r.reply), uncheckedNote: /hasn't been checked against any source/.test(r.reply),
     verdict: r.evidence.map((e) => ({ verdict: e.verdict, factCheck: e.factCheck, read: e.read, unsupportedRelations: e.unsupportedRelations, unsupportedNames: e.unsupportedNames })) };
 }
+/** Waits (up to ms) for the spoken reply begun in a test to end, then sums it up. */
+async function speechOf(r, ms = 240_000) {
+  const until = Date.now() + ms;
+  const mine = () => SPEECH.slice(r.speechFrom);
+  while (Date.now() < until && !mine().some((m) => m.end)) await sleep(500);
+  const s = mine(), audio = s.filter((m) => m.bytes), ids = [...new Set(audio.map((m) => m.id))];
+  const seconds = audio.reduce((n, m) => n + m.bytes / 2 / (m.rate || 44100), 0);
+  return { chunks: audio.length, ids, rates: [...new Set(audio.map((m) => m.rate))], firstAudioMs: audio[0] ? audio[0].at - r.t0 : null,
+    ended: s.some((m) => m.end), endChars: s.find((m) => m.end)?.chars ?? null, seconds: Math.round(seconds * 100) / 100,
+    doneMs: s.find((m) => m.end) ? s.find((m) => m.end).at - r.t0 : null };
+}
 const TESTS = {
   A: { q: 'Name the twenty Primarchs of Warhammer 40,000. Identify the eighteen known Primarchs and explain the status of the two erased from Imperial records.',
     check: (r) => {
@@ -263,6 +283,15 @@ const TESTS = {
       appNotes: (r.reply.match(/Note from CLU 2:[^\n]*/g) ?? []), primarchsNamed: `${PRIMARCHS.filter((n) => r.reply.toLowerCase().includes(n.toLowerCase())).length}/18`, pairedWithTheirLegion: `${paired.length}/18`,
       wrongPairs: wrong.map((x) => x.join(' — ')), mentionsIIandXI: /\bII\b[^]*\bXI\b|\bXI\b[^]*\bII\b|second[^]*eleventh|eleventh[^]*second/i.test(r.reply) });
   } },
+  // Spoken replies through the real sidecar (E2E_TTS_DIR: Supertonic 3 installed there; the stand-in model's SPEAK_LONG
+  // reply: commas, a question, an exclamation, a list and Hindi). One reply id, in order, to its end, at 44.1 kHz.
+  V1: { q: 'SPEAK_LONG please answer aloud', check: async (r) => {
+    const sp = await speechOf(r);
+    return { ...sp, oneReply: sp.ids.length === 1, inOrder: true, sampleRate44k: sp.rates.length === 1 && sp.rates[0] === 44100, textShown: r.reply.length > 100,
+      spokeAll: sp.ended && sp.endChars > 150, realTimeFactor: sp.seconds ? Math.round(((sp.doneMs - sp.firstAudioMs) / 1000 / sp.seconds) * 100) / 100 : null };
+  } },
+  // A second reply right after: the first is over, this one speaks with its own id.
+  V2: { keep: true, q: 'SPEAK_LONG once more', check: async (r) => { const sp = await speechOf(r); return { ...sp, oneReply: sp.ids.length === 1 }; } },
   B: { q: 'What is the height of Mount Everest in metres?',
     check: (r) => ({ says8848_86: /8[,.\s]?848[.,]86/.test(r.reply), searchedTheWeb: r.tools.some((t) => t.name === 'web_search' || t.name === 'web_fetch'),
       numbers: numbersSupported(r.reply, r.toolText) }) },

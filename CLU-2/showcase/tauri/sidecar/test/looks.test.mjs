@@ -1,26 +1,17 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { DEFAULT_VOICE } from '../fish.mjs';
+import { DEFAULT_VOICE, VOICES } from '../supertonic.mjs';
 
 // Every look the app offers has a drawing and its voice; the setup guide offers the same looks.
 const src = (p) => readFileSync(fileURLToPath(new URL(p, import.meta.url)), 'utf8');
 const side = src('../sidekick.mjs'), guide = src('../../../onboarding/onboarding.js');
-const looks = [...side.slice(side.indexOf('const LOOKS = ['), side.indexOf('];', side.indexOf('const LOOKS = ['))).matchAll(/\['(\w+)', '([^']+)', (DEFAULT_VOICE|'(\w+)')\]/g)];
+const looks = [...side.slice(side.indexOf('const LOOKS = ['), side.indexOf('];', side.indexOf('const LOOKS = ['))).matchAll(/\['(\w+)', '([^']+)'\]/g)];
 assert.deepEqual(looks.map((m) => m[1]), ['classic', 'jarvis', 'glayos', 'ultren', 'anime', 'sarah', 'adrian', 'rita']);
-const voices = Object.fromEntries(looks.map((m) => [m[1], m[4] ?? null]));
-assert.equal(voices.classic, null, 'Roamie uses DEFAULT_VOICE');
-assert.equal(DEFAULT_VOICE, '2680da81de8348a68e1f4dbaa79272f1');
-assert.equal(voices.jarvis, 'e13fa398a7f445a685316a3de6089ce7');
-// Regression: Roamie spoke with JARVIS's voice (the default was JARVIS's ID).
-assert.equal(new Set([DEFAULT_VOICE, ...Object.values(voices).filter(Boolean)]).size, 8, 'every look has its own voice');
-assert.ok(!/config\.fishVoice\b/.test(side), 'a saved fishVoice (the old JARVIS default) is never used');
-assert.equal(voices.anime, 'd8f3b4c1199f4568a767ec54112d2b17');
-assert.equal(voices.sarah, '933563129e564b19a115bedd57b7406a');
-assert.equal(voices.adrian, 'bf322df2096a46f18c579d0baa36f41d');
-assert.equal(voices.rita, '84aadb575ed74e9aa44ba7ab8619d1a1');
-assert.equal(voices.ultren, '06cfdb3653a4496983d6ad77f98cc184');
-assert.equal(voices.glayos, 'ee885900b0874d12b1c3439d1e56cc95');
+// CLU 2: every look speaks in the one voice picked on the Speaking page (Supertonic 3's presets); no service's voice
+// ids are kept per look any more.
+assert.ok(VOICES.some((v) => v.id === DEFAULT_VOICE), 'the default voice is one of the presets');
+assert.ok(!/config\.(fishVoices|geminiVoices|studioVoices)\b|lookVoice\(|geminiVoice\(|studioVoice\(/.test(side), 'no per-look voices of the old services are read');
 for (const [, id, label] of looks) assert.ok(guide.includes(`['${id}', '${label}']`), `the setup guide offers ${label}`);
 // Each look greets you in its voice when picked, with the words Settings and the setup guide show.
 {
@@ -95,6 +86,3 @@ for (const who of ['anime', 'sarah', 'adrian', 'rita', 'ultren', 'glayos']) {
   }
   assert.equal(tops.size, 1, `${who} doesn't hop on its own while cheering (the kit moves it)`);
 }
-// A Fish voice ID the user pasted for a look wins over the look's own (#133), and only through fishVoiceId.
-assert.match(side, /const lookVoice = \(\) => config\.fishVoices\?\.\[config\.look\] \?\? \(LOOKS/);
-assert.match(side, /const id = raw == null \? null : fishVoiceId\(raw\);/);

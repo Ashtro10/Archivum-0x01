@@ -411,3 +411,19 @@ html, body { height: 100%; background: transparent; }
 .conn-trust .field.select { flex: none; }
 .conn-trust select { flex: none; padding: 5px 26px 5px 8px; font-size: var(--t-small); line-height: 1.25; background-position: right 9px center; }
 .conn-trust select:disabled { color: var(--ink-3); cursor: default; }
+
+/* CLU 2: the voice picker (Speaking page): ten preset voices in two rows, each with Hear; the model's download bar. */
+.vgrid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; margin: 6px 0 4px; }
+.vtile { position: relative; display: flex; flex-direction: column; min-width: 0; }
+.vpick { all: unset; box-sizing: border-box; display: flex; flex-direction: column; gap: 2px; padding: 8px 8px 10px; cursor: pointer; border: 1px solid var(--line, rgba(120, 255, 226, 0.25)); color: var(--ink); min-height: 52px; }
+.vpick b { font: 700 var(--t-head)/1.1 var(--mono); }
+.vpick small { font: 400 10px/1.25 var(--mono); color: var(--ink-3); }
+.vpick:hover, .vpick:focus-visible { border-color: var(--accent, #78ffe2); }
+.vpick[aria-pressed="true"] { border-color: var(--accent, #78ffe2); background: rgba(120, 255, 226, 0.12); }
+.vhear { all: unset; position: absolute; top: 6px; right: 6px; width: 18px; height: 18px; display: grid; place-items: center; cursor: pointer; color: var(--accent, #78ffe2); }
+.vhear:focus-visible { outline: 1px solid var(--accent, #78ffe2); }
+.vhear .play { width: 0; height: 0; border-left: 8px solid currentColor; border-top: 5px solid transparent; border-bottom: 5px solid transparent; }
+.progress { height: 4px; margin: 2px 0 8px; background: rgba(120, 255, 226, 0.12); overflow: hidden; }
+.progress > span { display: block; height: 100%; width: calc(var(--p, 0) * 100%); background: var(--accent, #78ffe2); transition: width 0.3s ease; }
+small.good { color: var(--accent, #78ffe2); }
+@media (max-width: 480px) { .vgrid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }

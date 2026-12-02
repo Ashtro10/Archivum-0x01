@@ -61,6 +61,8 @@ jobs:
 
       - name: Install sidecar dependencies
         working-directory: CLU-2/showcase/tauri/sidecar
+        env:
+          ONNXRUNTIME_NODE_INSTALL: skip # CLU 2's voice runs on the CPU: no CUDA binaries
         run: npm ci
 
       - name: Research pipeline on the live web (no model)

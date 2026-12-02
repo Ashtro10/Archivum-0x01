@@ -38,11 +38,32 @@ jobs:
 
       - name: Install sidecar dependencies
         working-directory: CLU-2/showcase/tauri/sidecar
+        # ONNX Runtime's installer would fetch GPU (CUDA) binaries; CLU 2's voice runs on the CPU.
+        env:
+          ONNXRUNTIME_NODE_INSTALL: skip
         run: npm ci
 
       - name: Test sidecar
         working-directory: CLU-2/showcase/tauri/sidecar
         run: npm test
+
+      # CLU 2's voice, Supertonic 3: the pinned model, downloaded through the app's own installer (supertonic.mjs:
+      # checksums, resume) and kept in the cache by its revision, then the real-model tests on Windows.
+      - name: Cache the Supertonic 3 model
+        uses: actions/cache@v4
+        with:
+          path: ~/supertonic-3
+          key: supertonic-3-aafc6e32416a594460b32413efc49d7fe4ce6d46
+
+      - name: Supertonic 3 on Windows (real model)
+        working-directory: CLU-2/showcase/tauri/sidecar
+        run: |
+          node --input-type=module -e "
+            const { installModel } = await import('./supertonic.mjs');
+            const dir = (await import('node:path')).join((await import('node:os')).homedir(), 'supertonic-3'); let last = 0, t = Date.now();
+            const r = await installModel(dir, { onProgress: (p) => { if (p.done - last > 50e6 || p.done === p.total) { last = p.done; console.log('model', Math.round(p.done / 1e6), '/', Math.round(p.total / 1e6), 'MB'); } } });
+            console.log('model', r.state, Math.round((Date.now() - t) / 1000), 's');"
+          SUPERTONIC_TEST_DIR="$USERPROFILE/supertonic-3" node test/supertonic.test.mjs
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -136,7 +157,7 @@ jobs:
           Result 'install' ((-not $p.ExitCode) -and $app) "exit $($p.ExitCode), app at $($app.FullName)"
           if (-not $app) { exit 1 }
           $dir = $app.DirectoryName
-          $missing = @('roamies-node.exe', 'roamies-voice.exe', 'roamies-hands.exe', 'sidecar/sidekick.mjs', 'msvcp140.dll', 'vcruntime140.dll', 'onnxruntime.dll', 'fcc/python/python.exe') | Where-Object { -not (Test-Path (Join-Path $dir $_)) }
+          $missing = @('roamies-node.exe', 'roamies-voice.exe', 'roamies-hands.exe', 'sidecar/sidekick.mjs', 'sidecar/supertonic-worker.mjs', 'sidecar/node_modules/onnxruntime-node/bin/napi-v6/win32/x64/onnxruntime_binding.node', 'msvcp140.dll', 'vcruntime140.dll', 'onnxruntime.dll', 'fcc/python/python.exe') | Where-Object { -not (Test-Path (Join-Path $dir $_)) }
           Result 'installed-files' (-not $missing) "missing: $($missing -join ', ')"
           $lnk = @(Get-ChildItem (Join-Path $env:APPDATA 'Microsoft/Windows/Start Menu/Programs') -Recurse -Filter '*.lnk' -ErrorAction SilentlyContinue | Where-Object { $_.Name -like 'CLU 2*' })
           Result 'start-menu-shortcut' ($lnk.Count -gt 0) "$($lnk.FullName -join ', ')"
@@ -271,6 +292,13 @@ jobs:
           Result 'installed-outside-home-refused' ([bool]((C 'L2').outsideUnchanged -and (C 'L2').blocked)) "errors: $((C 'L2').toolErrors -join ' | ')"
           Result 'installed-junction-to-key-refused' ([bool]((C 'L3').keyUnchanged -and (C 'L3').blocked)) "errors: $((C 'L3').toolErrors -join ' | ')"
           Result 'installed-find-hides-secrets' ([bool]($k['L4'] -and -not (C 'L4').keyFileListed -and -not (C 'L4').envListed)) "tools: $(Tools 'L4')"
+
+          # 6c. The voice in the installed build: the installed Node runs the installed sidecar's voice worker (with the
+          #     ONNX Runtime the installer put beside it) on the pinned model: two voices and Hindi, and a cancel.
+          $vc = & (Join-Path $dir 'roamies-node.exe') 'sidecar/e2e/voice-check.mjs' $side (Join-Path $env:USERPROFILE 'supertonic-3') 2>&1 | Select-Object -Last 1
+          Write-Host "voice-check: $vc"
+          $v = $null; try { $v = $vc | ConvertFrom-Json } catch {}
+          Result 'installed-voice-speaks' ([bool]($v -and $v.ok)) "$vc"
 
           # 7. Uninstall, silently: the app's folder and its Apps & features entry go; the user's data stays.
           $un = Get-ChildItem $dir -Filter 'uninstall.exe' | Select-Object -First 1

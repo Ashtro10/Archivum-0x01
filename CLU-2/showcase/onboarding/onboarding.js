@@ -485,18 +485,8 @@
   });
 
   // ---------------------------------------------------------------- step 3: how replies come
-  // Text only, or Voice + text (spoken with Fish Audio, Gemini or VoiceStudio). Fish Audio and Gemini need the user's
-  // own key: picking one opens the field, and the key is checked before voice turns on. VoiceStudio runs on this
-  // computer and needs no key, only to be open: its status shows instead, with Check again. With Gemini and
-  // VoiceStudio there's also a voice to choose (Fish Audio's comes with the look).
-  // link: where a key comes from. Gemini's is Google AI Studio's key page.
-  // Fish Audio's own site (sign-up there; keys are under Developers). A plain link: no referral code.
-  const FISH_URL = 'https://fish.audio/';
-  const TTS = {
-    fish: { name: 'Fish Audio', link: FISH_URL, get: 'Get a free key', note: 'Spoken replies are billed to your own Fish Audio account.', send: 'ob_fishkey' },
-    gemini: { name: 'Gemini', link: 'https://aistudio.google.com/apikey', get: 'Get a free key', note: 'Spoken replies are billed to your own Google AI Studio account.', send: 'ob_geminikey' },
-    voicestudio: { name: 'VoiceStudio', local: true },
-  };
+  // Text only, or Voice + text. CLU 2's voice is Supertonic 3 on this computer: no key; the first time, its files are
+  // downloaded (once, with progress), then it works offline. With the files in place there's a voice to pick and hear.
   // A row on this step coming or going: grows into its room and fades in, or the reverse, rather than popping.
   function showRow(n, on) {
     const going = n.classList.contains('vanish');
@@ -513,20 +503,22 @@
       if (!on) n.hidden = true;
     }, () => {});
   }
+  const mb = (n) => `${Math.round(n / 1e6)} MB`;
   const replies = {
-    pick: null, prov: null, saving: false, changing: false, // prov: the service picked here, before its key is saved // changing: replacing a key that's already saved
+    pick: null,
     mode: () => replies.pick ?? (state?.replies === 'voice' ? 'voice' : 'text'),
-    tts: () => replies.prov ?? (TTS[state?.tts] ? state.tts : 'fish'),
-    // VoiceStudio has no key: it counts once it's picked and answering.
-    hasKey: (p = replies.tts()) => (TTS[p]?.local ? state?.tts === p && !!state?.studio?.ok : !!state?.[`${p}Key`]),
-    // Voice is on with the service shown here.
-    on: () => state?.replies === 'voice' && replies.hasKey() && (state?.tts ?? 'fish') === replies.tts(),
-    ready: () => replies.mode() === 'text' || replies.on(),
+    model: () => state?.tts?.model ?? { state: 'checking' },
+    ready: () => { const m = replies.model(); return m.state === 'ready' && !m.installing; },
+    on: () => state?.replies === 'voice' && replies.ready(),
+    // The step can be left once text is picked, or voice is on.
+    done: () => replies.mode() === 'text' || replies.on(),
     render() {
-      const mode = replies.mode(), on = replies.on(), t = TTS[replies.tts()];
+      // Voice + text was picked before the voice was installed: once it is, voice goes on (asked once).
+      if (replies.pick === 'voice' && replies.ready() && state?.replies !== 'voice' && !replies.asked) { replies.asked = true; send({ type: 'ob_replies', mode: 'voice' }); }
+      const mode = replies.mode(), on = replies.on(), m = replies.model(), voice = mode === 'voice';
       const CARDS = [
         ['text', 'Text only', 'Answers in my bubbles'],
-        ['voice', 'Voice + text', on ? 'Voice is on' : mode === 'voice' ? (t.local ? 'Needs VoiceStudio open' : `Needs a ${t.name} key`) : 'Said out loud too'],
+        ['voice', 'Voice + text', on ? 'Voice is on' : voice ? (m.installing ? 'Downloading my voice…' : 'Needs my voice installed') : 'Said out loud too'],
       ];
       $('replies').replaceChildren(...CARDS.map(([id, name, sub]) => {
         const checked = mode === id;
@@ -536,33 +528,25 @@
         b.onclick = () => replies.choose(id);
         return b;
       }));
-      const saved = replies.hasKey();
-      if (!saved || mode !== 'voice') replies.changing = false;
-      showRow($('tts-row'), mode === 'voice');
-      look.radios('tts', Object.entries(TTS).map(([id, x]) => [id, x.name]), replies.tts(), replies.provider);
-      // VoiceStudio: ready (and its engine), or exactly why not.
-      const vs = t.local && state?.tts === replies.tts() ? state?.studio : null;
-      showRow($('studio-row'), mode === 'voice' && !!t.local);
-      $('studio-status').textContent = !vs || vs.checking ? 'Checking VoiceStudio…' : vs.ok ? `VoiceStudio is ready${vs.engine ? ` · ${vs.engine}` : ''}` : vs.message || "VoiceStudio isn't available.";
-      $('studio-status').className = vs && !vs.checking && !vs.ok ? 'bad' : '';
-      // The voices, once it can speak: Gemini's ("Kore · Firm"), or the ones saved in VoiceStudio.
-      showRow($('gvoice-row'), mode === 'voice' && t !== TTS.fish && saved);
-      const voices = t.local ? [{ id: 'default', label: 'Engine default' }, ...(vs?.voices ?? []).map((v) => ({ id: v.id, label: v.name }))]
-        : (state?.geminiVoices ?? []).map((v) => ({ id: v.id, label: `${v.id} · ${v.style}` }));
-      const list = JSON.stringify(voices);
-      if ($('gvoice').dataset.list !== list) { $('gvoice').dataset.list = list; $('gvoice').replaceChildren(...voices.map((v) => el('option', { value: v.id, textContent: v.label }))); }
-      const picked = t.local ? vs?.voice ?? 'default' : state?.geminiVoice;
-      if (picked) $('gvoice').value = picked;
-      $('fish-link').textContent = t.get ?? '';
-      $('fish-note').textContent = t.note ?? '';
-      showRow($('fish-form'), mode === 'voice' && !t.local && (!saved || replies.changing));
-      showRow($('fish-change'), saved && mode === 'voice' && !t.local);
-      // Gemini can already be speaking with the key added for the AI in the step before.
-      $('fish-change').textContent = replies.changing ? 'Keep my current key' : replies.tts() === 'gemini' && state?.geminiShared ? 'Using your Gemini AI key. Use a different one' : 'Change key';
-      $('fish-label').textContent = replies.changing ? `New ${t.name} API key` : `${t.name} API key`;
-      $('fish-change').setAttribute('aria-expanded', String(replies.changing));
-      $('fish-save').disabled = replies.saving;
-      $('fish-save').textContent = replies.saving ? 'Checking…' : 'Save';
+      const p = m.progress, pct = p?.total ? Math.floor((p.done / p.total) * 100) : 0;
+      showRow($('tts-model-row'), voice && !replies.ready());
+      $('tts-status').textContent = m.installing ? `Downloading my voice… ${pct}%` : m.state === 'checking' ? 'Checking my voice…'
+        : m.state === 'corrupt' || m.state === 'incomplete' ? 'Some voice files are damaged or missing.' : `A one-time ${mb(m.bytes ?? 401291751)} download.`;
+      $('tts-install').hidden = m.installing || m.state === 'checking';
+      $('tts-install').textContent = m.state === 'missing' ? 'Install my voice' : 'Repair';
+      $('tts-progress').hidden = !(voice && m.installing);
+      $('tts-progress').setAttribute('aria-valuenow', String(pct));
+      $('tts-progress').firstElementChild.style.setProperty('--p', pct / 100);
+      $('tts-note').hidden = !voice;
+      $('tts-error').hidden = !m.error; $('tts-error').textContent = m.error ? `The download stopped: ${m.error}` : '';
+      // The voices, once it can speak: the ten presets by id, with what their files say about them.
+      showRow($('tts-voice-row'), voice && replies.ready());
+      const voices = state?.tts?.voices ?? [], list = voices.map((v) => v.id).join();
+      if ($('tts-voice').dataset.list !== list) {
+        $('tts-voice').dataset.list = list;
+        $('tts-voice').replaceChildren(...voices.map((v) => el('option', { value: v.id, textContent: `${v.id} · ${v.group === 'male' ? 'Male' : 'Female'}` })));
+      }
+      if (state?.tts?.voice) $('tts-voice').value = state.tts.voice;
       // Talking hands-free (needs voice): open the mic for an answer, and wake on "Hey Roamies" where there's a wake word.
       $('talk-rows').hidden = !state?.voice;
       $('wake-row').hidden = !(state?.wakeOk ?? isMac());
@@ -572,26 +556,13 @@
     },
     choose(id) {
       if (replies.mode() === id && (id === 'text' || state?.replies === 'voice')) return;
-      replies.pick = id; $('fish-error').hidden = true;
-      if (id === 'text' || replies.hasKey() || TTS[replies.tts()].local) {
+      replies.pick = id; replies.asked = id === 'voice' && replies.ready();
+      if (id === 'text' || replies.ready()) {
         if (state?.replies === id) quip(id === 'text' ? 'Text it is!' : 'Voice it is!');
         send({ type: 'ob_replies', mode: id });
       }
       replies.render();
-      if (id === 'voice' && !replies.hasKey() && !TTS[replies.tts()].local) { $('fish-input').focus(); quip(`Got a ${TTS[replies.tts()].name} key?`, 3); }
-    },
-    // One with a key saved (or VoiceStudio, which checks itself) speaks straight away; the others ask for a key first.
-    provider(p) {
-      replies.prov = p; replies.changing = false; $('fish-error').hidden = true; $('fish-input').value = '';
-      if (replies.hasKey(p) || TTS[p].local) send({ type: 'ob_tts', provider: p });
-      replies.render();
-      if (!replies.hasKey(p) && !TTS[p].local) { $('fish-input').focus(); quip(`Got a ${TTS[p].name} key?`, 3); }
-    },
-    onFish(msg) {
-      replies.saving = false;
-      if (msg.ok) { act('hype'); $('fish-error').hidden = true; replies.changing = false; replies.prov = null; }
-      else showError('fish-error', msg.error || "That key didn't work.", msg.copy);
-      replies.render();
+      if (id === 'voice' && !replies.ready()) quip('I need my voice first. One download!', 3);
     },
     enter() {
       replies.render();
@@ -608,28 +579,10 @@
     replies.choose(next);
     requestAnimationFrame(() => $('replies').children[next === 'text' ? 0 : 1]?.focus());
   });
-  $('fish-change').addEventListener('click', () => {
-    replies.changing = !replies.changing; $('fish-error').hidden = true; $('fish-input').value = '';
-    replies.render();
-    if (replies.changing) $('fish-input').focus();
-  });
-  $('fish-link').addEventListener('click', () => { send({ type: 'open_link', url: TTS[replies.tts()].link }); quip('Copy it, then paste here'); });
-  $('gvoice').addEventListener('change', () => {
-    const v = $('gvoice').value;
-    if (TTS[replies.tts()].local) { if (state.studio) state.studio.voice = v === 'default' ? null : v; send({ type: 'ob_studiovoice', voice: v }); }
-    else { state.geminiVoice = v; send({ type: 'ob_geminivoice', voice: v }); }
-  });
+  $('tts-install').addEventListener('click', () => { send({ type: 'ob_tts_install' }); quip('Downloading my voice…', 3); });
+  $('tts-voice').addEventListener('change', () => { const v = $('tts-voice').value; if (state?.tts) state.tts.voice = v; send({ type: 'ob_tts', key: 'voice', value: v }); });
+  $('tts-hear').addEventListener('click', () => send({ type: 'ob_tts_preview', voice: $('tts-voice').value }));
   $('find-show').addEventListener('click', () => { invoke('open_settings', { pane: 'taskbar' }); quip('Switch me on under Other system tray icons', 4); });
-  $('studio-check').addEventListener('click', () => { if (state?.studio) state.studio = { checking: true, voice: state.studio.voice }; replies.render(); send({ type: 'ob_studiocheck' }); });
-  $('fish-form').addEventListener('submit', (e) => {
-    e.preventDefault();
-    const key = $('fish-input').value.trim();
-    if (!key || replies.saving) return $('fish-input').focus();
-    replies.saving = true; $('fish-error').hidden = true; replies.render();
-    poseFn = POSE.think();
-    send({ type: TTS[replies.tts()].send, key });
-    $('fish-input').value = '';
-  });
 
   // ---------------------------------------------------------------- step 4: shortcuts
   const MAC_CHORDS = [['control', 'option'], ['option', 'command'], ['control', 'command'], ['control', 'shift'], ['option', 'shift']];
@@ -1187,7 +1140,7 @@
     // Why the model matters (Roamies isn't a chatbot): read before picking one.
     { name: 'brain', enter: 'drop', next: 'Got it', onEnter: () => setTimeout(() => { if (at('brain')) quip('I need a good brain!'); }, 650) },
     { name: 'ai', enter: 'crt', next: 'Continue', onEnter: ai.enter, onLeave: ai.leave, ready: () => !!state?.connected, skip: true },
-    { name: 'voice', enter: 'materialize', next: 'Continue', onEnter: replies.enter, onLeave: replies.leave, ready: () => replies.ready(), skip: true },
+    { name: 'voice', enter: 'materialize', next: 'Continue', onEnter: replies.enter, onLeave: replies.leave, ready: () => replies.done(), skip: true },
     { name: 'demo', enter: 'crt', next: 'Continue', onEnter: demo.enter, onLeave: demo.leave },
     { name: 'keys', enter: 'materialize', next: 'Continue', onEnter: keys.enter, onLeave: keys.leave },
     { name: 'chat', enter: 'crt', next: 'Send', onEnter: () => chat.enter(), onLeave: () => chat.leave(), nav: () => chat.nav(), onNext: () => chat.next(), onSkip: () => chat.skip() },
@@ -1277,7 +1230,6 @@
         break;
       }
       case 'login': ai.onLogin(msg); break;
-      case 'fish': replies.onFish(msg); break;
       case 'ask':
         askId = msg.id;
         $('code-label').textContent = msg.prompt || 'Paste the code from your browser';
@@ -1323,13 +1275,13 @@
     // ?platform=linux&session=wayland previews a Wayland desktop (commands to bind instead of shortcuts).
     const sys = win ? { type: 'perms', mic: q.get('blocked') === '1' ? 'denied' : 'granted', input: true } : { type: 'perms', mic: pre, speech: old ? pre : 'granted', speechNeeded: old, screen: pre, accessibility: pre };
     const st = {
-      // &filesAsked=1: Allow was tapped for the folders in an earlier run. &replies=voice&fish=1: voice already on.
+      // &filesAsked=1: Allow was tapped for the folders in an earlier run. &replies=voice&tts=ready: voice already on.
       kind: 'state', platform: q.get('platform') || 'darwin', step: +(q.get('step') || 0), sound: true, look: q.get('look') || 'classic', size: q.get('size') || 'default', voice: true, actions: false, login: true, filesAsked: q.get('filesAsked') === '1',
-      // &tts=gemini&gemini=1: Gemini as the voice, its key saved.
-      replies: q.get('replies') === 'voice' ? 'voice' : 'text', fishKey: q.get('fish') === '1',
+      // &tts=ready: the voice is installed (else it isn't yet: Voice + text offers the download).
+      replies: q.get('replies') === 'voice' ? 'voice' : 'text',
       bind: q.get('session') === 'wayland' ? Object.fromEntries(['summon', 'talk', 'ask', 'list', 'panel'].map((k) => [k, `'/home/sam/Apps/Roamies 0.1.33.AppImage' --${k}`])) : null,
-      tts: q.get('tts') === 'gemini' ? 'gemini' : 'fish', geminiKey: q.get('gemini') === '1', geminiVoice: 'Kore',
-      geminiVoices: [['Zephyr', 'Bright'], ['Puck', 'Upbeat'], ['Charon', 'Informative'], ['Kore', 'Firm']].map(([id, style]) => ({ id, style })),
+      tts: { model: { state: q.get('tts') === 'ready' ? 'ready' : 'missing', installing: false, progress: null, error: null, bytes: 401291751 }, voice: 'M1',
+        voices: ['M1', 'M2', 'M3', 'M4', 'M5', 'F1', 'F2', 'F3', 'F4', 'F5'].map((id) => ({ id, group: id[0] === 'M' ? 'male' : 'female' })) },
       keys: q.get('platform') === 'win32' ? { talk: ['control', 'option'], write: ['control', 'shift'], summon: 'Control+Shift+KeyS', snap: 'Control+Shift+KeyA' } : { talk: ['control', 'option'], write: win ? ['control', 'shift'] : ['option', 'command'], summon: 'Control+Alt+KeyS', snap: 'Control+Alt+KeyA' }, connected: null,
       voiceModel: win ? { status: q.get('model') || 'missing', done: q.get('model') === 'downloading' ? 281601575 : 0, total: 670479942, error: q.get('model') === 'error' ? 'Download failed. Check your internet.' : null, size: '670 MB' } : null,
       oauth: [['anthropic', 'Claude', 'Anthropic'], ['openai', 'ChatGPT', 'OpenAI']].map(([id, name, company]) => ({ id, name, company, connected: false })),
@@ -1378,24 +1330,14 @@
           window.__onboard?.({ kind: 'login', provider: m.provider, phase: 'done' }); window.__onboard?.({ ...st });
         }, 900);
       } else if (m.type === 'ob_replies') { st.replies = m.mode; reply({ ...st }); reply({ kind: 'say', text: m.mode === 'voice' ? 'Voice is on!' : 'Text only from now on.' }, 50); }
-      else if (m.type === 'ob_fishkey' || m.type === 'ob_geminikey') {
-        // A key of "bad" is refused, like a wrong one.
-        const p = m.type === 'ob_geminikey' ? 'gemini' : 'fish';
-        setTimeout(() => {
-          if (m.key === 'bad') return window.__onboard?.({ kind: 'fish', ok: false, error: `That key didn't work. Copy it again from ${p === 'gemini' ? 'aistudio.google.com' : 'fish.audio'} and retry.` });
-          Object.assign(st, { [`${p}Key`]: true, tts: p, replies: 'voice' }); window.__onboard?.({ kind: 'fish', ok: true }); window.__onboard?.({ ...st });
-        }, 900);
-      } else if (m.type === 'ob_tts') {
-        st.tts = m.provider;
-        // ?studio=off: VoiceStudio isn't running.
-        st.studio = m.provider === 'voicestudio' ? (q.get('studio') === 'off' ? { ok: false, reason: 'offline', message: 'Run VoiceStudio first.' } : { ok: true, engine: 'OmniVoice', voices: [{ id: 'a642d572', name: 'Ben' }], voice: null }) : null;
-        if (st[`${m.provider}Key`] || st.studio?.ok) st.replies = 'voice';
-        reply({ ...st });
+      // The voice: a short pretend download; a voice picked, and heard.
+      else if (m.type === 'ob_tts_install') {
+        Object.assign(st.tts.model, { installing: true, progress: { done: 0, total: st.tts.model.bytes } }); reply({ ...st });
+        const t = setInterval(() => { const p = st.tts.model.progress; p.done = Math.min(p.total, p.done + p.total / 6); if (p.done >= p.total) { clearInterval(t); Object.assign(st.tts.model, { installing: false, progress: null, state: 'ready' }); reply({ kind: 'say', text: 'My voice is installed. It works offline from now on.' }, 50); } reply({ ...st }); }, 350);
       }
-      else if (m.type === 'ob_studiocheck') reply({ ...st }, 600);
-      else if (m.type === 'ob_studiovoice') { st.studio.voice = m.voice === 'default' ? null : m.voice; reply({ ...st }); reply({ kind: 'say', text: 'This is my new voice.' }, 50); }
-      else if (m.type === 'ob_geminivoice') { st.geminiVoice = m.voice; reply({ ...st }); reply({ kind: 'say', text: 'This is how I sound.' }, 50);
-      } else if (m.type === 'set_keys') {
+      else if (m.type === 'ob_tts' && m.key === 'voice') { st.tts.voice = m.value; reply({ ...st }); }
+      else if (m.type === 'ob_tts_preview') reply({ kind: 'say', text: "Hello, I'm CLU. This is how I sound in this voice." }, 50);
+      else if (m.type === 'set_keys') {
         // As the sidecar does: talk and type never share a pair, so picking the other one's pair swaps them.
         const k = st.keys, both = (a, b) => a.every((x) => b.includes(x));
         if (m.talk) { if (both(m.talk, k.write)) k.write = k.talk; k.talk = m.talk; }

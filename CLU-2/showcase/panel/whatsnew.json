@@ -4,6 +4,7 @@
       "version": "0.1.54",
       "date": "2026-12-01",
       "items": [
+        { "kind": "new", "title": "My voice, on your computer", "text": "I speak with Supertonic 3 now: ten voices, 31 languages, no key, and it works offline once installed." },
         { "kind": "new", "title": "Keep replies up", "text": "Switch it on under Speaking and my replies stay until you close them. Thanks franell0!" },
         { "kind": "new", "title": "Jobs can use your apps", "text": "Scheduled jobs and agents can use your connections like Gmail. Thanks mislolaggaki-lgtm!" },
         { "kind": "fixed", "title": "Panel fits on Windows", "text": "With bigger text on Windows, my panel no longer gets cut off. Thanks Trial1233-source!" }
@@ -13,7 +14,6 @@
       "version": "0.1.53",
       "date": "2026-11-27",
       "items": [
-        { "kind": "new", "title": "Your own Fish voice", "text": "Paste a Fish Audio voice ID for each look under Speaking. Thanks Aiden-1092!" },
         { "kind": "new", "title": "Open files from answers", "text": "Files I find on your computer open with one click. Thanks pat-iphone!" },
         { "kind": "new", "title": "Hide recent activity", "text": "Switch off the Home list under General, and I stop keeping it. Thanks atewertfd!" },
         { "kind": "fixed", "title": "Search says what went wrong", "text": "A file search that fails says why, not that nothing matched. Thanks mattschwarz!" }
@@ -39,8 +39,7 @@
         { "kind": "new", "title": "Pin me in one place", "text": "Ask me to stay in a corner and I stop following your cursor. Thanks Breadway!" },
         { "kind": "new", "title": "Tokens on Home", "text": "Home shows the tokens you used today and over the last week. Thanks Breadway!" },
         { "kind": "improved", "title": "Approvals per connection", "text": "Each connection can ask every time or always be allowed. Risky tools still ask." },
-        { "kind": "fixed", "title": "Open at Login on Linux", "text": "Moved or renamed the AppImage? I still start when you log in. Thanks sakartvelo11!" },
-        { "kind": "fixed", "title": "The voice you picked", "text": "After a Fish Audio hiccup, I go back to the voice model you chose. Thanks bschwar9!" }
+        { "kind": "fixed", "title": "Open at Login on Linux", "text": "Moved or renamed the AppImage? I still start when you log in. Thanks sakartvelo11!" }
       ]
     },
     {
@@ -157,7 +156,6 @@
         { "kind": "new", "title": "Speak in", "text": "Pick the language you talk in, so I hear Arabic and Hebrew. Thanks ihabfawaqa-hue!" },
         { "kind": "improved", "title": "Arabic replies", "text": "Arabic shows in a matching font, right to left, everywhere. Thanks ihabfawaqa-hue!" },
         { "kind": "improved", "title": "Agents hear you", "text": "Agents get your exact words, not just my reading of them. Thanks ihabfawaqa-hue!" },
-        { "kind": "improved", "title": "Quicker VoiceStudio", "text": "It stays warm, starts sooner and keeps spoken replies short. Thanks ihabfawaqa-hue!" },
         { "kind": "improved", "title": "Tidier settings", "text": "Model, Listening, Memory and Appearance now have tabs." },
         { "kind": "improved", "title": "Speech model help", "text": "I point you to Listening when the speech model needs a download. Thanks mattschwarz!" },
         { "kind": "fixed", "title": "Mic closes properly", "text": "The mic no longer stays open after a quick release. Thanks mattschwarz!" },
@@ -176,7 +174,6 @@
         { "kind": "improved", "title": "Replies start sooner", "text": "I get my voice ready while you're still talking. Thanks ihabfawaqa-hue!" },
         { "kind": "improved", "title": "Arabic and Hebrew", "text": "Right to left text now reads the right way. Thanks a8548363-hub!" },
         { "kind": "improved", "title": "Picking a model", "text": "Setup now explains why I need a sharp model, and which cheap ones work well." },
-        { "kind": "fixed", "title": "Gemini voice errors", "text": "When Gemini can't speak, I say why, and new keys get tested first. Thanks rajivyshah!" },
         { "kind": "fixed", "title": "Smooth voice on Linux", "text": "Spoken replies no longer play in broken pieces on Linux. Thanks namedtwilit!" },
         { "kind": "fixed", "title": "No white bar on Windows", "text": "The thin bar at the bottom of the screen on Windows is gone. Thanks Iceman1Freeze!" },
         { "kind": "fixed", "title": "Opening apps on Windows", "text": "I open more apps and Settings on Windows, and draw more. Thanks walk7heaven37-svg!" },
@@ -267,8 +264,6 @@
       "version": "0.1.35",
       "date": "2026-11-12",
       "items": [
-        { "kind": "new", "title": "Gemini voices", "text": "I added Google's Gemini voices for your Roamie to talk with. Pick one in Voice." },
-        { "kind": "new", "title": "VoiceStudio voices", "text": "Got the VoiceStudio app? Roamies can now use its voices, right on your computer." },
         { "kind": "new", "title": "Meet Rita X", "text": "I added a new look called Rita X. Try her out in Appearance." },
         { "kind": "fixed", "title": "Windows 11 tray icon stays put", "text": "Windows 11 kept hiding the icon. I pin it next to the clock now." }
       ]

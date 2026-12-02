@@ -85,31 +85,18 @@
       <h1 id="h-voice">How should I reply?</h1>
       <p class="lead">Text shows in my bubbles. Voice also says it out loud. Change it any time in the CLU 2 panel.</p>
       <div class="providers two" id="replies" role="radiogroup" aria-labelledby="h-voice"></div>
-      <div class="tts-row" id="tts-row" hidden>
-        <span id="tts-h">Spoken by</span>
-        <div class="chords" id="tts" role="radiogroup" aria-labelledby="tts-h"></div>
+      <div class="tts-row" id="tts-model-row" hidden>
+        <span id="tts-status" role="status"></span>
+        <button class="px btn primary" type="button" id="tts-install">Install my voice</button>
       </div>
-      <div class="tts-row" id="studio-row" hidden>
-        <span id="studio-status" role="status"></span>
-        <button class="link" type="button" id="studio-check">Check again</button>
+      <div class="progress" id="tts-progress" role="progressbar" aria-label="Voice download" aria-valuemin="0" aria-valuemax="100" hidden><span></span></div>
+      <div class="tts-row" id="tts-voice-row" hidden>
+        <label for="tts-voice">Voice</label>
+        <span class="px field"><select id="tts-voice"></select></span>
+        <button class="link" type="button" id="tts-hear">Hear it</button>
       </div>
-      <div class="tts-row" id="gvoice-row" hidden>
-        <label for="gvoice">Voice</label>
-        <span class="px field"><select id="gvoice"></select></span>
-      </div>
-      <button class="link" type="button" id="fish-change" aria-controls="fish-form" aria-expanded="false" hidden>Change key</button>
-      <form class="inline" id="fish-form" hidden>
-        <div class="label-row">
-          <label for="fish-input" id="fish-label">Fish Audio API key</label>
-          <button class="link" type="button" id="fish-link">Get a free key</button>
-        </div>
-        <div class="field-row">
-          <span class="px field"><input id="fish-input" type="password" placeholder="Paste your key" autocomplete="off" spellcheck="false" maxlength="1000" aria-describedby="fish-note"></span>
-          <button class="px btn primary" type="submit" id="fish-save">Save</button>
-        </div>
-        <p class="note" id="fish-note">Spoken replies are billed to your own Fish Audio account.</p>
-      </form>
-      <p class="error" id="fish-error" role="alert" hidden></p>
+      <p class="note" id="tts-note" hidden>My voice is Supertonic 3, on this computer: no account, no key, nothing sent anywhere. It's a one-time download; after that it works offline.</p>
+      <p class="error" id="tts-error" role="alert" hidden></p>
       <ul class="rows" id="talk-rows" hidden>
         <li class="px row"><div><h2>Auto-listen</h2><p>Mic opens when I ask you something.</p></div><button class="px switch" type="button" role="switch" id="autolisten-switch" aria-label="Auto-listen"></button></li>
         <li class="px row" id="wake-row"><div><h2>Wake word</h2><p>Say “Hey Roamies” to talk. Mic stays on.</p></div><button class="px switch" type="button" role="switch" id="wake-switch" aria-label="Wake word"></button></li>

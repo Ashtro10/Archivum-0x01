@@ -15,9 +15,13 @@ rm -rf dist && mkdir -p dist/node_modules
 # external and are copied below. linkedom is also bundled, because web_search imports it directly.
 WEB_EXT=(--external:@mozilla/readability --external:turndown --external:turndown-plugin-gfm --external:unpdf)
 "$ES" sidekick.mjs --bundle --platform=node --format=esm --target=node22 --outfile=dist/sidekick.mjs \
-  --external:@huggingface/transformers --external:ogg-opus-decoder "${WEB_EXT[@]}" \
+  --external:@huggingface/transformers --external:ogg-opus-decoder --external:onnxruntime-node "${WEB_EXT[@]}" \
   --banner:js="import { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url);" \
   --log-level=warning
+# CLU 2: the voice engine's worker thread (supertonic.mjs starts it from the same folder). ONNX Runtime is a native
+# module: it stays external and is copied below.
+"$ES" supertonic-worker.mjs --bundle --platform=node --format=esm --target=node22 --outfile=dist/supertonic-worker.mjs \
+  --external:onnxruntime-node --log-level=warning
 # Each background agent runs in its own process (agents.mjs forks it from the same folder).
 "$ES" agentrun.mjs --bundle --platform=node --format=esm --target=node22 --outfile=dist/agentrun.mjs \
   --external:@huggingface/transformers --external:ogg-opus-decoder "${WEB_EXT[@]}" \
@@ -44,6 +48,17 @@ function copy(name, from) {
 }
 for (const name of process.argv.slice(2)) copy(name, process.cwd());
 EOF
-# The recorded beats (beats/make.mjs): the audio and its index, not the script.
-mkdir -p dist/beats && cp beats/index.json beats/*.pcm dist/beats/
+# ONNX Runtime for the voice (onnxruntime-node and onnxruntime-common), with only this build's platform binaries:
+# ORT_PLATFORM (win32/x64, linux/x64, darwin/arm64 …; default: the machine building). The others (and CUDA's) are
+# left out: CLU 2's voice runs on the CPU.
+ORT_PLATFORM="${ORT_PLATFORM:-$(node -p 'process.platform + "/" + process.arch')}"
+for m in onnxruntime-node onnxruntime-common; do
+  [ -f "node_modules/$m/package.json" ] || { echo "bundle: $m isn't installed (npm ci); the voice won't work" >&2; exit 1; }
+  mkdir -p "dist/node_modules/$m"
+  (cd "node_modules/$m" && tar cf - --exclude=./bin --exclude='*.ts' --exclude='*.map' .) | (cd "dist/node_modules/$m" && tar xf -)
+done
+BIN="node_modules/onnxruntime-node/bin/napi-v6/$ORT_PLATFORM"
+[ -d "$BIN" ] || { echo "bundle: no ONNX Runtime binaries for $ORT_PLATFORM" >&2; exit 1; }
+mkdir -p "dist/$BIN" && cp "$BIN"/* "dist/$BIN/"
+rm -f "dist/$BIN"/libonnxruntime_providers_cuda* "dist/$BIN"/libonnxruntime_providers_tensorrt* 2>/dev/null || true
 echo '{"type":"module"}' > dist/package.json

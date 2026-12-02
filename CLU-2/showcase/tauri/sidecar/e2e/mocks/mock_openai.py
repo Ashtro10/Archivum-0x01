@@ -32,6 +32,15 @@ class H(BaseHTTPRequestHandler):
             ev(base | {"choices": [{"index": 0, "delta": {"role": "assistant", "tool_calls": [{"index": 0, "id": "call_1", "type": "function", "function": {"name": name, "arguments": ""}}]}}]})
             ev(base | {"choices": [{"index": 0, "delta": {"tool_calls": [{"index": 0, "function": {"arguments": "{}"}}]}}]})
             ev(base | {"choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}]})
+        elif "SPEAK_LONG" in text:
+            # A reply to be spoken: short sentences, a comma-heavy one, a question, an exclamation, a list, Hindi.
+            reply = ("Sure, here it is. This reply has several sentences, so it is spoken one at a time. "
+                     "First, second, third, and fourth, the commas stay inside one sentence. Does that sound right? It does! "
+                     "Here are three steps:\n1. Open the panel.\n2. Pick a voice.\n3. Press play.\n"
+                     "\u0928\u092e\u0938\u094d\u0924\u0947, \u092f\u0939 \u0939\u093f\u0902\u0926\u0940 \u092e\u0947\u0902 \u0939\u0948\u0964")
+            for w in reply.split(" "):
+                ev(base | {"choices": [{"index": 0, "delta": {"content": w + " "}}]}); time.sleep(0.01)
+            ev(base | {"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}], "usage": {"prompt_tokens": 10, "completion_tokens": 60, "total_tokens": 70}})
         else:
             n_msgs = len(msgs)
             for w in ["Hello ", "from ", "the ", f"mock ({n_msgs} msgs", f", tool_result={has_tool_result})."]:

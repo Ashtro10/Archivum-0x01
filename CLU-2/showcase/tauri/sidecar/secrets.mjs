@@ -1,4 +1,4 @@
-// The user's own API keys (Fish Audio), kept the safest way each system offers:
+// The user's own keys (for their connections), kept the safest way each system offers:
 // - macOS: the login keychain, through the signed roamies-hands helper (secret-get/-set/-delete). Encrypted,
 //   locked with their Mac login, readable without a prompt only by that helper.
 // - Windows: DPAPI (encrypted for this Windows user only), stored in ~/Roamies/Data/secrets.json.

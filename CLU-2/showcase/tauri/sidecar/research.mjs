@@ -302,6 +302,27 @@ export async function readWikimedia(url, { signal, ms = 8000, fetchImpl = fetch,
   return mine.catch(() => null);
 }
 
+/** The web_fetch the model calls, with Wikimedia pages read through their API (readWikimedia) like research's own
+ *  reads; offset and max_length page through the text as web_fetch does. Any other page, or an API failure, goes
+ *  to the original tool unchanged. */
+export function withWikimediaFetch(fetchTool, { guard, fetchImpl, ms = 15_000 } = {}) {
+  return {
+    ...fetchTool,
+    async execute(args, context) {
+      const url = typeof args?.url === 'string' ? args.url : null;
+      if (url && wikimediaPage(url) && args?.follow === undefined) {
+        const text = await readWikimedia(url, { signal: context?.signal, ms, ...(guard ? { guard } : {}), ...(fetchImpl ? { fetchImpl } : {}) });
+        if (text) {
+          const from = Math.max(0, Number(args.offset) || 0), len = Math.min(Number(args.max_length) || 10_000, 20_000);
+          const part = text.slice(from, from + len);
+          return from + len < text.length ? `${part}\n\n[${text.length - from - len} more characters: web_fetch with offset ${from + len}]` : part;
+        }
+      }
+      return fetchTool.execute(args, context);
+    },
+  };
+}
+
 /** web_search, ranked and read. `searchTool` and `fetchTool`: GG Coder's tools (fetchTool keeps its safety checks). */
 /** One page as Markdown, or null if it failed or took longer than `ms`. Wikimedia pages go through their API. */
 export async function readPage(fetchTool, url, context, ms, { guard, fetchImpl, wikiApi = false } = {}) {

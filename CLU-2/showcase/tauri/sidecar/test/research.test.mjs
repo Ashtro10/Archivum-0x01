@@ -240,5 +240,15 @@ console.log('research tests: passed');
   const guarded = await readWikimedia('https://en.wikipedia.org/wiki/E', { fetchImpl: fake([200]), guard: async (u) => (u.includes('api.php') ? 'Blocked' : null) });
   assert.equal(guarded, null);
   assert.equal(wikiText('<p>a<sup class="reference">[1]</sup> b</p>'), 'a b');
+  // The model's web_fetch: Wikimedia through the API (paged by offset), anything else through the original tool.
+  const { withWikimediaFetch } = await import('../research.mjs');
+  const orig = { name: 'web_fetch', execute: async (a) => `original ${a.url}` };
+  const wf = withWikimediaFetch(orig, { fetchImpl: fake([200, 200]) });
+  assert.equal(wf.name, 'web_fetch');
+  assert.match(await wf.execute({ url: 'https://en.wikipedia.org/wiki/Mount_Everest' }), /^# Mount Everest\n\nElevation 8,848\.86 m/);
+  // "# Mount Everest\n\n" is 17 characters; the whole text 48.
+  assert.equal(await wf.execute({ url: 'https://en.wikipedia.org/wiki/Mount_Everest', offset: 17, max_length: 9 }), 'Elevation\n\n[22 more characters: web_fetch with offset 26]');
+  assert.equal(await wf.execute({ url: 'https://example.org/x' }), 'original https://example.org/x');
+  assert.equal(await withWikimediaFetch(orig, { fetchImpl: fake([500]) }).execute({ url: 'https://en.wikipedia.org/wiki/Z' }), 'original https://en.wikipedia.org/wiki/Z', 'API failed: the original tool');
   console.log('research (Wikimedia pages) tests: passed');
 }

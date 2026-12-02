@@ -14,7 +14,7 @@ import { EDIT_ACTIONS, EDIT_MAX_BYTES, FIND_LIMIT, FIND_MAX_LIMIT, decodeFile, e
 import { roamiesDir } from './datadir.mjs';
 import { CARDS, DrawArgs, drawModelSchema, LIMITS, checkDraw, createLists, createParts, createPhotos, describeParts, faviconFor, pickTextMatch, quizNote, readSecs, resolveTargets, unjson } from './draw.mjs';
 import { plain } from './intro.mjs';
-import { withResearch } from './research.mjs';
+import { withResearch, withWikimediaFetch } from './research.mjs';
 import { linuxSession, seesPointer } from './platform.mjs';
 import { addCommitment, forgetFact, getCommitment, parseDue, parseRepeat, repeatLabel, updateCommitment } from './store.mjs';
 import { snoozeTarget, snoozeUntil } from './snooze.mjs';
@@ -1177,7 +1177,8 @@ A drawing stays until it's cleared, the window changes or the next one replaces 
       const side = sideSearchFor(await Promise.resolve().then(sideSearch).catch(() => null));
       return side ? side(req) : null;
     }), webFetch, { guard: guardFetch, wikiApi: true }),
-    webFetch,
+    // CLU 2: the model's own web_fetch reads Wikimedia pages through their API too (their robot policy refuses it otherwise).
+    withWikimediaFetch(webFetch, { guard: guardFetch }),
     {
       name: 'open', description: 'Open a website, a file or folder, or an app by name (e.g. "Safari", "https://skool.com", "~/Documents"). Links open in the default browser; set app to open one in a particular browser or app (e.g. app "Safari" when the user says "in Safari").',
       parameters: z.object({ target: z.string(), app: z.string().optional() }),

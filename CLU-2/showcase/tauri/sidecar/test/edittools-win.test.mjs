@@ -72,6 +72,7 @@ fs.linkSync(key, hard);
 await assert.rejects(edit({ path: 'readme.txt', action: 'replace', target: 'PRIVATE', text: 'x' }), /hard links/);
 assert.equal(read(key), 'PRIVATE KEY\n');
 ok('a hard link to a key file is refused');
+fs.unlinkSync(hard); // the key has one name again, so the checks below meet the safety rules, not this one
 
 // 4. 8.3 short names (C:\Users\RUNNER~1\.aws → AWS~1): resolved before the rules are checked.
 const short = (p) => { try { return execFileSync('powershell', ['-NoProfile', '-Command', `(New-Object -ComObject Scripting.FileSystemObject).GetFile('${p.replace(/'/g, "''")}').ShortPath`], { encoding: 'utf8' }).trim(); } catch { return null; } };

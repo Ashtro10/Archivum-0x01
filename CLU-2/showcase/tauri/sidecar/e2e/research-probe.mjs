@@ -87,7 +87,7 @@ for (const q of QUERIES) {
   // What it ranked and kept, in the log (the artifact can't always be downloaded).
   // The top page as the app reads it, around the list (its layout decides what the excerpts keep).
   if (q.test === 'W3') {
-    const top = /\]\((\S+)\)/.exec(row.ranked[0] ?? '')?.[1];
+    const top = 'https://warhammer40k.fandom.com/wiki/Primarch';
     const page = top ? await readPage(fetchTool, top, { signal: AbortSignal.timeout(30_000) }, 30_000, { guard: guardFetch, wikiApi: true }) : null;
     const at = page ? Math.max(0, page.indexOf('definitive list')) : 0;
     console.error(`[research] W3 TOP PAGE ${top} (${page?.length ?? 0} chars) from "definitive list":\n${JSON.stringify(page?.slice(at, at + 5000) ?? '')}`);

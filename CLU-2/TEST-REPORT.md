@@ -19,6 +19,23 @@ Results are kept apart by how they were obtained:
 - **Live web tests**: the research pipeline against the live web, no model.
 - **Untested**: not run at all.
 
+## Latest Windows installer (`4060191`, run [46820625855](https://github.com/Ashtro10/Archivum-0x01/actions/runs/46820625855))
+
+`CLU-2-Setup.exe`, 89.5 MB, artifact **CLU-2-Setup** (until 2027-03-02). It includes GLM/Ollama routing, the agent
+reliability fixes and every fix since.
+
+SHA-256: `14a8043cd2cb06b97d17a70588dc9d9233a125c27601a4c7879d1be3c8f86890`
+
+On Windows Server 2025 (CI, not a desktop): all 31 smoke checks passed, including the file tools through the installed
+sidecar; the full sidecar suite passed (Windows-only file checks 9, file tools 19, tool guard 9, brain routing); Rust
+tests 16 passed. Two Windows-only problems were found and fixed on the way:
+- a test assumed `\n` line endings (Windows checks files out with `\r\n`): fixed in `37a22e6`;
+- **an app bug:** `edit_file`'s final rename failed with `EPERM` while another process had the file open (here, another
+  agent reading it). The edit failed safely (original intact), but failed. The rename is now retried for up to about
+  3 s (`4060191`), with a test.
+
+Not in this installer's tests: the real GLM API (no key), a real model in the installed app, a desktop session.
+
 ## GLM online, Ollama offline: automatic routing (commit `77a8a81`)
 
 ### Provider architecture

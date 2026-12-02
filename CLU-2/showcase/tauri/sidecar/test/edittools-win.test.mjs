@@ -89,9 +89,12 @@ await blocked({ path: `\\\\?\\${envFile}`, action: 'replace', target: 'sk-test',
 const unc = `\\\\localhost\\${envFile[0]}$${envFile.slice(2)}`;
 if (fs.existsSync(unc)) await blocked({ path: unc, action: 'replace', target: 'sk-test', text: 'x' }, 'UNC admin share to .env');
 else console.log(`  (the admin share ${unc} isn't reachable here; that form is covered by safety.test.mjs only)`);
-await blocked({ path: `\\\\?\\${notes}`, action: 'replace', target: 'hello', text: 'x' }, '\\\\?\\ path outside the plain form');
-assert.equal(read(envFile), 'API_KEY=sk-test\n'); assert.equal(read(notes), 'hello world\n');
-ok('\\\\?\\ and UNC paths: refused');
+assert.equal(read(envFile), 'API_KEY=sk-test\n');
+// The same ordinary file in the agent's own folder by its \\?\ name is that file: edited, like by its plain name.
+await edit({ path: `\\\\?\\${notes}`, action: 'replace', target: 'hello', text: 'HELLO' });
+assert.equal(read(notes), 'HELLO world\n');
+await edit({ path: notes, action: 'replace', target: 'HELLO', text: 'hello' });
+ok('\\\\?\\ and UNC forms of .env refused; \\\\?\\ form of an ordinary file in the folder edits that file');
 
 // 6. Alternate data streams, trailing dots and spaces, letter case: all the same file on Windows.
 fs.writeFileSync(`${notes}:hidden`, 'stream text\n'); // an alternate data stream that really exists

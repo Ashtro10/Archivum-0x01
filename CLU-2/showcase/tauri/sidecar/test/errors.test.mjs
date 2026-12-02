@@ -91,7 +91,7 @@ const CASES = [
   ['reply', new Error('429 Too Many Requests: rate limit reached'), 'OpenAI', "I've hit this model's usage limit. Pick another model."],
   ['reply', new Error('You exceeded your current quota (insufficient_quota)'), 'OpenAI', 'This account is out of credit. Top up or switch model.'],
   ['reply', new Error('529 {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}'), 'Anthropic', 'Anthropic is having trouble right now. Try again soon.'],
-  ['reply', new Error('prompt is too long: 250000 tokens > 200000 maximum'), 'Anthropic', 'This chat got too long. Start a new one.'],
+  ['reply', new Error('prompt is too long: 250000 tokens > 200000 maximum'), 'Anthropic', "Over the model's context: new chat, or load it with 32k+."],
   ['reply', new Error('The model `gpt-9` does not exist or you do not have access to it.'), 'OpenAI', "That model isn't available. Pick another one."],
   ['reply', fetchFailed, 'Kimi (Moonshot)', "Can't reach Kimi (Moonshot). Check your internet."],
   ['reply', new Error('Claude Code is updating. Ask me again in a minute.'), 'Anthropic', 'Claude Code is updating. Ask me again in a minute.'],
@@ -103,7 +103,7 @@ const CASES = [
   ['reply', new Error('500 model requires more system memory (9.1 GiB) than is available (4.2 GiB)'), 'Local', "The model didn't load. Check its app or pick a smaller one."],
   ['reply', new Error('500 timed out waiting for llama runner to start - progress 0.00'), 'Local', "The model didn't load. Check its app or pick a smaller one."],
   ['reply', new Error('CUDA error: out of memory'), 'Local', "The model didn't load. Check its app or pick a smaller one."],
-  ['reply', new Error('400 the request exceeds the available context size, try increasing it'), 'Local', 'This chat got too long. Start a new one.'],
+  ['reply', new Error('400 the request exceeds the available context size, try increasing it'), 'Local', "Over the model's context: new chat, or load it with 32k+."],
   ['key', new Error('keychain unavailable'), 'x', "Keychain didn't save the key. Try again.", 'Keychain'],
   ['key', new Error("the keyring didn't answer (Cannot autolaunch D-Bus); a keyring app such as GNOME Keyring or KWallet needs to be running"), 'x', "Keyring didn't save the key. Try again.", 'keyring'],
   ['key', new Error('Windows could not protect the key'), 'x', "The key didn't save safely. Try again."],
@@ -182,3 +182,18 @@ assert.match(detailsText(undefined), /^CLU 2 error \? \(\?\)/, 'nothing to repor
 }
 
 console.log('errors tests: passed');
+
+// CLU 2: a model loaded with less context than CLU 2's minimum (32,768): its own line, not "this chat got too long"
+// (a new chat wouldn't help). Both wordings seen on a real laptop: LM Studio's, and Free Claude Code's own check.
+{
+  const fcc = new Error('Estimated provider input (7374 tokens) exceeds the safe LM Studio context budget (7372 tokens; 90% of loaded context 8192).');
+  const lms = new Error('Upstream provider LMSTUDIO returned an error. {"message":"Engine protocol predict request returned 400: {\\"error\\":{\\"code\\":400,\\"message\\":\\"request (14848 tokens) exceeds the available context size (8192 tokens), try increasing it\\",\\"n_ctx\\":8192}}"}');
+  for (const e of [fcc, lms]) {
+    const p = explain('reply', e);
+    assert.equal(p.code, 'E25');
+    assert.equal(p.text, "Over the model's context: new chat, or load it with 32k+.");
+  }
+  assert.equal(explain('reply', new Error('request exceeds the available context size (131072 tokens)')).code, 'E25', 'a big context that is full: the same line (a new chat helps)');
+  assert.equal(explain('reply', new Error('prompt is too long: 210000 tokens > 200000 maximum context')).code, 'E25');
+  console.log('errors (context too small) tests: passed');
+}

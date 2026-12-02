@@ -51,7 +51,11 @@ const AREAS = {
       ['E2F', /^(?![^]*insufficient_quota)[^]*check your plan and billing details/i, (c) => `${c.who}'s per-minute limit is hit. Try again in a minute.`],
       ['E23', /insufficient_quota|credit balance|billing|payment required|\b402\b/i, () => 'This account is out of credit. Top up or switch model.', false, 'model'],
       ['E24', /usage.?limit|quota|rate.?limit|\b429\b|too many requests/i, () => "I've hit this model's usage limit. Pick another model.", false, 'model'],
-      ['E25', /context.{0,20}(?:length|window)|prompt is too long|too many tokens|maximum context|exceeds the available context/i, () => 'This chat got too long. Start a new one.'],
+      // CLU 2: more than the model's context holds: a long chat (a new one helps), or a model loaded with a small context
+      // (LM Studio's 8,192 by default; CLU 2 needs 32,768), where only a bigger context helps. Both wordings seen on a
+      // real laptop: LM Studio's ("available context size (8192 tokens)") and Free Claude Code's own check
+      // ("safe LM Studio context budget … loaded context 8192"), which wasn't recognised before (E20).
+      ['E25', /context.{0,20}(?:length|window|budget)|prompt is too long|too many tokens|maximum context|exceeds the available context|loaded context \d/i, () => "Over the model's context: new chat, or load it with 32k+."],
       ['E26', /model_not_found|model.{0,40}(?:not found|does not exist|not available|not supported)/i, () => "That model isn't available. Pick another one.", false, 'model'],
       // A model on this computer (Ollama, LM Studio) that didn't load or ran out of memory (#107). Before E28: Ollama's
       // "timed out waiting for llama runner to start" isn't the internet.

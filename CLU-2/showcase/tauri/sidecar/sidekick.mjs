@@ -1563,7 +1563,11 @@ function offlinePick() {
   const ids = getModelsForProvider('local').map((m) => m.id).filter((id) => runnableSpec('local', id));
   const server = (id) => parseLocalModelId(id)?.endpointId;
   const pref = parseSpec(config.offlineModel)?.model ?? config.offlineModel;
-  const id = (pref && ids.includes(pref) ? pref : null) ?? ids.find((x) => server(x) === 'ollama') ?? ids.find((x) => server(x) !== FCC.id) ?? ids[0];
+  // The one they set; else the local model in use or last used (never swapped for the first on a list: a real laptop got
+  // a 1.5B model with an 8k context that way); else Ollama's, another local server's, then Free Claude Code's.
+  const known = (x) => (x && ids.includes(x) ? x : null);
+  const id = known(pref) ?? known(config.provider === 'local' ? config.model : null) ?? known(config.lastModels?.local) ?? known(config.manualPick?.provider === 'local' ? config.manualPick.model : null)
+    ?? ids.find((x) => server(x) === 'ollama') ?? ids.find((x) => server(x) !== FCC.id) ?? ids[0];
   return id ? { provider: 'local', model: id } : null;
 }
 var brain = null; // the last decision: { use, provider, model, why }

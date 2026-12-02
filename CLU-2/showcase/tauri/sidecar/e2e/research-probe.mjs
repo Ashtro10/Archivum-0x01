@@ -86,9 +86,9 @@ for (const q of QUERIES) {
   out.push(row);
   console.error(`[research] ${q.test} ${row.seconds}s source=${row.source} engine=${row.engineResults} wiki=${row.wikiResults} read ${row.pagesRead.join(' ')} facts ${JSON.stringify(row.facts)}${row.verdicts ? ` verdicts ${JSON.stringify(row.verdicts)}` : ''}`);
 }
-// Lexicanum's search API at both addresses: the status and the start of what came back (it has found nothing so far).
+// Lexicanum's search API at both addresses, and the Fandom wiki's: the status and the start of what came back (it has found nothing so far).
 const lex = [];
-for (const api of [].concat(WIKIS.find((w) => w.name === 'Lexicanum').api)) {
+for (const api of [...[].concat(WIKIS.find((w) => w.name === 'Lexicanum').api), WIKIS.find((w) => w.name === 'Warhammer 40k Wiki').api]) {
   const url = `${api}?action=query&list=search&format=json&srlimit=3&srsearch=Primarchs`;
   try {
     const res = await fetch(url, { signal: AbortSignal.timeout(15_000), headers: { 'user-agent': 'CLU2-desktop-research/1.0 (open-source desktop assistant)', accept: 'application/json' } });

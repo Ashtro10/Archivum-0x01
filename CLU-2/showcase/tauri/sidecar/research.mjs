@@ -228,6 +228,9 @@ export function researchText(query, ranked, read, engineFooter = '', { figures =
 export const WIKIS = [
   { name: 'Wikipedia', api: 'https://en.wikipedia.org/w/api.php', page: 'https://en.wikipedia.org/wiki/', topic: null },
   { name: 'Lexicanum', api: ['https://wh40k.lexicanum.com/mediawiki/api.php', 'https://wh40k.lexicanum.com/w/api.php'], page: 'https://wh40k.lexicanum.com/wiki/', topic: /warhammer|40k|40,000|primarch|horus heresy|space marine|adeptus|imperium of man|black library|astartes|chaos god/i },
+  // Lexicanum sits behind a browser check (HTTP 403 "Just a moment…" to automated requests, measured from GitHub's
+  // runners); the Warhammer 40k Fandom wiki's API answers them.
+  { name: 'Warhammer 40k Wiki', api: 'https://warhammer40k.fandom.com/api.php', page: 'https://warhammer40k.fandom.com/wiki/', topic: /warhammer|40k|40,000|primarch|horus heresy|space marine|adeptus|imperium of man|black library|astartes|chaos god/i },
 ];
 const UA = 'CLU2-desktop-research/1.0 (open-source desktop assistant)';
 const stripTags = (h) => String(h ?? '').replace(/<[^>]*>/g, '').replace(/&quot;/g, '"').replace(/&amp;/g, '&').replace(/&#0?39;/g, "'").replace(/&[a-z]+;/g, ' ').replace(/\s+/g, ' ').trim();
@@ -268,6 +271,9 @@ const WIKIMEDIA = /(^|\.)(wikipedia|wiktionary|wikivoyage|wikibooks|wikisource|w
 export function wikimediaPage(url) {
   try {
     const u = new URL(url);
+    // A specialist wiki searched directly (WIKIS): its pages are read through its own API too (Fandom's answers it).
+    const own = WIKIS.find((w) => w.name !== 'Wikipedia' && url.startsWith(w.page));
+    if (own) { const title = decodeURIComponent(u.pathname.replace(/^\/wiki\//, '')).replace(/_/g, ' '); return title ? { api: [].concat(own.api)[0], title } : null; }
     if (!WIKIMEDIA.test(u.hostname) || !u.pathname.startsWith('/wiki/')) return null;
     const host = u.hostname.replace(/\.m\./, '.');
     const title = decodeURIComponent(u.pathname.slice(6)).replace(/_/g, ' ');

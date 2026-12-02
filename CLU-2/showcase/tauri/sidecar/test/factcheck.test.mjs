@@ -120,6 +120,17 @@ ${order.map(([n, p, l]) => `<tr>${cell(n)}${cell(p)}${cell(l)}</tr>`).join('\n')
   const rows = excerpt(relevantPassages(`# Primarch\n\n${text}`, Q_LIST));
   assert.deepEqual(checkRelations('- Horus Lupercal – Sons of Horus\n- Lorgar Aurelian – Word Bearers', Q_LIST, rows).failed, []);
   assert.deepEqual(checkRelations('- Horus Lupercal – Dark Angels', Q_LIST, rows).failed, ['Horus Lupercal — Dark Angels']);
+  // From the real-model run (qwen3-vl:4b, CI): all eighteen right, padded to twenty with two invented names. Those two
+  // rows are taken out (no page mentions them); the eighteen stay, and pass.
+  const padded = `Here are 20 Primarchs from Warhammer 40,000 along with their legions, based on official sources:\n\n${order.filter(([, p]) => p !== 'RECORDS REDACTED').map(([, p, l], i) => `${i + 1}. **${p}** – ${l.split(' / ').at(-1)} (${i % 2 ? 'Loyal' : 'Traitor'})`).join('\n')}\n19. **Kagor** – Unknown (Loyal) — *Note: Some sources list “Kagor” as a Primarch, though this is not officially confirmed.*\n20. **Lorn** – Unknown (Loyal) — *Note: Some sources list “Lorn” as a Primarch, though this is not officially confirmed.*`;
+  const { withoutUnsourcedRows } = await import('../evidence.mjs');
+  const Q_USER = 'What are the names of 20 Primarchs from the Warhammer 40,000? What are their legions?';
+  const pv = verdict(padded, Q_USER, rows);
+  assert.deepEqual(pv.ev.unsourcedRows.map((r) => r.name), ['Kagor', 'Lorn']);
+  const cut = withoutUnsourcedRows(padded, pv.ev);
+  assert.deepEqual(cut.removed, ['Kagor', 'Lorn']);
+  assert.ok(!/Kagor|Lorn/.test(cut.text) && /Leman Russ\*\* – Space Wolves/.test(cut.text), 'the two rows go, the rest stays');
+  { const after = verdict(cut.text, Q_USER, rows); assert.equal(after.bad, false, `and what stays passes: ${JSON.stringify({ rel: after.ev.unsupportedRelations, names: after.ev.unsupportedNames })}`); }
   // The live page also has long bullet notes about the primarchs and a second table: the list still reaches the model.
   const notes = Array.from({ length: 20 }, (_, i) => `- Primarch ${i} of the Legion - ${'a long note about how this primarch died in the Horus Heresy and what his Legion did afterwards. '.repeat(3)}`).join('\n');
   const second = `Number | Primarch | Legion | Allegiance | Current Status\n\n${Array.from({ length: 18 }, (_, i) => `I${i} | Name${i} | Legion${i} | Loyalist | Unknown`).join('\n\n')}`;

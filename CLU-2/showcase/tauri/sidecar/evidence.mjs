@@ -130,7 +130,7 @@ export function checkEvidence({ reply = '', values = [], question = '', calls = 
   const supported = [...names.filter((n) => !unsupportedNames.includes(n)), ...figures.filter((f) => !unsupportedNumbers.includes(f))];
   const rel = checkRelations(reply, question, got.text, [...got.read, ...got.listed]);
   return { read: got.read, figures, unsupportedNumbers, unreadCitations, names, unsupportedNames, supported, declines: DECLINES.test(reply),
-    nothingRead: got.read.length === 0 && !got.text, researched, relations: rel.checked, unsupportedRelations: rel.failed,
+    nothingRead: got.read.length === 0 && !got.text, researched, relations: rel.checked, unsupportedRelations: rel.failed, unsourcedRows: rel.unsourced,
     searches: (calls ?? []).filter((c) => c?.name === 'web_search').map((c) => String(c.args?.query ?? '')).filter(Boolean) };
 }
 
@@ -183,8 +183,10 @@ export function checkRelations(reply, question, retrievedText, sites = []) {
   const often = (n) => windows.filter((w) => inWindow(w, n)).length;
   const common = (n) => windows.length >= 10 && often(n) >= windows.length / 5;
   const units = String(reply).replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').split(/\n+|(?<=[.!?])\s+(?=[\p{Lu}\d*(])/u).map((u) => u.trim()).filter(Boolean);
-  const failed = [];
+  const failed = [], unsourced = [];
   let checked = 0;
+  const text = squash(retrievedText);
+  const anywhere = (n) => variantsOf(n).some((v) => text.includes(v)) || (n.includes(' ') && n.split(' ')[0].length >= 5 && text.includes(squash(n.split(' ')[0])));
   units.forEach((u, i) => {
     const names = claimNames(u.replace(/^\s*\|?\s*[IVXL]{1,5}\s*[|.):]/, ''));
     if (!names.length) return;
@@ -211,6 +213,8 @@ export function checkRelations(reply, question, retrievedText, sites = []) {
       const [anchor, ...rest] = names;
       const multi = rest.filter((n) => n.includes(' ')), single = rest.filter((n) => !n.includes(' '));
       checked++;
+      // A row whose own name is in no page read at all ("19. Kagor – Unknown"): made up, not just unpaired.
+      if (!anywhere(anchor)) unsourced.push({ row: u, name: anchor });
       // The row's first name as the pages may give it: in full, or by its first word ("Horus Lupercal" where the
       // table says "Horus"; "Lorgar Aurelian", "Lorgar"), when that word is a name on its own (five letters or more).
       const first = anchor.split(' ')[0];
@@ -220,7 +224,19 @@ export function checkRelations(reply, question, retrievedText, sites = []) {
       if (missing.length || (single.length && !multi.length && singleOk * 2 < single.length)) failed.push(...(missing.length ? missing : single).map((n) => `${anchor} — ${n}`));
     }
   });
-  return { checked, failed: [...new Set(failed)] };
+  return { checked, failed: [...new Set(failed)], unsourced };
+}
+
+/**
+ * A list answer without its made-up rows: the rows whose own name no page read mentions (a small model padding a
+ * list of twenty with invented names). { text, removed: [names] }; the rest is checked again as it is.
+ */
+export function withoutUnsourcedRows(reply, ev) {
+  const rows = ev?.unsourcedRows ?? [];
+  if (!rows.length) return { text: reply, removed: [] };
+  // The whole line goes (a numbered row is split at its number when checked: "19." and "**Kagor** – Unknown …").
+  const text = String(reply).split('\n').filter((line) => !rows.some((r) => line.includes(r.row))).join('\n');
+  return { text, removed: rows.map((r) => r.name) };
 }
 
 /** Whether a research answer fails verification: an unsupported figure, a citation never retrieved, or names not in

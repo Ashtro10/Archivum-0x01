@@ -29,7 +29,8 @@ const put = (f, s) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.w
 const read = (f) => fs.readFileSync(f, 'utf8');
 const results = [];
 const ok = (name) => { results.push(name); console.log(`  ok ${name}`); };
-const blocked = async (args, why) => { await assert.rejects(edit(args), /Blocked for safety|doesn't exist|isn't a file|hard links/, why); };
+// The target exists in every case below, so only the safety rules can be what refuses it.
+const blocked = async (args, why) => { await assert.rejects(edit(args), /Blocked for safety/, why); };
 
 const key = put(path.join(HOME, '.ssh', 'id_ed25519'), 'PRIVATE KEY\n');
 const awsCred = put(path.join(HOME, '.aws', 'credentials'), '[default]\naws_secret=abc\n');
@@ -73,9 +74,10 @@ assert.equal(read(key), 'PRIVATE KEY\n');
 ok('a hard link to a key file is refused');
 
 // 4. 8.3 short names (C:\Users\RUNNER~1\.aws → AWS~1): resolved before the rules are checked.
-const short = (p) => { try { return execFileSync('cmd', ['/d', '/c', `for %I in ("${p}") do @echo %~sI`], { encoding: 'utf8' }).trim(); } catch { return null; } };
+const short = (p) => { try { return execFileSync('powershell', ['-NoProfile', '-Command', `(New-Object -ComObject Scripting.FileSystemObject).GetFile('${p.replace(/'/g, "''")}').ShortPath`], { encoding: 'utf8' }).trim(); } catch { return null; } };
 const shortCred = short(awsCred);
-if (shortCred && shortCred.toLowerCase() !== awsCred.toLowerCase()) {
+console.log(`  (short name of ${awsCred}: ${shortCred})`);
+if (shortCred && shortCred.toLowerCase() !== awsCred.toLowerCase() && fs.existsSync(shortCred)) {
   await blocked({ path: shortCred, action: 'replace', target: 'abc', text: 'x' }, `short name ${shortCred}`);
   await assert.rejects(find({ pattern: '*', dir: path.dirname(shortCred) }), /Blocked for safety/, 'searching .aws by its short name');
   ok(`8.3 short name (${shortCred}): blocked`);
@@ -83,13 +85,17 @@ if (shortCred && shortCred.toLowerCase() !== awsCred.toLowerCase()) {
 
 // 5. \\?\ and UNC paths to the same files.
 await blocked({ path: `\\\\?\\${envFile}`, action: 'replace', target: 'sk-test', text: 'x' }, '\\\\?\\ path to .env');
-await blocked({ path: `\\\\localhost\\${envFile[0]}$${envFile.slice(2)}`, action: 'replace', target: 'sk-test', text: 'x' }, 'UNC admin share to .env');
+const unc = `\\\\localhost\\${envFile[0]}$${envFile.slice(2)}`;
+if (fs.existsSync(unc)) await blocked({ path: unc, action: 'replace', target: 'sk-test', text: 'x' }, 'UNC admin share to .env');
+else console.log(`  (the admin share ${unc} isn't reachable here; that form is covered by safety.test.mjs only)`);
 await blocked({ path: `\\\\?\\${notes}`, action: 'replace', target: 'hello', text: 'x' }, '\\\\?\\ path outside the plain form');
 assert.equal(read(envFile), 'API_KEY=sk-test\n'); assert.equal(read(notes), 'hello world\n');
 ok('\\\\?\\ and UNC paths: refused');
 
 // 6. Alternate data streams, trailing dots and spaces, letter case: all the same file on Windows.
+fs.writeFileSync(`${notes}:hidden`, 'stream text\n'); // an alternate data stream that really exists
 for (const p of [`${envFile}::$DATA`, `${notes}:hidden`, `${envFile}.`, `${envFile} `, path.join(ws, '.ENV'), path.join(HOME, '.SSH', 'id_ed25519'), path.join(HOME, '.Aws', 'credentials')]) {
+  assert.ok(fs.existsSync(p), `${p} reaches a real file on Windows`);
   await blocked({ path: p, action: 'replace', target: 'a', text: 'b' }, p);
 }
 assert.equal(read(envFile), 'API_KEY=sk-test\n'); assert.equal(read(awsCred), '[default]\naws_secret=abc\n');

@@ -4,7 +4,7 @@
 import { writeFileSync } from 'node:fs';
 import { createWebFetchTool, createWebSearchTool } from '@kenkaiiii/ggcoder/web';
 import { guardFetch } from '../tools.mjs';
-import { WIKIS, readPage, withResearch } from '../research.mjs';
+import { WIKIS, readPage, wikimediaPage, withResearch } from '../research.mjs';
 
 const arg = (k, d) => { const i = process.argv.indexOf(`--${k}`); return i > 0 ? process.argv[i + 1] : d; };
 const PRIMARCHS = ['Lion', 'Fulgrim', 'Perturabo', 'Jaghatai', 'Leman Russ', 'Rogal Dorn', 'Konrad Curze', 'Sanguinius', 'Ferrus Manus',
@@ -58,13 +58,12 @@ for (const q of QUERIES) {
     const url = /\]\((\S+)\)/.exec(line)?.[1];
     if (!url) continue;
     const t = Date.now();
-    const said = await fetchTool.execute({ url, format: 'markdown', max_length: 20000 }, { signal: AbortSignal.timeout(30_000) }).catch((e) => `THREW ${e?.message ?? e}`);
-    const saidText = typeof said === 'string' ? said : said?.content ?? '';
-    const ms = Date.now() - t;
-    const page = /^(Error|Blocked for safety|Failed to fetch|THREW)/i.test(saidText.trim()) ? null : saidText;
-    const entry = { url, ms, chars: page?.length ?? 0, ok: page != null };
+    // The app's own way of reading the page (Wikimedia through its API, other sites through web_fetch).
+    const page = await readPage(fetchTool, url, { signal: AbortSignal.timeout(30_000) }, 30_000, { guard: guardFetch });
+    const entry = { url, ms: Date.now() - t, chars: page?.length ?? 0, ok: page != null, via: wikimediaPage(url) ? 'Wikimedia API' : 'web_fetch' };
     if (!page) {
-      entry.webFetchSaid = saidText.slice(0, 300);
+      const said = await fetchTool.execute({ url, format: 'markdown', max_length: 20000 }, { signal: AbortSignal.timeout(30_000) }).catch((e) => `THREW ${e?.message ?? e}`);
+      entry.webFetchSaid = (typeof said === 'string' ? said : said?.content ?? '').slice(0, 300);
       entry.direct = await diagnose(url);
       await new Promise((r) => setTimeout(r, 3000));
       const again = await readPage(fetchTool, url, { signal: AbortSignal.timeout(30_000) }, 30_000);

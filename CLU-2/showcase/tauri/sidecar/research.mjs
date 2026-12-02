@@ -241,9 +241,74 @@ export async function wikiSearch(query, { signal, fetchImpl = fetch, perWiki = 4
   return lists.flat().map((r, i) => ({ ...r, rank: 100 + i }));
 }
 
+// CLU 2: Wikimedia's servers refuse quick, browser-looking page requests from automated clients (HTTP 429, "please
+// respect our robot policy", Retry-After 10: measured from GitHub's runners). Their policy asks for an identifying
+// User-Agent and one request at a time, so their pages are read through MediaWiki's own API that way, not web_fetch.
+const WIKIMEDIA = /(^|\.)(wikipedia|wiktionary|wikivoyage|wikibooks|wikisource|wikiquote|wikinews|wikiversity)\.org$/i;
+/** A Wikimedia article's API address and title, or null for any other page. */
+export function wikimediaPage(url) {
+  try {
+    const u = new URL(url);
+    if (!WIKIMEDIA.test(u.hostname) || !u.pathname.startsWith('/wiki/')) return null;
+    const host = u.hostname.replace(/\.m\./, '.');
+    const title = decodeURIComponent(u.pathname.slice(6)).replace(/_/g, ' ');
+    return title ? { api: `https://${host}/w/api.php`, title } : null;
+  } catch { return null; }
+}
+const ENTITY = { amp: '&', lt: '<', gt: '>', quot: '"', nbsp: ' ', ndash: '–', mdash: '—', minus: '−', thinsp: ' ' };
+/** A MediaWiki page's HTML as plain text: paragraphs and headings on their own lines, table rows as "a | b | c",
+ *  footnote markers, styles and edit links left out. */
+export function wikiText(html) {
+  return String(html ?? '')
+    .replace(/<(style|script)[^>]*>[\s\S]*?<\/\1>/gi, '')
+    .replace(/<sup[^>]*class="[^"]*reference[^"]*"[^>]*>[\s\S]*?<\/sup>/gi, '')
+    .replace(/<span[^>]*class="[^"]*mw-editsection[^"]*"[^>]*>[\s\S]*?<\/span>\s*<\/span>/gi, '')
+    .replace(/<\/t[dh]>\s*/gi, ' | ').replace(/<\/tr>/gi, '\n').replace(/<(br|\/p|\/li|\/h[1-6]|\/div|\/caption|\/dd|\/dt)[^>]*>/gi, '\n')
+    .replace(/<h([1-6])[^>]*>/gi, (m, n) => `\n${'#'.repeat(Number(n))} `)
+    .replace(/<li[^>]*>/gi, '- ').replace(/<[^>]+>/g, '')
+    .replace(/&#(\d+);/g, (m, n) => String.fromCodePoint(Number(n))).replace(/&#x([0-9a-f]+);/gi, (m, n) => String.fromCodePoint(parseInt(n, 16)))
+    .replace(/&([a-z]+);/gi, (m, n) => ENTITY[n.toLowerCase()] ?? ' ')
+    .replace(/[ \t]*\|[ \t]*\n/g, '\n').replace(/[ \t]+/g, ' ').replace(/\n[ \t]+/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+let wikiLine = Promise.resolve(); // one Wikimedia request at a time
+/** A Wikimedia article through the API (identifying User-Agent, one request at a time, Retry-After honoured once
+ *  when it fits in the time left). Returns the text, or null. */
+export async function readWikimedia(url, { signal, ms = 8000, fetchImpl = fetch, guard = async () => null, wait = (t) => new Promise((r) => setTimeout(r, t)) } = {}) {
+  const w = wikimediaPage(url);
+  if (!w) return null;
+  const api = `${w.api}?action=parse&format=json&formatversion=2&redirects=1&disableeditsection=1&prop=text&page=${encodeURIComponent(w.title)}`;
+  if (await guard(api)) return null;
+  const end = Date.now() + ms;
+  const go = async () => {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const left = end - Date.now();
+      if (left <= 0) return null;
+      const res = await fetchImpl(api, { signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(left)]) : AbortSignal.timeout(left), headers: { 'user-agent': UA, accept: 'application/json' } }).catch(() => null);
+      if (!res) return null;
+      if (res.status === 429 && attempt === 0) {
+        const after = Math.min(Number(res.headers.get('retry-after')) || 5, 5) * 1000;
+        if (after < end - Date.now()) { await wait(after); continue; }
+        return null;
+      }
+      if (!res.ok) return null;
+      const html = (await res.json().catch(() => null))?.parse?.text;
+      const text = typeof html === 'string' ? wikiText(html) : '';
+      return text ? `# ${w.title}\n\n${text}`.slice(0, PAGE_CHARS) : null;
+    }
+    return null;
+  };
+  const mine = wikiLine.then(go, go);
+  wikiLine = mine.catch(() => null);
+  return mine.catch(() => null);
+}
+
 /** web_search, ranked and read. `searchTool` and `fetchTool`: GG Coder's tools (fetchTool keeps its safety checks). */
-/** One page as Markdown, or null if it failed or took longer than `ms`. */
-export async function readPage(fetchTool, url, context, ms) {
+/** One page as Markdown, or null if it failed or took longer than `ms`. Wikimedia pages go through their API. */
+export async function readPage(fetchTool, url, context, ms, { guard, fetchImpl } = {}) {
+  if (wikimediaPage(url)) {
+    const text = await readWikimedia(url, { signal: context?.signal, ms, ...(guard ? { guard } : {}), ...(fetchImpl ? { fetchImpl } : {}) });
+    if (text) return text;
+  }
   const signal = AbortSignal.any([context.signal, AbortSignal.timeout(ms)].filter(Boolean));
   const got = await Promise.race([
     Promise.resolve(fetchTool.execute({ url, format: 'markdown', max_length: PAGE_CHARS }, { ...context, signal })).catch(() => null),
@@ -281,7 +346,7 @@ export function withResearch(searchTool, fetchTool, { budgetMs = READ_BUDGET_MS,
       if (targets.length && fetchTool) {
         // Each page on its own, side by side, with its own time limit: one slow page no longer loses the others.
         const all = AbortSignal.timeout(budgetMs);
-        const got = await Promise.all(targets.map((r) => readPage(fetchTool, r.url, { ...context, signal: context?.signal ? AbortSignal.any([context.signal, all]) : all }, pageMs)));
+        const got = await Promise.all(targets.map((r) => readPage(fetchTool, r.url, { ...context, signal: context?.signal ? AbortSignal.any([context.signal, all]) : all }, pageMs, guard ? { guard } : {})));
         context?.signal?.throwIfAborted?.();
         read = targets.map((r, i) => ({ ...r, ok: got[i] != null, passages: got[i] != null ? relevantPassages(got[i], query) : [] })).filter((r) => r.ok);
       }

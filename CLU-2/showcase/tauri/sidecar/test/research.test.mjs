@@ -201,3 +201,43 @@ assert.equal(pages.get('https://a.org/x'), 'Page A text');
   assert.equal(pagesToRead(rankResults([{ rank: 1, title: 'a', url: 'https://blog.example/a', snippet: '' }, { rank: 2, title: 'b', url: 'https://blog.example/b', snippet: '' }], 'x')).length, 1);
 }
 console.log('research tests: passed');
+
+// CLU 2: Wikimedia pages are read through MediaWiki's API with an identifying User-Agent, one request at a time, and
+// a 429 (their robot policy, measured from GitHub's runners) waits for Retry-After once.
+{
+  const { readWikimedia, readPage, wikimediaPage, wikiText } = await import('../research.mjs');
+  assert.equal(wikimediaPage('https://example.org/wiki/X'), null);
+  assert.deepEqual(wikimediaPage('https://en.m.wikipedia.org/wiki/Mount_Everest'), { api: 'https://en.wikipedia.org/w/api.php', title: 'Mount Everest' });
+  const calls = [];
+  let inFlight = 0, maxInFlight = 0;
+  const fake = (status) => async (url, opts) => {
+    calls.push({ url, ua: opts.headers['user-agent'] });
+    inFlight++; maxInFlight = Math.max(maxInFlight, inFlight);
+    await new Promise((r) => setTimeout(r, 20));
+    inFlight--;
+    const s = status.shift() ?? 200;
+    if (s !== 200) return new Response('slow down', { status: s, headers: { 'retry-after': '1' } });
+    return Response.json({ parse: { text: '<p>Elevation 8,848.86&nbsp;m</p><table><tr><td>2019</td><td>876</td></tr></table>' } });
+  };
+  const waits = [];
+  const text = await readWikimedia('https://en.wikipedia.org/wiki/Mount_Everest', { ms: 5000, fetchImpl: fake([429, 200]), wait: async (t) => { waits.push(t); } });
+  assert.match(text, /^# Mount Everest\n\nElevation 8,848\.86 m\n2019 \| 876/);
+  assert.deepEqual(waits, [1000], 'Retry-After honoured once');
+  assert.equal(calls.length, 2);
+  assert.match(calls[0].url, /^https:\/\/en\.wikipedia\.org\/w\/api\.php\?action=parse&.*page=Mount%20Everest$/);
+  assert.match(calls[0].ua, /^CLU2-desktop-research\//, 'identifies itself, as Wikimedia asks');
+  // Two pages at once are read one after the other.
+  calls.length = 0; maxInFlight = 0;
+  const f2 = fake([200, 200]);
+  await Promise.all([readWikimedia('https://en.wikipedia.org/wiki/A', { fetchImpl: f2 }), readWikimedia('https://en.wikipedia.org/wiki/B', { fetchImpl: f2 })]);
+  assert.equal(maxInFlight, 1, 'one Wikimedia request at a time');
+  // A second refusal, or a refusal with no time left: null, and readPage falls back to web_fetch.
+  assert.equal(await readWikimedia('https://en.wikipedia.org/wiki/C', { fetchImpl: fake([429, 429]), wait: async () => {} }), null);
+  const viaTool = await readPage({ execute: async () => 'from web_fetch' }, 'https://en.wikipedia.org/wiki/D', {}, 3000, { fetchImpl: fake([500]) });
+  assert.equal(viaTool, 'from web_fetch');
+  // The safety guard sees the API address first.
+  const guarded = await readWikimedia('https://en.wikipedia.org/wiki/E', { fetchImpl: fake([200]), guard: async (u) => (u.includes('api.php') ? 'Blocked' : null) });
+  assert.equal(guarded, null);
+  assert.equal(wikiText('<p>a<sup class="reference">[1]</sup> b</p>'), 'a b');
+  console.log('research (Wikimedia pages) tests: passed');
+}

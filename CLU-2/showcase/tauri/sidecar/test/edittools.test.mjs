@@ -59,7 +59,7 @@ const ok = (name) => { passed++; console.log(`  ok ${name}`); };
   const b = fs.readFileSync(bom);
   assert.deepEqual([...b.subarray(0, 3)], [0xef, 0xbb, 0xbf], 'UTF-8 BOM kept');
   assert.equal(b.subarray(3).toString('utf8'), 'naïve café\r\nline two ✓\r\nline three\r\n', 'CRLF kept, new lines in CRLF too');
-  assert.equal(fs.statSync(bom).mode & 0o777, 0o640, 'permissions kept');
+  if (process.platform !== 'win32') assert.equal(fs.statSync(bom).mode & 0o777, 0o640, 'permissions kept'); // Windows has no POSIX modes
   const u16 = put(path.join(dir, 'u16.txt'), Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from('Hello wörld\n', 'utf16le')]));
   await edit({ path: u16, action: 'replace', target: 'wörld', text: 'world' });
   assert.equal(decodeFile(fs.readFileSync(u16)).encoding, 'utf16le');
@@ -235,7 +235,7 @@ const ok = (name) => { passed++; console.log(`  ok ${name}`); };
   assert.equal(read(f), 'new contents\n');
   const baks = fs.readdirSync(backups).filter((n) => n.endsWith('.bak'));
   assert.ok(baks.some((n) => fs.readFileSync(path.join(backups, n), 'utf8') === 'original contents\n'), 'the original is in the backups');
-  assert.equal(fs.statSync(path.join(backups, baks[0])).mode & 0o777, 0o600, 'backups are private to the user');
+  if (process.platform !== 'win32') assert.equal(fs.statSync(path.join(backups, baks[0])).mode & 0o777, 0o600, 'backups are private to the user');
   // Through the tool, a hard-linked file is refused (its other name could be a key file).
   await assert.rejects(agentTools(dir).edit({ path: f, action: 'replace', target: 'new', text: 'x' }), /hard links/);
   assert.equal(read(f), 'new contents\n');

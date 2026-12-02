@@ -133,8 +133,16 @@ export function relevantPassages(markdown, query, max = PER_SOURCE_CHARS) {
     .split(/\n\s*\n|\n(?=\s*[-*|#•]|\s*\d{1,3}[.)]\s)/)
     .map(readable)
     .filter((b) => b.length >= (isRow(b) || /^#|:\s*$/.test(b) ? 12 : 30) && !/^(cookie|subscribe|sign in|log in|share|advertisement)/i.test(b) && mostlyWords(b) && !/^\|?[\s|:-]+\|?$/.test(b));
-  const hitsOf = (b) => new Set(tokens(b).map(wordStem).filter((w) => words.has(w))).size;
-  const own = blocks.map(hitsOf);
+  // A question word in most of the page ("warhammer" on a Warhammer page) says what the page is about, not where the
+  // answer is: it doesn't count.
+  const bags = blocks.map((b) => new Set(tokens(b).map(wordStem)));
+  // The question's own subject stays when it's the only word left ("primarch" on the Primarch page).
+  if (blocks.length >= 8) {
+    const spread = [...words].map((w) => [w, bags.filter((x) => x.has(w)).length]).sort((a, b) => b[1] - a[1]);
+    for (const [w, n] of spread) if (n > blocks.length / 2 && [...words].some((x) => x !== w && bags.some((b) => b.has(x)))) words.delete(w);
+  }
+  const hitsOf = (b, i) => [...bags[i]].filter((w) => words.has(w)).length;
+  const own = blocks.map((b, i) => hitsOf(b, i));
   // Rows of a list or table under a matching heading, caption or row carry its match (the run of rows goes on until
   // a block that isn't a row); likewise a row of figures right under a matching block (an infobox under its caption).
   let carry = false;

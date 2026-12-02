@@ -67,7 +67,7 @@ import { deleteSkill, listSkills, readSkill, saveSkill, skillIndex } from './ski
 import { getJob, jobBrief, jobsText, listJobs, markRun, nextJobDue, removeJob, takeDueJobs, updateJob } from './jobs.mjs';
 import { lookLine, lookSeen } from './looknote.mjs';
 import { leanTools } from './lean.mjs';
-import { checkEvidence, evidenceNote, insufficient, insufficientText, isResearchTool, plottedValues, retrieved, textOf, withoutUnsourcedRows } from './evidence.mjs';
+import { checkEvidence, evidenceNote, insufficient, insufficientText, isResearchTool, plottedValues, redactedNote, retrieved, textOf, withoutUnsourcedRows } from './evidence.mjs';
 import { checkPlan, sourcesNote, uncheckedNote } from './factcheck.mjs';
 import { createSlots, gatedFetch } from './localslot.mjs';
 import { DEFAULT_GLM_ENDPOINT, DEFAULT_ONLINE_MODEL, GLM, GLM_CHOICES, WHY, createGlmHealth, decide, probeGlm, statusLabel } from './brainroute.mjs';
@@ -1872,10 +1872,10 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
       let answer = research.holding ? (research.lastTurn.trim() || research.turnText.trim() || research.held.trim()) : research.said;
       // A lookup's answer is checked against its own question (for "that's wrong", the question it corrects).
       let ev = checkEvidence({ reply: answer, values: research.values, question: research.plan?.question ?? text, calls: research.calls });
-      // Rows of a list that name something no page read mentions are taken out (and said so), and the rest is checked
-      // again: a list of twenty padded with two invented names keeps its eighteen real ones, without the two.
+      // Rows of a list that name something no page read mentions, or repeat an earlier row, are taken out (and said so),
+      // and the rest is checked again: a list of twenty padded with invented or repeated names keeps its real ones.
       let removed = [];
-      if (research.holding && ev?.unsourcedRows?.length && ev.unsourcedRows.length * 2 < ev.relations) {
+      if (research.holding && (ev?.unsourcedRows?.length || ev?.duplicateRows?.length) && (ev.unsourcedRows?.length ?? 0) * 2 < ev.relations) {
         const cut = withoutUnsourcedRows(answer, ev);
         if (cut.removed.length) { answer = cut.text.trim(); removed = cut.removed; ev = checkEvidence({ reply: answer, values: research.values, question: research.plan?.question ?? text, calls: research.calls }); }
       }
@@ -1883,10 +1883,10 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
       // shown with a line saying it couldn't be checked, and why; never as if it had been.
       const unchecked = research.unchecked && !retrieved(research.calls).text ? research.unchecked : '';
       const fails = research.holding && !!answer && !unchecked && insufficient(ev);
-      const cutNote = removed.length ? `Note from CLU 2: I took out ${removed.length === 1 ? 'a row' : `${removed.length} rows`} that no page I read supports (${removed.join(', ')}).` : '';
-      const note = fails ? '' : [unchecked && answer ? uncheckedNote(unchecked) : evidenceNote(ev), cutNote].filter(Boolean).join('\n\n');
+      const cutNote = removed.length ? `Note from CLU 2: I took out ${removed.length === 1 ? 'a row' : `${removed.length} rows`} that no page I read supports, or that repeat an earlier one (${removed.join(', ')}).` : '';
+      const note = fails ? '' : [unchecked && answer ? uncheckedNote(unchecked) : evidenceNote(ev), cutNote, research.holding ? redactedNote(ev, answer) : ''].filter(Boolean).join('\n\n');
       if (ev || research.plan) logLine('evidence', { turn, read: ev?.read ?? [], figures: ev?.figures.length ?? 0, unsupported: ev?.unsupportedNumbers ?? [], unread: ev?.unreadCitations ?? [], names: ev?.names.length ?? 0,
-        unsupportedNames: ev?.unsupportedNames ?? [], relations: ev?.relations ?? 0, unsupportedRelations: ev?.unsupportedRelations ?? [], nothingRead: ev?.nothingRead ?? null,
+        unsupportedNames: ev?.unsupportedNames ?? [], relations: ev?.relations ?? 0, unsupportedRelations: ev?.unsupportedRelations ?? [], contradictedRoles: ev?.contradictedRoles ?? [], unsupportedRoles: ev?.unsupportedRoles ?? [], redacted: ev?.redacted ?? [], nothingRead: ev?.nothingRead ?? null,
         factCheck: research.plan ? (research.plan.correction ? 'correction' : 'lookup') : null, unchecked: unchecked || null, verdict: fails ? 'insufficient' : 'shown', noted: !!note,
         ...(removed.length ? { removedRows: removed } : {}), ...(fails ? { withheld: answer.slice(0, 600) } : {}) }); // what was refused, so a wrong refusal can be seen
       if (!launched) {

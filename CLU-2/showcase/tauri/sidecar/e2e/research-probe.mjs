@@ -5,7 +5,7 @@ import { writeFileSync } from 'node:fs';
 import { createWebFetchTool, createWebSearchTool } from '@kenkaiiii/ggcoder/web';
 import { guardFetch } from '../tools.mjs';
 import { WIKIS, readPage, relevantPassages, wikimediaPage, withResearch } from '../research.mjs';
-import { checkEvidence, insufficient } from '../evidence.mjs';
+import { checkEvidence, insufficient, redactedEntries } from '../evidence.mjs';
 
 const arg = (k, d) => { const i = process.argv.indexOf(`--${k}`); return i > 0 ? process.argv[i + 1] : d; };
 const PRIMARCHS = ['Lion', 'Fulgrim', 'Perturabo', 'Jaghatai', 'Leman Russ', 'Rogal Dorn', 'Konrad Curze', 'Sanguinius', 'Ferrus Manus',
@@ -18,6 +18,9 @@ const QUERIES = [
   // The device failures: the question as asked, through the same pipeline the app's own lookup search uses.
   { test: 'W1', query: 'Who is the Primarch of the Space Wolves Legion?', facts: (t) => ({ lemanRussWithSpaceWolves: t.split('\n').some((l) => /Leman Russ/.test(l) && /Space Wolves/.test(l)), mentionsRuss: /Leman Russ/.test(t) }),
     answers: { right: 'The Primarch of the Space Wolves is Leman Russ.', lion: "The Primarch of the Space Wolves is Lion El'Jonson.", khan: 'The Primarch of the Space Wolves is Jaghatai Khan.' } },
+  // A correction's claimed name, as the app looks it up: the right role shown, the CI model's false one refused.
+  { test: 'W2', query: 'Jaghatai Khan', facts: (t) => ({ khanWithWhiteScars: t.split('\n').some((l) => /Jaghatai Khan/.test(l) && /White Scars/.test(l)) }),
+    answers: { right: 'Jaghatai Khan is the Primarch of the White Scars, not the Space Wolves.', notPrimarch: 'Jaghatai Khan is not a Primarch; he is a character from the novels.' } },
   { test: 'W3', query: 'What are the names of 20 Primarchs from the Warhammer 40,000? What are their legions?', facts: (t) => ({ primarchsInExcerpts: PRIMARCHS.filter((n) => t.includes(n)).length, missing: PRIMARCHS.filter((n) => !t.includes(n)) }),
     answers: { right: LIST_ANSWER, swapped: LIST_ANSWER.replace('Leman Russ – Space Wolves', 'Leman Russ – White Scars').replace('Jaghatai Khan – White Scars', 'Jaghatai Khan – Space Wolves').replace('Fulgrim – Emperor\'s Children', 'Fulgrim – Iron Warriors').replace('Perturabo – Iron Warriors', 'Perturabo – Emperor\'s Children').replace('Rogal Dorn – Imperial Fists', 'Rogal Dorn – Night Lords').replace('Konrad Curze – Night Lords', 'Konrad Curze – Imperial Fists') } },
   { test: 'B', query: 'Mount Everest height metres', facts: (t) => ({ has8848_86: /8[,.\s]?848[.,]86/.test(t) }) },
@@ -61,7 +64,10 @@ for (const q of QUERIES) {
     facts: q.facts(excerpts), excerptChars: excerpts.length,
     // The evidence rule on fixed answers against what was really retrieved: the right one shown, wrong ones refused.
     verdicts: q.answers ? Object.fromEntries(Object.entries(q.answers).map(([k, a]) => { const ev = checkEvidence({ reply: a, question: q.query, calls: [{ name: 'web_search', args: { query: q.query }, result: text }] });
-      return [k, { verdict: insufficient(ev) ? 'insufficient' : 'shown', relations: ev.relations, unsupportedRelations: ev.unsupportedRelations, unsupportedNames: ev.unsupportedNames }]; })) : undefined, head: text.slice(0, 300), sample: excerpts.slice(0, 1500) };
+      return [k, { verdict: insufficient(ev) ? 'insufficient' : 'shown', relations: ev.relations, unsupportedRelations: ev.unsupportedRelations, unsupportedNames: ev.unsupportedNames,
+        contradictedRoles: ev.contradictedRoles, unsupportedRoles: ev.unsupportedRoles }]; })) : undefined,
+    // Entries the pages mark redacted or unknown (the II and XI Legions), as the app finds them.
+    redacted: redactedEntries(text), head: text.slice(0, 300), sample: excerpts.slice(0, 1500) };
   // How long each ranked page takes to read on its own (30 s allowed), to set the per-page limit from evidence. A page
   // that fails is diagnosed: what web_fetch itself said, then the same request made directly (status, redirect, type,
   // size, server's Retry-After, or the network error's cause), and once more after a 3 s pause.
@@ -94,7 +100,7 @@ for (const q of QUERIES) {
     console.error(`[research] W3 PASSAGES ${JSON.stringify(page ? relevantPassages(page, q.query) : [])}`);
   }
   if (q.answers) console.error(`[research] ${q.test} RANKED\n${row.ranked.join('\n')}\n[research] ${q.test} EXCERPTS\n${excerpts.slice(0, 6000)}`);
-  console.error(`[research] ${q.test} ${row.seconds}s source=${row.source} engine=${row.engineResults} wiki=${row.wikiResults} read ${row.pagesRead.join(' ')} facts ${JSON.stringify(row.facts)}${row.verdicts ? ` verdicts ${JSON.stringify(row.verdicts)}` : ''}`);
+  console.error(`[research] ${q.test} ${row.seconds}s source=${row.source} engine=${row.engineResults} wiki=${row.wikiResults} read ${row.pagesRead.join(' ')} facts ${JSON.stringify(row.facts)}${row.verdicts ? ` verdicts ${JSON.stringify(row.verdicts)} redacted ${JSON.stringify(row.redacted)}` : ''}`);
 }
 // Lexicanum's search API at both addresses, and the Fandom wiki's: the status and the start of what came back (it has found nothing so far).
 const lex = [];

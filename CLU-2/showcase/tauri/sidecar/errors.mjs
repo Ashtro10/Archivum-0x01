@@ -37,6 +37,12 @@ const AREAS = {
   reply: {
     code: 'E20',
     unknown: () => 'Something went wrong (E20). Ask me again.',
+    // CLU 2: causes that are recognised but have no code of their own (every reply code is taken): they keep the area's
+    // E20, with a line that says what happened. The raw error still goes to the log and Copy details.
+    named: [
+      // The model sent a tool call it couldn't get right, again and again, and the model library stopped the request.
+      [/repeatedly issued invalid arguments for tool `?([\w-]+)`?/i, (c, m) => `The model kept misusing the ${m[1].replace(/_/g, ' ').slice(0, 14)} tool (E20). Ask again.`],
+    ],
     known: [
       ['E21', /Claude Code is updating/i, () => 'Claude Code is updating. Ask me again in a minute.'],
       ['E22', /not logged in|NotLoggedIn|\b401\b|unauthori[sz]ed|invalid_grant|token refresh failed|authentication_error|(?:invalid|incorrect).{0,6}api.?key/i, (c) => `My ${c.who} login stopped working. Sign in again.`, false, 'model'],
@@ -158,6 +164,10 @@ export function explain(area, err, ctx = {}) {
   const fit = fitter(ctx);
   for (const [code, spot, line, copy = false, where = null] of a.known) {
     if (typeof spot === 'function' ? spot(err, summary) : spot.test(summary)) return { code, text: fit(line, limit(a, copy)), known: true, copy, where, raw };
+  }
+  for (const [spot, line] of a.named ?? []) {
+    const m = spot.exec(summary) ?? spot.exec(raw ?? '');
+    if (m) return { code: a.code, text: fit((c) => line(c, m), limit(a, true)), known: false, named: true, copy: true, where: null, raw };
   }
   return { code: a.code, text: fit(a.unknown, limit(a, true)), known: false, copy: true, where: null, raw };
 }

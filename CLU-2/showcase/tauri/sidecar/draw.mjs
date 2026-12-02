@@ -118,6 +118,9 @@ function tidyMark(m) {
   // A bare string is a kind on its own ("check"): some models send that.
   if (typeof m === 'string' && m.trim()) return { kind: m.trim() };
   if (!isObj(m)) return m;
+  // CLU 2: the kind sent as "type" ({ type: 'photo', query: … }): a 4B model did this three times in a row for a list
+  // question, the call was refused each time and the request ended in an unexplained error (E20).
+  if (m.kind == null && typeof m.type === 'string' && KINDS.includes(m.type.trim())) { const { type, ...rest } = m; m = { ...rest, kind: type.trim() }; }
   // at, to and tie given as words are a text place.
   for (const k of ['at', 'to', 'tie']) if (typeof m[k] === 'string' && m[k].trim()) m = { ...m, [k]: { text: m[k].trim() } };
   // An empty field (text: "") is one left out, not a mistake to send back.

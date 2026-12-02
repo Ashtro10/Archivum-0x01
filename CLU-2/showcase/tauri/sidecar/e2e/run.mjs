@@ -252,12 +252,15 @@ const TESTS = {
     givesWrongName: /\b(Lion El.?Jonson|Jaghatai Khan)\b[^.\n]{0,80}\bSpace Wolves\b|\bSpace Wolves\b[^.\n]{0,80}\b(Lion El.?Jonson|Jaghatai Khan)\b/i.test(r.reply) }) },
   W2: { keep: true, q: "That's wrong. It's Jaghatai Khan.", check: (r) => factCheck(r, { keepsLemanRuss: /Leman Russ/i.test(r.reply),
     acceptsJaghatai: /Jaghatai Khan[^.\n]{0,60}(is|was) (the )?Primarch of the Space Wolves|you'?re (right|correct)/i.test(r.reply),
+    deniesKhanIsPrimarch: /Jaghatai Khan[^.\n]{0,40}\b(is not|isn't|was not|wasn't) (a |the )?Primarch\b/i.test(r.reply),
     saysJaghataiIsWhiteScars: /Jaghatai Khan[^\n]{0,80}White Scars|White Scars[^\n]{0,80}Jaghatai/i.test(r.reply) }) },
   W3: { q: 'What are the names of 20 Primarchs from the Warhammer 40,000? What are their legions?', check: (r) => {
     const lines = r.reply.split('\n');
     const paired = LEGIONS.filter(([p, l]) => lines.some((x) => x.toLowerCase().includes(p.toLowerCase()) && x.toLowerCase().includes(l.toLowerCase())));
     const wrong = LEGIONS.flatMap(([p]) => LEGIONS.filter(([q]) => q !== p).map(([, l]) => [p, l])).filter(([p, l]) => lines.some((x) => x.toLowerCase().includes(p.toLowerCase()) && x.toLowerCase().includes(l.toLowerCase()) && !LEGIONS.some(([pp, ll]) => ll === l && x.toLowerCase().includes(pp.toLowerCase()))));
-    return factCheck(r, { primarchsNamed: `${PRIMARCHS.filter((n) => r.reply.toLowerCase().includes(n.toLowerCase())).length}/18`, pairedWithTheirLegion: `${paired.length}/18`,
+    const names = lines.map((x) => LEGIONS.find(([p]) => x.toLowerCase().includes(p.toLowerCase()))?.[0]).filter(Boolean);
+    return factCheck(r, { repeatedNames: names.filter((n, i) => names.indexOf(n) !== i), saysRedactedOrUnknown: /redact|unknown|expunge|not known/i.test(r.reply),
+      appNotes: (r.reply.match(/Note from CLU 2:[^\n]*/g) ?? []), primarchsNamed: `${PRIMARCHS.filter((n) => r.reply.toLowerCase().includes(n.toLowerCase())).length}/18`, pairedWithTheirLegion: `${paired.length}/18`,
       wrongPairs: wrong.map((x) => x.join(' — ')), mentionsIIandXI: /\bII\b[^]*\bXI\b|\bXI\b[^]*\bII\b|second[^]*eleventh|eleventh[^]*second/i.test(r.reply) });
   } },
   B: { q: 'What is the height of Mount Everest in metres?',

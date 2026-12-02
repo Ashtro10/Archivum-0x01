@@ -19,7 +19,9 @@ const KNOWN = P.filter(([, p]) => p !== 'Unknown');
 const Q_WOLVES = 'Who is the Primarch of the Space Wolves Legion?';
 const Q_LIST = 'What are the names of the twenty Primarchs?';
 const excerpt = (lines) => `Web search results for: "x" (best sources first)\n\n1. [Primarch](https://wh40k.lexicanum.com/wiki/Primarch) (reference database)\n\nRead from the top sources:\n\n[wh40k.lexicanum.com: reference database] Primarch\nhttps://wh40k.lexicanum.com/wiki/Primarch\n${lines.map((l) => `> ${l}`).join('\n')}\n`;
-const TABLE = excerpt(P.map(([n, p, l]) => `| ${n} | ${p} | ${l} |`));
+// As the live Fandom page's excerpts come: the table's header row (it says what the columns are), then its rows.
+const HEADER = '| Legion Number | Primarch | Legion Name |';
+const TABLE = excerpt([HEADER, ...P.map(([n, p, l]) => `| ${n} | ${p} | ${l} |`)]);
 const search = (result, query = 'q') => [{ name: 'web_search', args: { query }, result }];
 const verdict = (reply, question, result = TABLE) => { const ev = checkEvidence({ reply, question, calls: search(result, question) }); return { ev, bad: insufficient(ev) }; };
 
@@ -42,7 +44,7 @@ const verdict = (reply, question, result = TABLE) => { const ev = checkEvidence(
 // 1b. From the real-model run in CI (qwen3-vl:4b): correct answers were refused because the sentence also named its
 //     source, the era, or the name it was correcting. Those aren't claims about the subject.
 {
-  const pages = excerpt([...P.map(([n, p, l]) => `| ${n} | ${p} | ${l} |`), 'The Horus Heresy was a galaxy-wide civil war.']);
+  const pages = excerpt([HEADER, ...P.map(([n, p, l]) => `| ${n} | ${p} | ${l} |`), 'The Horus Heresy was a galaxy-wide civil war.']);
   const shown = (reply, q = Q_WOLVES) => verdict(reply, q, pages).bad === false;
   assert.ok(shown('According to Wikipedia and the Warhammer 40k Wiki, the Primarch of the Space Wolves Legion is Leman Russ, who led them during the Horus Heresy.'), 'sources and the era named alongside');
   assert.ok(shown("The Space Wolves’ Primarch is Leman Russ."), 'a possessive');

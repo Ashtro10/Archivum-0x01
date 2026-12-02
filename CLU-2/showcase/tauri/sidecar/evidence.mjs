@@ -129,8 +129,11 @@ export function checkEvidence({ reply = '', values = [], question = '', calls = 
   const unsupportedNames = names.filter((n) => !found(n));
   const supported = [...names.filter((n) => !unsupportedNames.includes(n)), ...figures.filter((f) => !unsupportedNumbers.includes(f))];
   const rel = checkRelations(reply, question, got.text, [...got.read, ...got.listed]);
+  const roles = checkRoles(reply, question, got.text);
   return { read: got.read, figures, unsupportedNumbers, unreadCitations, names, unsupportedNames, supported, declines: DECLINES.test(reply),
     nothingRead: got.read.length === 0 && !got.text, researched, relations: rel.checked, unsupportedRelations: rel.failed, unsourcedRows: rel.unsourced,
+    roleClaims: roles.checked, unsupportedRoles: roles.failed, contradictedRoles: roles.contradicted,
+    redacted: redactedEntries(got.text), duplicateRows: duplicateRows(reply),
     searches: (calls ?? []).filter((c) => c?.name === 'web_search').map((c) => String(c.args?.query ?? '')).filter(Boolean) };
 }
 
@@ -192,6 +195,8 @@ export function checkRelations(reply, question, retrievedText, sites = []) {
   units.forEach((u, i) => {
     const names = claimNames(u.replace(/^\s*\|?\s*[IVXL]{1,5}\s*[|.):]/, ''));
     if (!names.length) return;
+    // A row of a list whose own name is in no page read at all ("19. Kagor – Unknown"): made up, not just unpaired.
+    if (LIST_ROW.test(u) && !anywhere(names[0])) unsourced.push({ row: u, name: names[0] });
     // The direct answer: the sentence that names the subject, or the first sentence when the answer doesn't repeat it.
     // Its claims are the names given for the subject; not the sources it names ("according to Wikipedia"), the
     // background every page has ("Warhammer", "the Horus Heresy": in a fifth of what was read), or names it says
@@ -225,8 +230,6 @@ export function checkRelations(reply, question, retrievedText, sites = []) {
       const [anchor, ...rest] = names;
       const multi = rest.filter((n) => n.includes(' ')), single = rest.filter((n) => !n.includes(' '));
       checked++;
-      // A row whose own name is in no page read at all ("19. Kagor – Unknown"): made up, not just unpaired.
-      if (!anywhere(anchor)) unsourced.push({ row: u, name: anchor });
       // The row's first name as the pages may give it: in full, or by its first word ("Horus Lupercal" where the
       // table says "Horus"; "Lorgar Aurelian", "Lorgar"), when that word is a name on its own (five letters or more).
       const first = anchor.split(' ')[0];
@@ -244,11 +247,107 @@ export function checkRelations(reply, question, retrievedText, sites = []) {
  * list of twenty with invented names). { text, removed: [names] }; the rest is checked again as it is.
  */
 export function withoutUnsourcedRows(reply, ev) {
-  const rows = ev?.unsourcedRows ?? [];
+  const made = ev?.unsourcedRows ?? [], repeats = ev?.duplicateRows ?? [];
+  const rows = [...made, ...repeats];
   if (!rows.length) return { text: reply, removed: [] };
+  // Repeats go by their line (the first time the name appears stays); made-up rows wherever they are.
+  const again = new Set(repeats.map((r) => r.line));
   // The whole line goes (a numbered row is split at its number when checked: "19." and "**Kagor** – Unknown …").
-  const text = String(reply).split('\n').filter((line) => !rows.some((r) => line.includes(r.row))).join('\n');
+  const text = String(reply).split('\n').filter((line, i) => !again.has(i) && !made.some((r) => line.includes(r.row))).join('\n');
   return { text, removed: rows.map((r) => r.name) };
+}
+
+// Roles: "Jaghatai Khan is not a Primarch" names one thing every page about him mentions, and says something about it
+// that the pages contradict. A sentence giving a name a role the question is about ("Primarch", "Legion": words of the
+// question that the pages use) is checked as that statement:
+//   - "X is (a/the …) ROLE": some sentence or table row read has X with the role (a table row counts with its header);
+//   - "X is not (a …) ROLE": the pages must say so (X, the role and a "not"/"never" together); where they have X with
+//     the role and no "not", the claim is contradicted.
+const NEGATION = /\b(?:not|never|no longer|neither|nor)\b|n't\b/;
+/** Sentences and lines of the retrieved text for role checks, a table row with its table's header row in front. */
+function roleWindows(text) {
+  const out = [];
+  let header = null;
+  for (const raw of String(text ?? '').split(/\n+/)) {
+    const line = raw.replace(/^\s*>\s?/, '');
+    const row = /\S\s*\|\s*\S/.test(line) && (line.match(/\|/g) ?? []).length >= 2;
+    // A role is said of a name in one sentence (the next sentence may be about someone else).
+    if (!row) { header = null; for (const w of line.split(/(?<=[.!?])\s+(?=[\p{Lu}\d(])/u).map(squash).filter(Boolean)) out.push(w); continue; }
+    if (header == null) { header = squash(line); out.push(header); continue; }
+    out.push(`${header} ${squash(line)}`);
+  }
+  return out;
+}
+export function checkRoles(reply, question, retrievedText) {
+  const text = squash(retrievedText);
+  const stem = (w) => w.replace(/(?<=\w{3})s$/, '');
+  const roles = [...new Set(squash(question).split(/[^\p{L}']+/u).filter((w) => w.length >= 4 && !COMMON.has(w)).map(stem))]
+    .filter((r) => new RegExp(`(^|[^\\p{L}])${r}s?([^\\p{L}]|$)`, 'u').test(text));
+  if (!roles.length || !String(reply ?? '').trim()) return { checked: 0, failed: [], contradicted: [] };
+  const windows = roleWindows(retrievedText);
+  const has = (w, word) => new RegExp(`(^|[^\\p{L}])${word}s?([^\\p{L}]|$)`, 'u').test(w);
+  const failed = [], contradicted = [];
+  let checked = 0;
+  const plain = String(reply).replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/[*_`]/g, '');
+  for (const unit of plain.split(/\n+|(?<=[.!?])\s+(?=[\p{Lu}\d*(])/u)) {
+    for (const name of namesIn(unit, '')) {
+      const at = unit.indexOf(name);
+      if (at < 0) continue;
+      const after = unit.slice(at + name.length, at + name.length + 90);
+      // "X is/was (not) [a/an/the/one of the] [up to three words] ROLE"
+      const m = /^\s*,?\s*(?:however,\s*|though,\s*)?(is|was|are|were|isn't|wasn't|aren't|weren't)\b(\s+not\b|\s+never\b)?\s+(?:(?:a|an|the|one of the|any)\s+)?((?:[\p{L}'-]+\s+){0,3}[\p{L}'-]+)/iu.exec(after);
+      if (!m) continue;
+      // The role is one of the next few words ("the current Primarch", "a Primarch"): the first that's a role.
+      const words = m[3].split(/\s+/);
+      const k = words.findIndex((w) => roles.includes(stem(squash(w))));
+      if (k < 0) continue;
+      const role = stem(squash(words[k]));
+      m[4] = words.slice(0, k + 1).join(' ');
+      const negative = /n't$/i.test(m[1]) || !!m[2];
+      checked++;
+      const n = squash(name).replace(/'s$/, '');
+      const withRole = windows.filter((w) => variantsOf(name).some((v) => w.includes(v)) && has(w, role));
+      const claim = `${name} ${negative ? 'is not' : 'is'} ${m[4]}`;
+      if (negative) {
+        if (withRole.some((w) => !NEGATION.test(w))) contradicted.push(claim);
+        else if (!withRole.length) failed.push(claim);
+      } else if (!withRole.length && !text.includes(n)) failed.push(claim);
+      else if (!withRole.length) failed.push(claim);
+    }
+  }
+  return { checked, failed: [...new Set(failed)], contradicted: [...new Set(contradicted)] };
+}
+
+// Lists: what the pages mark as unknown or redacted ("IInd | RECORDS REDACTED | …"), and an answer's repeated rows.
+const REDACTED = /\brecords? redacted\b|\bredacted\b|\bexpunged\b|\bunknown\b|\bstruck from\b/i;
+/** Entries the retrieved text lists as unknown or redacted: their labels (a table row's first cell). */
+export function redactedEntries(text) {
+  const out = [];
+  for (const raw of String(text ?? '').split(/\n+/)) {
+    const line = raw.replace(/^\s*>\s?/, '').trim();
+    const cells = line.split('|').map((c) => c.trim()).filter(Boolean);
+    if (cells.length >= 2 && REDACTED.test(cells[1]) && cells[0].length <= 12) out.push(cells[0]);
+  }
+  return [...new Set(out)];
+}
+/** The app's line when the pages mark entries as unknown or redacted and a list answer doesn't say so ('' otherwise). */
+export function redactedNote(ev, answer) {
+  const r = ev?.redacted ?? [];
+  if (!r.length || /redact|unknown|expunge|erase|struck|not known|no record/i.test(String(answer ?? ''))) return '';
+  return `Note from CLU 2: the pages read list ${r.length === 1 ? 'one entry' : `${r.length} entries`} (${list(r, 6)}) as redacted or unknown, so who ${r.length === 1 ? 'it is' : 'they are'} isn't known, and no name is given for ${r.length === 1 ? 'it' : 'them'} here.`;
+}
+/** Rows of a list answer that repeat an earlier row's name ("19. Rogal Dorn – Imperial Fists" a second time). */
+export function duplicateRows(reply) {
+  const seen = new Set(), out = [];
+  for (const [at, line] of String(reply ?? '').split('\n').entries()) {
+    const t = line.replace(/[*_`]/g, '').trim();
+    if (!/^(?:[-*•]|\d{1,3}[.)])\s/.test(t) && !/^\|/.test(t)) continue;
+    const name = namesIn(t.replace(/^(?:[-*•]|\d{1,3}[.)])\s*|^\|\s*[IVXL]+\s*\|/, ''), '')[0];
+    if (!name) continue;
+    const key = squash(name);
+    if (seen.has(key)) out.push({ row: line.trim(), name, line: at }); else seen.add(key);
+  }
+  return out;
 }
 
 /** Whether a research answer fails verification: an unsupported figure, a citation never retrieved, or names not in
@@ -263,12 +362,18 @@ export function insufficient(r) {
   // of its rows do (fewer are named in a note under it).
   const bad = r.unsupportedRelations?.length ?? 0;
   if (bad && (r.relations <= 2 || bad / r.relations >= 0.25)) return true;
+  // A role the pages contradict ("Jaghatai Khan is not a Primarch"): never shown. One they don't state: as names are.
+  if (r.contradictedRoles?.length) return true;
+  const roleBad = r.unsupportedRoles?.length ?? 0;
+  if (roleBad && (r.roleClaims <= 2 || roleBad / r.roleClaims >= 0.25)) return true;
   return r.unsupportedNames.length >= 2 && r.unsupportedNames.length / Math.max(1, r.names.length) >= 0.25;
 }
 /** What the app shows instead of a research answer that failed verification: the answer is not given as fact. */
 export function insufficientText(r) {
   const lines = [`Insufficient evidence. I checked this answer against what I actually retrieved${r.read.length ? ` (${list(r.read)})` : ' (nothing could be read)'} and it isn't supported, so I'm not giving it.`];
   const missing = [...r.unsupportedNames, ...r.unsupportedNumbers];
+  if (r.contradictedRoles?.length) lines.push(`- Contradicted by the pages read: ${list(r.contradictedRoles, 6)}.`);
+  if (r.unsupportedRoles?.length) lines.push(`- Not stated in any page read: ${list(r.unsupportedRoles, 6)}.`);
   if (r.unsupportedRelations?.length) lines.push(`- Not stated together in any page read: ${list(r.unsupportedRelations, 8)}.`);
   if (missing.length) lines.push(`- Not found in any page read: ${list(missing, 12)}.`);
   if (r.unreadCitations.length) lines.push(`- Cited, but never retrieved: ${list(r.unreadCitations)}.`);

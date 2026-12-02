@@ -71,7 +71,7 @@ export function titleScore(title, query) {
 }
 const stem = (w) => w.replace(/(ies|es|s)$/, '');
 // Words a question uses that say nothing about its subject ("list", "name", "since"): not counted in title matches.
-const GENERIC = new Set(['list', 'twenty', 'known', 'name', 'find', 'data', 'since', 'missing', 'number', 'statistics', 'many', 'reliable', 'explain']);
+const GENERIC = new Set(['list', 'twenty', 'known', 'name', 'names', 'find', 'data', 'since', 'missing', 'number', 'statistics', 'many', 'reliable', 'explain']);
 
 /** Results best-first: by tier, then by how well the title matches the question, then the engine's order. Same page
  * (or site, past two) only once. */
@@ -227,10 +227,10 @@ export function researchText(query, ranked, read, engineFooter = '', { figures =
 // community pages. Wikipedia always; a specialist wiki when the question is in its field.
 export const WIKIS = [
   { name: 'Wikipedia', api: 'https://en.wikipedia.org/w/api.php', page: 'https://en.wikipedia.org/wiki/', topic: null },
-  { name: 'Lexicanum', api: ['https://wh40k.lexicanum.com/mediawiki/api.php', 'https://wh40k.lexicanum.com/w/api.php'], page: 'https://wh40k.lexicanum.com/wiki/', topic: /warhammer|40k|40,000|primarch|horus heresy|space marine|adeptus|imperium of man|black library|astartes|chaos god/i },
+  { name: 'Lexicanum', api: ['https://wh40k.lexicanum.com/mediawiki/api.php', 'https://wh40k.lexicanum.com/w/api.php'], page: 'https://wh40k.lexicanum.com/wiki/', topic: /warhammer|40k|40,000|primarch|horus heresy|space marine|adeptus|imperium of man|black library|astartes|chaos god/i, franchise: /\b(?:warhammer|wh40k|40k|40,?000)\b/gi },
   // Lexicanum sits behind a browser check (HTTP 403 "Just a moment…" to automated requests, measured from GitHub's
   // runners); the Warhammer 40k Fandom wiki's API answers them.
-  { name: 'Warhammer 40k Wiki', api: 'https://warhammer40k.fandom.com/api.php', page: 'https://warhammer40k.fandom.com/wiki/', topic: /warhammer|40k|40,000|primarch|horus heresy|space marine|adeptus|imperium of man|black library|astartes|chaos god/i },
+  { name: 'Warhammer 40k Wiki', api: 'https://warhammer40k.fandom.com/api.php', page: 'https://warhammer40k.fandom.com/wiki/', topic: /warhammer|40k|40,000|primarch|horus heresy|space marine|adeptus|imperium of man|black library|astartes|chaos god/i, franchise: /\b(?:warhammer|wh40k|40k|40,?000)\b/gi },
 ];
 const UA = 'CLU2-desktop-research/1.0 (open-source desktop assistant)';
 const stripTags = (h) => String(h ?? '').replace(/<[^>]*>/g, '').replace(/&quot;/g, '"').replace(/&amp;/g, '&').replace(/&#0?39;/g, "'").replace(/&[a-z]+;/g, ' ').replace(/\s+/g, ' ').trim();
@@ -245,8 +245,10 @@ export const keyTerms = (query, n = 3) => {
 export async function wikiSearch(query, { signal, fetchImpl = fetch, perWiki = 4, guard = async () => null } = {}) {
   const wikis = WIKIS.filter((w) => !w.topic || w.topic.test(query));
   // MediaWiki search wants every word to match: a long question finds nothing, so it's tried again with its key words.
-  const key = keyTerms(query);
   const lists = await Promise.all(wikis.map(async (w) => {
+    // A wiki about one franchise: its name says nothing there ("warhammer" is on every page), so it's left out of the
+    // key words ("primarchs legions", not "primarchs warhammer legions").
+    const key = keyTerms(w.franchise ? query.replace(w.franchise, ' ') : query);
     // The full question, then its key words; each on the wiki's API (Lexicanum's has two possible addresses).
     for (const [api, q] of [].concat(w.api).flatMap((a) => (key && key !== query ? [query, key] : [query]).map((x) => [a, x]))) {
       const url = `${api}?action=query&list=search&format=json&srlimit=${perWiki}&srsearch=${encodeURIComponent(q)}`;

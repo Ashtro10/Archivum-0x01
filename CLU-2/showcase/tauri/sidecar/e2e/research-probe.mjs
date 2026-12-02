@@ -84,6 +84,8 @@ for (const q of QUERIES) {
     row.pageTimes.push(entry);
   }
   out.push(row);
+  // What it ranked and kept, in the log (the artifact can't always be downloaded).
+  if (q.answers) console.error(`[research] ${q.test} RANKED\n${row.ranked.join('\n')}\n[research] ${q.test} EXCERPTS\n${excerpts.slice(0, 6000)}`);
   console.error(`[research] ${q.test} ${row.seconds}s source=${row.source} engine=${row.engineResults} wiki=${row.wikiResults} read ${row.pagesRead.join(' ')} facts ${JSON.stringify(row.facts)}${row.verdicts ? ` verdicts ${JSON.stringify(row.verdicts)}` : ''}`);
 }
 // Lexicanum's search API at both addresses, and the Fandom wiki's: the status and the start of what came back (it has found nothing so far).

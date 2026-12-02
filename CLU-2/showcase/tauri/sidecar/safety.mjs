@@ -58,6 +58,10 @@ const norm = (p, home) => {
 };
 // A Windows path: C:/…, the same behind \\?\ or \\.\, or a network (UNC) path //host/share/….
 const winLike = (p) => /^(\/\/[?.]\/)?[a-z]:\//i.test(p) || /^\/\/[^/?.]/.test(p);
+// CLU 2: whether `a` is `d` or inside it, in Windows' letter case rules for Windows paths. Where a path is, for
+// "inside home" and "inside the agent's folder", is where it really leads (bothOf's last form): an 8.3 short name
+// (C:/Users/RUNNER~1/… for C:/Users/runneradmin/…) is the same folder, and a symlink is judged by its target.
+const under = (a, d, strict = false) => { const k = (p) => (winLike(p) ? p.toLowerCase() : p); a = k(a); d = k(d); return (!strict && a === d) || a.startsWith(`${d}/`); };
 // CLU 2: Windows paths are matched against the rules in lower case too (".SSH" and ".ENV" are .ssh and .env there).
 const ruleForms = (all) => all.flatMap((a) => (winLike(a) ? [a, a.toLowerCase()] : [a]));
 // CLU 2: a Windows path with a colon after the drive names an alternate data stream (".env::$DATA" is .env's content),
@@ -68,6 +72,8 @@ const rel = (abs, home) => { const h = slash(home); return abs === h ? '' : abs.
 // harmless folder can point into ~/.ssh or a startup file.
 function realOf(abs, depth = 0) {
   if (depth > 8) return abs;
+  // A Windows path (C:/…, //server/…) names nothing on macOS or Linux: it's checked as written there.
+  if (process.platform !== 'win32' && winLike(abs)) return abs;
   try { return slash(fs.realpathSync.native(abs)); } catch {}
   const rest = [];
   let at = abs;
@@ -137,9 +143,10 @@ export function checkFind(p, home, { workspace = null } = {}) {
   home = slash(home);
   const abs = v.path, all = bothOf(abs);
   const ws = workspace ? norm(workspace, home) : home, wsAll = [ws, realOf(ws)];
-  if (all.every((a) => wsAll.some((w) => a === w || a.startsWith(w + '/')))) return v;
+  const real = all.at(-1);
+  if (wsAll.some((w) => under(real, w))) return v;
   const realHome = realOf(home), tmp = (a) => /^\/(private\/)?tmp(\/|$)/.test(a) || /^[a-z]:\/Users\/[^/]+\/AppData\/Local\/Temp(\/|$)/i.test(a);
-  if (all.every((a) => [home, realHome].some((h) => a.startsWith(h + '/')) || tmp(a))) {
+  if ([home, realHome].some((h) => under(real, h, true)) || tmp(real)) {
     return { ...verdict(ASK, `Search ${rel(abs, home) || abs}, outside the folder I'm working in?`), path: abs };
   }
   return { ...verdict(BLOCK, `${p} is outside your home folder, so I won't search it.`), path: abs };
@@ -154,13 +161,13 @@ export function checkWrite(p, home, { exists = false, own = null } = {}) {
   if (ruleForms(all).some((a) => [...SECRET, ...NO_WRITE].some((re) => re.test(rel(a, home)) || re.test(a)))) {
     return { ...verdict(BLOCK, `${p} is a protected file (keys, settings, startup scripts or an app), so I won't write to it.`), path: abs };
   }
-  const realHome = realOf(home), inside = (a) => [home, realHome].some((h) => a.startsWith(h + '/')) || /^\/(private\/)?tmp\//.test(a);
-  if (!all.every(inside)) {
+  const realHome = realOf(home), inside = (a) => [home, realHome].some((h) => under(a, h, true)) || /^\/(private\/)?tmp\//.test(a);
+  if (!inside(all.at(-1))) {
     return { ...verdict(BLOCK, `I only write files inside your home folder, not ${p}.`), path: abs };
   }
   if (exists && own) {
-    const o = norm(own, home), ro = realOf(o), within = (a) => [o, ro].some((d) => a === d || a.startsWith(d + '/'));
-    if (all.every(within)) return { ...verdict(SAFE), path: abs };
+    const o = norm(own, home), ro = realOf(o);
+    if ([o, ro].some((d) => under(all.at(-1), d))) return { ...verdict(SAFE), path: abs };
   }
   if (exists) return { ...verdict(ASK, `Overwrite ${r || abs}?`), path: abs };
   return { ...verdict(SAFE), path: abs };

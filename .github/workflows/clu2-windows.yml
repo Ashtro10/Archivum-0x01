@@ -248,7 +248,8 @@ jobs:
           #     stand-in model that asks for each tool call (no model judgement here: the real-model run is on Linux).
           $side = Join-Path $dir 'sidecar'
           $bundle = Get-Content (Join-Path $side 'sidekick.mjs') -Raw
-          $present = @("name: 'edit_file'", "name: 'find_files'", 'Edit Backups', 'checkFind') | Where-Object { -not $bundle.Contains($_) }
+          # The bundler may write either quote: match the tool names as patterns.
+          $present = @('name:\s*["'']edit_file["'']', 'name:\s*["'']find_files["'']', 'Edit Backups', 'checkFind') | Where-Object { $bundle -notmatch $_ }
           Result 'installed-file-tools-present' (-not $present) "missing: $($present -join ', ')"
           $tmock = Start-Process -FilePath (Get-Command python).Source -ArgumentList @('-I', (Resolve-Path 'sidecar/e2e/mocks/tool_script_mock.py').Path, '9921') -PassThru -WindowStyle Hidden
           Start-Sleep -Seconds 2

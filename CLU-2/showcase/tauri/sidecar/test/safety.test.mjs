@@ -143,6 +143,26 @@ assert.equal(splitCommand('echo "open'), null, 'unbalanced quotes');
   assert.equal(checkRead('C:\\Users\\ken\\Documents\\a.b.', WH).path, 'C:/Users/ken/Documents/a.b', 'the name Windows really opens');
   assert.equal(checkWrite('/home/ken/notes:v2.txt', '/home/ken').level, SAFE, 'colons in Linux and macOS names are just characters');
 }
+// Inside home is judged where a path really leads: another name for a folder in home (Windows' 8.3 short names,
+// C:\\Users\\RUNNER~1 for C:\\Users\\runneradmin; here a symlink stands in for one) is inside; a link in home that leads
+// out of it is not. Windows letter case doesn't matter.
+{
+  const base = fs.realpathSync(fs.mkdtempSync(nodePath.join(os.tmpdir(), 'roamies-alias-')));
+  const home = nodePath.join(base, 'home'), alias = nodePath.join(base, 'ALIAS~1');
+  const outside = process.platform === 'win32' ? 'C:\\Windows' : '/etc'; // not home, not the temp folder
+  fs.mkdirSync(nodePath.join(home, 'work'), { recursive: true });
+  fs.writeFileSync(nodePath.join(home, 'work', 'a.txt'), 'x');
+  fs.symlinkSync(home, alias, 'junction');
+  fs.symlinkSync(outside, nodePath.join(home, 'work', 'out'), 'junction');
+  assert.equal(checkWrite(nodePath.join(alias, 'work', 'a.txt'), home, { exists: true, own: nodePath.join(home, 'work') }).level, SAFE, 'another name for the agent folder');
+  assert.equal(checkWrite(nodePath.join(alias, 'work', 'new.txt'), home).level, SAFE, 'a new file through another name of home');
+  assert.equal(checkWrite(nodePath.join(home, 'work', 'out', 'x.txt'), home).level, BLOCK, 'a link in home that leads out of it');
+  assert.equal(checkFind(nodePath.join(alias, 'work'), home, { workspace: nodePath.join(home, 'work') }).level, SAFE);
+  assert.equal(checkFind(nodePath.join(home, 'work', 'out'), home, { workspace: nodePath.join(home, 'work') }).level, BLOCK);
+  fs.rmSync(base, { recursive: true, force: true });
+  assert.equal(checkWrite('c:\\users\\KEN\\notes.txt', 'C:\\Users\\ken').level, SAFE, 'Windows: any letter case');
+  assert.equal(checkWrite('C:\\USERS\\KEN\\CLU 2\\Agents\\a1\\x.txt', 'C:\\Users\\ken', { exists: true, own: 'C:\\Users\\ken\\CLU 2\\Agents\\a1' }).level, SAFE);
+}
 // find_files (checkFind): checkRead for a search, kept to the workspace; elsewhere in home asks; outside never.
 {
   const ws = { workspace: '/Users/ken/CLU 2/Agents/a1' };

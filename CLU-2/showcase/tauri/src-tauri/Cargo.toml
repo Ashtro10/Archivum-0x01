@@ -6,8 +6,8 @@ edition = "2021"
 default-run = "roamies"
 license = "AGPL-3.0-only"
 description = "CLU 2: AI desktop companion (a fork of Roamies)"
-repository = "https://github.com/KenKaiii/Roamies"
-homepage = "https://github.com/KenKaiii/Roamies"
+repository = "https://github.com/Ashtro10/Archivum-0x01"
+homepage = "https://github.com/Ashtro10/Archivum-0x01"
 
 [build-dependencies]
 tauri-build = { version = "=2.7.6", features = [] }

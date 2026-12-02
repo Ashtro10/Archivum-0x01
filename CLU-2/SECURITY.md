@@ -1,16 +1,16 @@
 # Security policy
 
-Roamies reads your AI provider API keys and OAuth tokens from your machine (`~/.gg/auth.json`) and runs a
+CLU 2 reads your AI provider API keys and OAuth tokens from your machine (`~/.gg/auth.json`) and runs a
 local agent that can take screenshots, read windows and read files, and, if you turn
 them on, click and type in other apps, write files and run commands. Security reports are taken seriously.
 
 ## Supported versions
 
-Only the latest release gets security fixes: [latest GitHub release](https://github.com/KenKaiii/Roamies/releases/latest).
+Only the latest build gets security fixes: the newest successful [CLU 2 Windows installer run](https://github.com/Ashtro10/Archivum-0x01/actions).
 
 ## Reporting a vulnerability
 
-Please **do not open a public issue**. Report privately through [GitHub security advisories](https://github.com/KenKaiii/Roamies/security/advisories/new).
+Please **do not open a public issue**. Report privately through [GitHub security advisories](https://github.com/Ashtro10/Archivum-0x01/security/advisories/new).
 
 Include:
 

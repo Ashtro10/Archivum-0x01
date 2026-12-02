@@ -26,7 +26,7 @@ const mail = {
   tool: async (server, name) => ({ annotations: name === 'list_unread' ? { readOnlyHint: true } : null, execute: async (args) => { calls.push([server, name, args]); return `${name} ok`; } }),
 };
 const mgr = createAgents({
-  fork, root: agentsRoot(), userName: 'Ken', home: tmp, runner: fileURLToPath(new URL('../agentrun.mjs', import.meta.url)), safety: { checkRead, checkWrite, checkOpen },
+  fork, root: agentsRoot(), userName: 'Ashtro', home: tmp, runner: fileURLToPath(new URL('../agentrun.mjs', import.meta.url)), safety: { checkRead, checkWrite, checkOpen },
   config: { model: async () => ({ provider: 'anthropic', model: 'fake', route: 'api' }), creds: async () => ({}), allowActions: () => true, image: () => null, open: async () => {}, reveal: async () => {},
     connections: { names: () => connections, tools: (s, q) => mail.tools(s, q), tool: (s, n) => mail.tool(s, n), trusted: () => false } },
   ui: ({ e }) => {
@@ -50,7 +50,7 @@ assert.equal(end.type, 'done', `${end.agent.reason}\n${JSON.stringify(log, null,
 assert.deepEqual(log.filter((l) => l.isError), [], 'every tool call worked');
 assert.equal(a.dir, path.join(tmp, 'data', 'CLU 2', 'Agents', a.folder), 'its folder is under ROAMIES_DATA_DIR');
 // What the model was given: its brief, only its tools, a prompt about its folder.
-assert.match(log[0].prompt, /Brief from Ken:\nMake a landing page for Woof Co\./);
+assert.match(log[0].prompt, /Brief from Ashtro:\nMake a landing page for Woof Co\./);
 assert.deepEqual([...log[0].tools].sort(), ['edit_file', 'find_files', 'finish', 'list_files', 'plan', 'read_file', 'run_command', 'search_files', 'web_fetch', 'web_search', 'write_file']);
 assert.ok(log[0].system.includes(`Your folder is ${a.dir}.`));
 // It asked once (the command), not for overwriting its own file.
@@ -80,7 +80,7 @@ const b = await mgr.start({ type: 'researcher', title: 'Latest LLM releases', br
 const endB = await doneB;
 const logB = fs.readFileSync(process.env.FAKE_LOG, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
 assert.equal(endB.type, 'done', `${endB.agent.reason}\n${JSON.stringify(logB, null, 1)}`);
-assert.match(logB[0].system, /Ken wants an answer, not a file/);
+assert.match(logB[0].system, /Ashtro wants an answer, not a file/);
 assert.deepEqual(logB.filter((l) => l.isError).map((l) => l.result), ['report is missing: they asked for an answer, so write what you found or did (answer first, plain text, under 1,200 characters).'], 'told what it got wrong, once');
 assert.deepEqual(endB.agent.result.files, []);
 assert.deepEqual(endB.agent.result.place, { kind: 'url', name: 'example.com' });
@@ -102,9 +102,9 @@ assert.equal(endC.type, 'done', `${endC.agent.reason}\n${JSON.stringify(logC, nu
 assert.deepEqual(logC.filter((l) => l.isError), [], 'every connection call worked');
 assert.ok(logC[0].tools.includes('connection_tools') && logC[0].tools.includes('use_connection'));
 assert.ok(!logC[0].tools.includes('add_connection'), 'it can use connections, not add them');
-assert.match(logC[0].system, /Ken's connections \(apps and services, through their MCP servers\): mail\./);
+assert.match(logC[0].system, /Ashtro's connections \(apps and services, through their MCP servers\): mail\./);
 assert.match(logC.find((l) => l.name === 'connection_tools').result, /- list_unread \[read-only\]: Unread mail/);
-assert.deepEqual(calls, [['mail', 'list_unread', { max: 5 }], ['mail', 'send_email', { to: 'ken@example.com' }]]);
+assert.deepEqual(calls, [['mail', 'list_unread', { max: 5 }], ['mail', 'send_email', { to: 'ashtro@example.com' }]]);
 const connAsks = events.filter((e) => e.type === 'ask').slice(asksBefore);
 assert.equal(connAsks.length, 1, 'only sending asked');
 assert.match(connAsks[0].agent.ask.question, /^mail: send_email/);

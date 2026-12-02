@@ -110,7 +110,13 @@ html, body { height: 100%; background: transparent; }
 
 /* ---------- About: who made it ---------- */
 .maker { display: flex; align-items: center; gap: 4px; min-width: 0; }
-.maker canvas { flex: none; width: 100px; height: 74px; margin-inline-start: -14px; background: radial-gradient(closest-side, rgba(120, 255, 226, 0.10), transparent) 50% 92% / 70% 22% no-repeat; }
+.maker { gap: 12px; }
+/* The creator's picture (creator.js): square pixel art, drawn sharp at each size, never stretched. */
+.creator-avatar { flex: none; box-sizing: border-box; object-fit: contain; image-rendering: pixelated; border-radius: 6px; }
+.creator-avatar.card { width: 74px; height: 74px; }
+.creator-avatar.small { width: 24px; height: 24px; border-radius: 4px; }
+.creator-avatar.placeholder { display: grid; place-items: center; background: rgba(120, 255, 226, 0.10); border: 1px solid rgba(120, 255, 226, 0.35); color: var(--ink); font: 700 var(--t-head)/1 var(--mono); }
+.creator-avatar.placeholder.small { font-size: var(--t-small); }
 .maker > span { min-width: 0; font: 700 var(--t-head)/1.35 var(--mono); color: var(--ink); white-space: nowrap; }
 .maker > span small { display: block; font: 400 var(--t-small)/1.35 var(--mono); color: var(--ink-3); }
 

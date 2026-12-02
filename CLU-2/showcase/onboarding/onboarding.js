@@ -490,11 +490,10 @@
   // computer and needs no key, only to be open: its status shows instead, with Check again. With Gemini and
   // VoiceStudio there's also a voice to choose (Fish Audio's comes with the look).
   // link: where a key comes from. Gemini's is Google AI Studio's key page.
-  // Ken's Fish Audio affiliate link (sign-up lands on their site; keys are under Developers). It's disclosed in
-  // the UI: the #fish-link button in index.html reads "Get a free key (affiliate link)".
-  const FISH_URL = 'https://fish.audio/?fpr=o3gtlu';
+  // Fish Audio's own site (sign-up there; keys are under Developers). A plain link: no referral code.
+  const FISH_URL = 'https://fish.audio/';
   const TTS = {
-    fish: { name: 'Fish Audio', link: FISH_URL, get: 'Get a free key (affiliate link)', note: 'Spoken replies are billed to your own Fish Audio account.', send: 'ob_fishkey' },
+    fish: { name: 'Fish Audio', link: FISH_URL, get: 'Get a free key', note: 'Spoken replies are billed to your own Fish Audio account.', send: 'ob_fishkey' },
     gemini: { name: 'Gemini', link: 'https://aistudio.google.com/apikey', get: 'Get a free key', note: 'Spoken replies are billed to your own Google AI Studio account.', send: 'ob_geminikey' },
     voicestudio: { name: 'VoiceStudio', local: true },
   };
@@ -1408,7 +1407,7 @@
         // A canned chat: &chat=nomodel previews not being signed in.
         if (q.get('chat') === 'nomodel') return reply({ kind: 'chat_state', status: 'no_model' }, 300);
         const turns = [
-          ["[wave] Hi Ken, I'm Roamie! I'm here to help you get things done and keep you on track. I've got four quick questions.", 'What are you working on these days?', ''],
+          ["[wave] Hi Ashtro, I'm Roamie! I'm here to help you get things done and keep you on track. I've got four quick questions.", 'What are you working on these days?', ''],
           ['Night shifts and NP exam prep, that is a lot to juggle.', 'What does a normal week look like for you?', 'Could be the hospital, flashcards in Anki, or something else entirely.'],
           ['Phone, Anki and Google Docs, a tight little setup.', "What's the actual thing you're going for right now?", 'Could be passing the boards, a new role, or something else entirely.'],
           ['Passing the boards in March, love it.', 'Okay, last one: have you used AI helpers before?', ''],
@@ -1417,9 +1416,9 @@
         reply({ kind: 'chat_state', status: 'thinking', n, total: 4 });
         reply({ kind: 'chat', e: { type: 'start' } }, 100);
         if (n >= 4) {
-          reply({ kind: 'chat_done', text: 'ChatGPT a couple of times, nice. Thanks for telling me about yourself, Ken! Passing your NP boards in March is a great place to start.', facts: [
-            { id: 'a', text: 'Ken is a night-shift nurse studying for the NP board exam.' }, { id: 'b', text: "Ken's goal: pass the NP boards in March." },
-            { id: 'c', text: 'Ken uses his phone, Anki and Google Docs to study.' }, { id: 'd', text: 'Ken has used ChatGPT a couple of times.' }] }, 1400);
+          reply({ kind: 'chat_done', text: 'ChatGPT a couple of times, nice. Thanks for telling me about yourself, Ashtro! Passing your NP boards in March is a great place to start.', facts: [
+            { id: 'a', text: 'Ashtro is a night-shift nurse studying for the NP board exam.' }, { id: 'b', text: "Ashtro's goal: pass the NP boards in March." },
+            { id: 'c', text: 'Ashtro uses his phone, Anki and Google Docs to study.' }, { id: 'd', text: 'Ashtro has used ChatGPT a couple of times.' }] }, 1400);
         } else {
           // Streamed a few words at a time, as a model sends it, then the turn split into its parts.
           const [lead, question, hint] = turns[n];

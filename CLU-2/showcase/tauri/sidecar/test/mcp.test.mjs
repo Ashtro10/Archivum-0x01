@@ -102,8 +102,8 @@ assert.deepEqual(imp['claude-desktop'].map((s) => s.name), ['files'], 'names tha
 // Helpers.
 assert.deepEqual(toConfig('x', { type: 'sse', url: 'https://a.test/sse', enabled: false }), { name: 'x', url: 'https://a.test/sse', transport: 'sse', enabled: false });
 assert.equal(whereOf({ command: 'uvx', args: ['mcp-server-time'] }), 'uvx mcp-server-time');
-assert.match(importPaths({ home: '/Users/ken', platform: 'darwin' })['claude-desktop'].replaceAll('\\', '/'), /Library\/Application Support\/Claude\/claude_desktop_config\.json$/);
-assert.equal(importPaths({ home: 'C:\\Users\\ken', platform: 'win32', env: { APPDATA: 'C:\\Users\\ken\\AppData\\Roaming' } })['claude-desktop'], path.join('C:\\Users\\ken\\AppData\\Roaming', 'Claude', 'claude_desktop_config.json'));
+assert.match(importPaths({ home: '/Users/ashtro', platform: 'darwin' })['claude-desktop'].replaceAll('\\', '/'), /Library\/Application Support\/Claude\/claude_desktop_config\.json$/);
+assert.equal(importPaths({ home: 'C:\\Users\\ashtro', platform: 'win32', env: { APPDATA: 'C:\\Users\\ashtro\\AppData\\Roaming' } })['claude-desktop'], path.join('C:\\Users\\ashtro\\AppData\\Roaming', 'Claude', 'claude_desktop_config.json'));
 console.log('mcp ok');
 
 // The chat's tools: adding always asks (even with Allow prompts skipped) and takes keys in masked asks; calls run
@@ -117,12 +117,12 @@ console.log('mcp ok');
   let skip = true;
   const m = createMcp({ secrets, manager: fake, paths: { gg: ggFile, 'claude-desktop': claudeFile } });
   const opened = [];
-  const T = Object.fromEntries(createMcpTools({ mcp: m, ask, isYes, skipAllow: () => skip, openUrl: (u) => opened.push(u), userName: 'Ken', checkCall: checkMcpCall }).map((t) => [t.name, t]));
+  const T = Object.fromEntries(createMcpTools({ mcp: m, ask, isYes, skipAllow: () => skip, openUrl: (u) => opened.push(u), userName: 'Ashtro', checkCall: checkMcpCall }).map((t) => [t.name, t]));
   assert.deepEqual(Object.keys(T), ['add_connection', 'remove_connection', 'connection_tools', 'use_connection']);
 
   // Said no: nothing is asked for, nothing saved.
   answers = [null];
-  await assert.rejects(T.add_connection.execute({ name: 'notes2', command: 'npx', args: ['-y', '@acme/notes-mcp'], env_keys: ['NOTES_TOKEN'] }), /Ken said no/);
+  await assert.rejects(T.add_connection.execute({ name: 'notes2', command: 'npx', args: ['-y', '@acme/notes-mcp'], env_keys: ['NOTES_TOKEN'] }), /Ashtro said no/);
   assert.equal(asked.length, 1, 'asked even with Allow prompts skipped');
   assert.match(asked[0].placeholder, /^Connect notes2\? Run npx -y @acme\/notes-mcp$/);
   assert.equal(m.has('notes2'), false);
@@ -144,7 +144,7 @@ console.log('mcp ok');
   assert.equal(m.has('notes4'), false);
 
   // A server run on this computer is a command: not with commands switched off (a remote one is fine).
-  const off = Object.fromEntries(createMcpTools({ mcp: m, ask, isYes, allowActions: () => false, userName: 'Ken', checkCall: checkMcpCall }).map((t) => [t.name, t]));
+  const off = Object.fromEntries(createMcpTools({ mcp: m, ask, isYes, allowActions: () => false, userName: 'Ashtro', checkCall: checkMcpCall }).map((t) => [t.name, t]));
   await assert.rejects(off.add_connection.execute({ name: 'local1', command: 'npx', args: ['x'] }), /commands are switched off/);
 
   // Blocked ones never ask.
@@ -171,7 +171,7 @@ console.log('mcp ok');
   assert.equal(await T.use_connection.execute({ server: 'notes', tool: 'search_notes', args: '{"q":"a"}' }), 'ran search_notes {"q":"a"}');
   assert.equal(asked.length, 0, 'read-only: no ask');
   answers = [null];
-  await assert.rejects(T.use_connection.execute({ server: 'notes', tool: 'delete_note', args: '{}' }), /Ken said no/);
+  await assert.rejects(T.use_connection.execute({ server: 'notes', tool: 'delete_note', args: '{}' }), /Ashtro said no/);
   assert.equal(asked.length, 1, 'destructive: asked even with Allow prompts skipped');
   await assert.rejects(T.use_connection.execute({ server: 'notes', tool: 'search_notes', args: '[1]' }), /JSON object/);
   await assert.rejects(T.use_connection.execute({ server: 'notes', tool: 'search_notes', args: 'nope' }), /JSON object/);
@@ -179,19 +179,19 @@ console.log('mcp ok');
   // Always allow for one connection: its ordinary tools run without the bubble, and another connection still asks.
   {
     asked.length = 0;
-    const trusted = Object.fromEntries(createMcpTools({ mcp: m, ask, isYes, skipAllow: () => false, trusted: (s) => s === 'linear', userName: 'Ken', checkCall: checkMcpCall }).map((t) => [t.name, t]));
+    const trusted = Object.fromEntries(createMcpTools({ mcp: m, ask, isYes, skipAllow: () => false, trusted: (s) => s === 'linear', userName: 'Ashtro', checkCall: checkMcpCall }).map((t) => [t.name, t]));
     assert.equal(await trusted.use_connection.execute({ server: 'linear', tool: 'ping', args: '{}' }), 'ran ping {}');
     assert.equal(asked.length, 0, 'trusted connection: no ask');
     answers = [null];
-    await assert.rejects(trusted.use_connection.execute({ server: 'notes', tool: 'delete_note', args: '{}' }), /Ken said no/);
+    await assert.rejects(trusted.use_connection.execute({ server: 'notes', tool: 'delete_note', args: '{}' }), /Ashtro said no/);
     assert.equal(asked.length, 1, 'the other connection still asks');
   }
   // Always allow never covers a tool that deletes, sends or pays: that one still asks.
   {
     asked.length = 0;
-    const all = Object.fromEntries(createMcpTools({ mcp: m, ask, isYes, skipAllow: () => false, trusted: () => true, userName: 'Ken', checkCall: checkMcpCall }).map((t) => [t.name, t]));
+    const all = Object.fromEntries(createMcpTools({ mcp: m, ask, isYes, skipAllow: () => false, trusted: () => true, userName: 'Ashtro', checkCall: checkMcpCall }).map((t) => [t.name, t]));
     answers = [null];
-    await assert.rejects(all.use_connection.execute({ server: 'notes', tool: 'delete_note', args: '{}' }), /Ken said no/);
+    await assert.rejects(all.use_connection.execute({ server: 'notes', tool: 'delete_note', args: '{}' }), /Ashtro said no/);
     assert.equal(asked.length, 1, 'a destructive tool asks even on an always-allowed connection');
   }
 

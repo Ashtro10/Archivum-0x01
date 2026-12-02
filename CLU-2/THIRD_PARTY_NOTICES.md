@@ -1,6 +1,6 @@
 # Third-party notices
 
-CLU 2 is a fork of Roamies (see `UPSTREAM.md`) and, like it, licensed under [AGPL-3.0](LICENSE). It builds on the components
+CLU 2 is licensed under [AGPL-3.0](LICENSE) (provenance: `UPSTREAM.md`). It builds on the components
 below, each under its own license.
 
 | Component | How it's used | License |

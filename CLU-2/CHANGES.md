@@ -31,8 +31,8 @@ itself. The backup models setting stays off until the user turns it on and picks
 | --- | --- | --- |
 | App metadata | `tauri.conf.json`, `Cargo.toml`, `sidecar/package.json` | Product name `CLU 2`, executable `clu-2.exe`, identifier `com.clu2.desktop`, publisher, description, copyright. |
 | Windows | `main.rs`, `sidecar.rs`, `voice.rs`, `hands-win/src/act.rs`, `hands-win/src/select.rs` | Window titles, tray tooltip and menu, error texts, Open-at-Login registry value `CLU 2`. |
-| Pages | `panel/index.html`, `panel/panel.js`, `onboarding/index.html`, `onboarding/onboarding.js`, `desktop.html` | Titles and labels. The About page links to CLU 2's source and credits Roamies. |
-| What it says | `sidekick.mjs`, `about.mjs`, `lite.mjs`, `agents.mjs`, `agentrun.mjs`, `tools.mjs`, `claudecode.mjs`, `errors.mjs`, `diagnostics.mjs`, `sync.mjs`, `secrets.mjs`, `cardimage.mjs` | "Roamies" → "CLU 2" in user-facing and model-facing text; it describes itself as "based on Roamies by Ken Kai". Diagnostics no longer point to Roamies' issue tracker. |
+| Pages | `panel/index.html`, `panel/panel.js`, `onboarding/index.html`, `onboarding/onboarding.js`, `desktop.html` | Titles and labels. The About page shows CLU 2's creator, Ashtro (`panel/creator.js`), and links to CLU 2's source. |
+| What it says | `sidekick.mjs`, `about.mjs`, `lite.mjs`, `agents.mjs`, `agentrun.mjs`, `tools.mjs`, `claudecode.mjs`, `errors.mjs`, `diagnostics.mjs`, `sync.mjs`, `secrets.mjs`, `cardimage.mjs` | "Roamies" → "CLU 2" in user-facing and model-facing text; it describes itself as made by Ashtro. Diagnostics no longer point to Roamies' issue tracker. |
 | Looks | `sidekick.mjs`, `roamies/host.js`, `roamies/notch.js`, `onboarding.js` | The JARVIS look is named **CLU**; the Roamie look is named **Classic** (ids unchanged, so saved settings still work). |
 | Data folder | `datadir.mjs`, `main.rs` (logs), `voicemodel.mjs`, `safety.mjs` | `~/CLU 2` instead of `~/Roamies`, so CLU 2 never shares memory or settings with a Roamies install. The safety rules protect both folders. |
 | Icon | `src-tauri/icons/*`, `icons/source/make-icons.py` (new) | New icon in the same style (teal LED dots on a dark tile) reading "CLU 2" instead of the Roamie face. |
@@ -52,7 +52,8 @@ Left as they are, on purpose:
   keychain service name.
 - macOS- and Linux-only code (Swift helpers, `linux.rs`, the Linux hands script) and Roamies' own CI workflows
   under `CLU-2/.github/` (inactive in this repository).
-- Credit to Ken Kai (About page, prompts, docs) and `LICENSE` (AGPL-3.0).
+- `LICENSE` (AGPL-3.0) and the provenance notice in `UPSTREAM.md`. The creator is Ashtro: About page, by-line, prompts,
+  installer metadata and docs (see the TEST-REPORT section on the creator identity).
 
 ## 3. Windows installer
 

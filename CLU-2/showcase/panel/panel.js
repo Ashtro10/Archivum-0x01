@@ -1088,33 +1088,31 @@
             link('Stop', () => act('syncstop'), { k: 'syncstop', aria: 'Stop syncing memory' })] : link('Set up', () => act('syncsetup'), { k: 'syncsetup', aria: 'Set up memory sync' })) : null),
     ];
   }
-  // Who made Roamies: Ken, live (he's drawn like the looks but isn't one), and where to find him.
-  const KEN = [
-    ['Skool', 'Learn with Ken, or support him', 'https://www.skool.com/kenkai', "Open Ken Kai's Skool community"],
-    ['YouTube', '@kenkaidoesai', 'https://www.youtube.com/@kenkaidoesai', "Open Ken Kai's YouTube channel"],
-    ['TikTok', '@ggkenkai', 'https://www.tiktok.com/@ggkenkai', "Open Ken Kai's TikTok"],
-    ['Source code', 'Open source under AGPL-3.0', 'https://github.com/Ashtro10/Archivum-0x01/tree/main/CLU-2', 'Open the CLU 2 source code on GitHub'],
-    ['Based on Roamies', 'The original app by Ken Kai', 'https://github.com/KenKaiii/Roamies', 'Open the Roamies source code on GitHub'],
+  // Who made CLU 2 (creator.js: the name, the picture and the link, kept in one place) and where its source is.
+  const MAKER_LINKS = [
+    ['Source code', 'Open source under AGPL-3.0', CREATOR.source, 'Open the CLU 2 source code on GitHub'],
   ];
-  let ken = null;
+  /** The creator's picture at one of CREATOR.sizes, or the placeholder (their initial in a tile) without one or if
+   *  the file won't load. Pixel art stays sharp (no smoothing) and keeps its proportions. */
+  function creatorAvatar(size = 'card') {
+    const px = CREATOR.sizes[size] ?? CREATOR.sizes.card;
+    const tile = () => el('span', { className: `creator-avatar placeholder ${size}`, textContent: CREATOR.name.slice(0, 1), 'aria-hidden': 'true' });
+    if (!CREATOR.avatar) return tile();
+    const img = el('img', { className: `creator-avatar ${size}`, src: CREATOR.avatar, alt: CREATOR.avatarAlt, width: px, height: px, decoding: 'async' });
+    img.addEventListener('error', () => img.replaceWith(tile()), { once: true });
+    return img;
+  }
+  let makerCard = null;
   function maker() {
-    if (!ken) {
-      const cv = el('canvas', { 'aria-hidden': 'true' });
-      const r = liveRoamie(cv, 100, 74, { look: 'ken', y: 0.55 });
-      const card = el('div', { className: 'maker' }, cv, el('span', {}, 'Ken Kai', el('small', { textContent: 'Creator of Roamies' })));
-      let waved = 0;
-      card.addEventListener('pointerenter', () => { if (r && Date.now() - waved > 3500) { waved = Date.now(); r.act('wave'); } });
-      r?.appear('crt');
-      ken = card;
-    }
-    return ken;
+    makerCard ??= el('div', { className: 'maker' }, creatorAvatar('card'), el('span', {}, CREATOR.name, el('small', { textContent: CREATOR.role })));
+    return makerCard;
   }
   function aboutPage() {
     return [
       group('Made by', null, null, maker(),
-        KEN.map(([label, hint, url, aria]) => el('div', { className: 'setting' },
+        MAKER_LINKS.map(([label, hint, url, aria]) => el('div', { className: 'setting' },
           el('span', {}, label, el('small', { textContent: hint })),
-          link('Open', () => send({ type: 'open_link', url }), { k: `ken-${label.toLowerCase()}`, aria })))),
+          link('Open', () => send({ type: 'open_link', url }), { k: `maker-${label.toLowerCase().replace(/\s+/g, '-')}`, aria })))),
       group('Help', null, null,
         el('div', { className: 'links' },
           link('Setup guide', () => act('setup', true), { k: 'setup' }),

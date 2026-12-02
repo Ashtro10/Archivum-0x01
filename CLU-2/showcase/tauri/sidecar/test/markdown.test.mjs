@@ -13,7 +13,7 @@ assert.deepEqual(plain(md.inline('a **b** c')), [{ t: 'text', s: 'a ' }, { t: 'b
 assert.deepEqual(plain(md.inline('use `npm i`')), [{ t: 'text', s: 'use ' }, { t: 'code', s: 'npm i' }]);
 assert.deepEqual(plain(md.inline('[Docs](https://x.dev/a)')), [{ t: 'a', href: 'https://x.dev/a', c: [{ t: 'text', s: 'Docs' }] }]);
 assert.deepEqual(plain(md.inline('[bad](javascript:alert(1))')), [{ t: 'text', s: 'bad' }, { t: 'text', s: ')' }], 'only http(s), mailto and file links become links');
-assert.deepEqual(plain(md.inline('[Report](file:///Users/ken/My%20Report.pdf)')), [{ t: 'a', href: 'file:///Users/ken/My%20Report.pdf', c: [{ t: 'text', s: 'Report' }] }], 'a file on this computer is a link (#200)');
+assert.deepEqual(plain(md.inline('[Report](file:///Users/ashtro/My%20Report.pdf)')), [{ t: 'a', href: 'file:///Users/ashtro/My%20Report.pdf', c: [{ t: 'text', s: 'Report' }] }], 'a file on this computer is a link (#200)');
 assert.deepEqual(plain(md.inline('[x](file://evil/share)')), [{ t: 'text', s: 'x' }], 'not a file on another computer');
 assert.deepEqual(plain(md.inline('2 * 3 * 4')), [{ t: 'text', s: '2 * 3 * 4' }], 'spaced stars are maths, not italics');
 assert.deepEqual(plain(md.inline('snake_case_name')), [{ t: 'text', s: 'snake_case_name' }], 'underscores inside words stay');

@@ -13,7 +13,7 @@ CLU 2 is Roamies' custom agent, not a third-party framework:
 
 | Part | Implementation |
 | --- | --- |
-| Model calls and providers | Ken Kai's gg-framework (`@kenkaiiii/gg-ai`, `gg-core`): Anthropic, OpenAI, Gemini, local servers (Ollama, LM Studio, Free Claude Code, any OpenAI-compatible server) |
+| Model calls and providers | the gg-framework (`@kenkaiiii/gg-ai`, `gg-core`): Anthropic, OpenAI, Gemini, local servers (Ollama, LM Studio, Free Claude Code, any OpenAI-compatible server) |
 | Agent loop | `@kenkaiiii/gg-agent` (`Agent`), driven by `sidekick.mjs`; with a Claude sign-in, Claude Code runs the loop instead (`claudecode.mjs`, Anthropic's Agent SDK) with CLU 2's tools served over MCP |
 | Tools | `tools.mjs`: 36 tools (screen, apps, drawing, files, commands, web research, memory, reminders, jobs, skills, MCP connections); every tool that touches files, commands, links or other apps goes through `safety.mjs` |
 | Model routing | `route.mjs`, `limits.mjs`: one selected model, up to two backups (free, local models only), per-job "hybrid" models; failover announced by the app |

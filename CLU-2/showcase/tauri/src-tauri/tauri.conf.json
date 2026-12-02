@@ -37,14 +37,13 @@
     ],
     "publisher": "CLU 2",
     "shortDescription": "CLU 2: AI desktop companion",
-    "copyright": "CLU 2 is a fork of Roamies by Ken Kai. AGPL-3.0-only."
+    "copyright": "CLU 2 by Ashtro. AGPL-3.0-only."
   },
   "plugins": {
     "updater": {
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEQ0MEI0NTJGMEY1NkNGNUYKUldSZnoxWVBMMFVMMUlXK2ROU3YyaDJVZy9scW56d081dEZwelE0SFBQeFVSVXRVYnZyY3BSd0cK",
       "endpoints": [
-        "https://github.com/KenKaiii/Roamies/releases/latest/download/latest.json",
-        "https://raw.githubusercontent.com/KenKaiii/Roamies/updates/latest.json"
+        "https://github.com/Ashtro10/Archivum-0x01/releases/latest/download/latest.json"
       ],
       "windows": {
         "installMode": "passive"

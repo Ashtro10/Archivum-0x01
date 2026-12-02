@@ -26,7 +26,8 @@ for (const t of [mac, win, linux]) assert.ok(!/Behavior \(|, Voice \(/.test(t), 
 assert.match(win, /Model \(.*Free Claude Code \(the AI proxy CLU 2 ships.*Admin page.*Ollama and LM Studio, each with Connect or Disconnect.*Another server with Add server.*Its models can see images/);
 for (const t of [mac, win, linux]) {
   assert.match(t, /Save Diagnostics/);
-  assert.match(t, /github\.com\/KenKaiii\/Roamies/);
+  assert.match(t, /made by Ashtro \(github\.com\/Ashtro10\/Archivum-0x01\)/);
+  assert.match(t, /By Ashtro under the name/);
   assert.ok(!/\$\{|undefined/.test(t), 'every part is filled in');
 }
 console.log('about tests: passed');

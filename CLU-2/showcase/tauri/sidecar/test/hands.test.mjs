@@ -358,8 +358,8 @@ console.log('hands tests: passed');
 // Live "where am I" line: app, window title and page, without query strings; '' when nothing is known.
 {
   const { frontLine } = await import('../tools.mjs');
-  const l = frontLine({ app: 'Google Chrome', title: 'Inbox (3) - me@example.com - Gmail', url: 'https://mail.google.com/mail/u/0/?tab=rm&token=SECRET#inbox' }, 'Ken');
-  assert.match(l, /Right now Ken is in Google Chrome — "Inbox \(3\) - me@example.com - Gmail" \(mail\.google\.com\/mail\/u\/0\)/);
+  const l = frontLine({ app: 'Google Chrome', title: 'Inbox (3) - me@example.com - Gmail', url: 'https://mail.google.com/mail/u/0/?tab=rm&token=SECRET#inbox' }, 'Ashtro');
+  assert.match(l, /Right now Ashtro is in Google Chrome — "Inbox \(3\) - me@example.com - Gmail" \(mail\.google\.com\/mail\/u\/0\)/);
   assert.match(l, /overrides any app or page from earlier/);
   assert.ok(!/SECRET|tab=/.test(l), 'query string dropped');
   assert.equal(frontLine({ app: 'Notes', url: 'file:///Users/x/secret.txt' }), '- Right now The user is in Notes. This was just checked and overrides any app or page from earlier messages; they can still ask about something elsewhere.');

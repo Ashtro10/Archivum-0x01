@@ -16,7 +16,7 @@ assert.deepEqual(said(['On it, checking the weather in Paris'], [0]), ['On it, c
 // Cards: the one-sentence answer is said; the points and sources are only shown.
 assert.deepEqual(said(['Paris will be sunny, around 18 degrees.\n- Morning: 12°C, clear\n- Afternoon: 18°C\n', 'Sources: [BBC](https://bbc.co.uk) [Met](https://x.y)']), ['Paris will be sunny, around 18 degrees.']);
 // Drafts quoted with "> ", numbered steps, code blocks, tables and headings stay on screen.
-assert.deepEqual(said(["Here's a draft for your landlord.\n> Hi Sam, the rent will be a few days late.\n> Thanks, Ken\nShall I send it?"]), ["Here's a draft for your landlord.", 'Shall I send it?']);
+assert.deepEqual(said(["Here's a draft for your landlord.\n> Hi Sam, the rent will be a few days late.\n> Thanks, Ashtro\nShall I send it?"]), ["Here's a draft for your landlord.", 'Shall I send it?']);
 assert.deepEqual(said(['Two steps.\n1. Open Settings\n2. Click Wi-Fi\nThen try again.']), ['Two steps.', 'Then try again.']);
 assert.deepEqual(said(['Run this:\n```\nnpm install\nnpm test\n```\nThat should fix it.']), ['Run this:', 'That should fix it.']);
 assert.deepEqual(said(['## Title\n| a | b |\n|---|---|\nDone.']), ['Done.']);
@@ -34,7 +34,7 @@ assert.equal(speakable('**36** is the answer 🎉'), '36 is the answer');
 assert.equal(speakable('See [the docs](https://fish.audio/docs) or https://example.com/a?b=1.'), 'See the docs or.');
 assert.equal(speakable('Open `~/Downloads/report.pdf` now'), 'Open now');
 assert.equal(speakable('Run `npm` first'), 'Run npm first');
-assert.equal(speakable('Saved to /Users/ken/Documents/notes.txt.'), 'Saved to.');
+assert.equal(speakable('Saved to /Users/ashtro/Documents/notes.txt.'), 'Saved to.');
 assert.equal(speakable('Hi [landlord name], thanks'), 'Hi landlord name, thanks');
 assert.equal(speakable('Hi [Landlord]'), 'Hi Landlord', 'not a cue: brackets go');
 assert.equal(speakable('✅ 🎬'), '');

@@ -4,7 +4,7 @@ import dns from 'node:dns/promises';
 import fs from 'node:fs';
 import nodePath from 'node:path';
 import { fileURLToPath } from 'node:url';
-// Rules work on forward-slash paths everywhere, so a Windows path (C:\Users\ken\.ssh) meets the same checks.
+// Rules work on forward-slash paths everywhere, so a Windows path (C:\Users\you\.ssh) meets the same checks.
 const path = nodePath.posix;
 const slash = (p) => String(p ?? '').replace(/\\/g, '/');
 const isAbs = (p) => p.startsWith('/') || /^[a-z]:\//i.test(p);

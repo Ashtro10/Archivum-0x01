@@ -25,16 +25,16 @@ assert.equal(sideThinking('huggingface', 'deepseek-ai/DeepSeek-V4.1-Flash', 'low
 
 // The reply: JSON (fenced or not), facts redacted and checked, replaces only for ids that exist.
 {
-  const reply = '```json\n{"summary": "Ken asked to tidy the Downloads folder and it was done.", "facts": [' +
-    '{"text": "Ken edits videos in Final Cut Pro"}, {"text": "Ken now lives in Lisbon", "replaces": "f111111"}, {"text": "Ken likes tea", "replaces": "f999999"},' +
-    '{"text": "Ken\'s API key is sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789"}, {"text": "Ken\'s password is hunter2"}, {"text": "Card 4111 1111 1111 1111"}, {"text": "x"}, "Ken has a dog called Rex"]}\n```';
+  const reply = '```json\n{"summary": "Ashtro asked to tidy the Downloads folder and it was done.", "facts": [' +
+    '{"text": "Ashtro edits videos in Final Cut Pro"}, {"text": "Ashtro now lives in Lisbon", "replaces": "f111111"}, {"text": "Ashtro likes tea", "replaces": "f999999"},' +
+    '{"text": "Ashtro\'s API key is sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789"}, {"text": "Ashtro\'s password is hunter2"}, {"text": "Card 4111 1111 1111 1111"}, {"text": "x"}, "Ashtro has a dog called Rex"]}\n```';
   const out = parseBrain(reply, { knownIds: ['f111111'], wantSummary: true });
   assert.match(out.summary, /Downloads/);
   assert.deepEqual(out.facts, [
-    { text: 'Ken edits videos in Final Cut Pro' },
-    { text: 'Ken now lives in Lisbon', replaces: 'f111111' },
-    { text: 'Ken likes tea' }, // an id that doesn't exist replaces nothing
-    { text: 'Ken has a dog called Rex' },
+    { text: 'Ashtro edits videos in Final Cut Pro' },
+    { text: 'Ashtro now lives in Lisbon', replaces: 'f111111' },
+    { text: 'Ashtro likes tea' }, // an id that doesn't exist replaces nothing
+    { text: 'Ashtro has a dog called Rex' },
   ], 'secrets, card numbers and scraps are dropped');
   assert.deepEqual(parseBrain('Sure! {"facts": []}').facts, [], 'nothing new');
   assert.throws(() => parseBrain('no json here'), /no JSON/);
@@ -45,18 +45,18 @@ assert.equal(sideThinking('huggingface', 'deepseek-ai/DeepSeek-V4.1-Flash', 'low
 // What the side calls read: words and tool names, results cut short, notes stripped.
 {
   const msgs = [
-    { role: 'user', content: '[note] hidden\n\nKen said: I make videos' },
+    { role: 'user', content: '[note] hidden\n\nAshtro said: I make videos' },
     { role: 'assistant', content: [{ type: 'text', text: 'Nice.' }, { type: 'tool_call', id: 'a', name: 'read_file', args: { path: '/x' } }] },
     { role: 'tool', content: [{ type: 'tool_result', toolCallId: 'a', content: 'r'.repeat(1000) }] },
     { role: 'user', content: [{ type: 'text', text: 'what is this' }, { type: 'image', mediaType: 'image/png', data: 'AAAA' }] },
   ];
-  const t = transcript(msgs, 'Ken', (x) => x.replace(/^\[note\][\s\S]*?said: /, ''));
-  assert.match(t, /^Ken: I make videos\nAssistant: Nice\. \[used read_file \{"path":"\/x"\}\]\n\[tool result\] r{300}…\nKen: what is this \[image\]$/);
+  const t = transcript(msgs, 'Ashtro', (x) => x.replace(/^\[note\][\s\S]*?said: /, ''));
+  assert.match(t, /^Ashtro: I make videos\nAssistant: Nice\. \[used read_file \{"path":"\/x"\}\]\n\[tool result\] r{300}…\nAshtro: what is this \[image\]$/);
   assert.ok(!t.includes('AAAA'), 'no image data');
-  const facts = [{ id: 'f1', text: 'Ken makes videos' }];
-  assert.match(foldInput({ facts, summary: 'Earlier.', turns: t, name: 'Ken' }), /- f1: Ken makes videos[\s\S]*Earlier summary:\nEarlier\.[\s\S]*Turns to fold/);
+  const facts = [{ id: 'f1', text: 'Ashtro makes videos' }];
+  assert.match(foldInput({ facts, summary: 'Earlier.', turns: t, name: 'Ashtro' }), /- f1: Ashtro makes videos[\s\S]*Earlier summary:\nEarlier\.[\s\S]*Turns to fold/);
   assert.match(memoryInput({ facts: [], turns: t }), /\(none yet\)/);
-  for (const p of [foldPrompt('Ken'), memoryPrompt('Ken')]) assert.match(p, /JSON[\s\S]*Never secrets[\s\S]*replaces/, 'both prompts carry the fact rules');
+  for (const p of [foldPrompt('Ashtro'), memoryPrompt('Ashtro')]) assert.match(p, /JSON[\s\S]*Never secrets[\s\S]*replaces/, 'both prompts carry the fact rules');
 }
 console.log('brain tests: passed');
 
@@ -78,8 +78,8 @@ console.log('brain tests: passed');
   assert.equal(parseSkill('{"skill": {"name": "Pay", "description": "When paying the bill online.", "steps": "1. Enter card 4111 1111 1111 1111 and pay."}}'), null, 'no card numbers');
   assert.equal(parseSkill('{"skill": {"name": "x", "description": "y", "steps": "z"}}'), null, 'scraps');
   assert.throws(() => parseSkill('nothing'), /no JSON/);
-  assert.match(skillPrompt('Ken'), /Never passwords[^]*skip asking Ken[^]*When in doubt, null/);
-  assert.match(skillInput({ index: '- tidy: When tidying', used: [{ slug: 'tidy', steps: '1. Sort.' }], turns: 'Ken: tidy' }), /- tidy: When tidying[^]*followed in this request[^]*tidy:\n1\. Sort\.[^]*Ken: tidy/);
+  assert.match(skillPrompt('Ashtro'), /Never passwords[^]*skip asking Ashtro[^]*When in doubt, null/);
+  assert.match(skillInput({ index: '- tidy: When tidying', used: [{ slug: 'tidy', steps: '1. Sort.' }], turns: 'Ashtro: tidy' }), /- tidy: When tidying[^]*followed in this request[^]*tidy:\n1\. Sort\.[^]*Ashtro: tidy/);
   console.log('skill pass tests: passed');
 }
 
@@ -106,15 +106,15 @@ console.log('brain tests: passed');
 // The lesson pass: a fact, a fixed skill, nothing, and secrets rejected.
 {
   const { lessonInput, lessonPrompt, parseLesson } = await import('../brain.mjs');
-  assert.deepEqual(parseLesson('{"fact": {"text": "Ken uses Firefox, not Chrome", "replaces": "f1"}, "skill": null}', { knownIds: ['f1'] }), { fact: { text: 'Ken uses Firefox, not Chrome', replaces: 'f1' } });
+  assert.deepEqual(parseLesson('{"fact": {"text": "Ashtro uses Firefox, not Chrome", "replaces": "f1"}, "skill": null}', { knownIds: ['f1'] }), { fact: { text: 'Ashtro uses Firefox, not Chrome', replaces: 'f1' } });
   assert.deepEqual(parseLesson('```json\n{"fact": null, "skill": {"name": "Export Figma frames", "description": "When they want Figma frames as PNGs.", "steps": "1. Select the frames.\\n2. Export at 2x, not 1x."}}\n```').skill.name, 'Export Figma frames');
   assert.deepEqual(parseLesson('{"fact": null, "skill": null}'), {}, 'nothing to keep');
-  assert.deepEqual(parseLesson('{"fact": {"text": "Ken\'s password is hunter2"}, "skill": {"name": "Pay", "description": "When paying the bill online.", "steps": "1. Enter card 4111 1111 1111 1111 and pay."}}'), {}, 'no secrets, no card numbers');
-  assert.deepEqual(parseLesson('{"fact": "Ken likes tea", "skill": {"name": "x"}}'), { fact: { text: 'Ken likes tea' } }, 'a plain string fact; a scrap skill dropped');
+  assert.deepEqual(parseLesson('{"fact": {"text": "Ashtro\'s password is hunter2"}, "skill": {"name": "Pay", "description": "When paying the bill online.", "steps": "1. Enter card 4111 1111 1111 1111 and pay."}}'), {}, 'no secrets, no card numbers');
+  assert.deepEqual(parseLesson('{"fact": "Ashtro likes tea", "skill": {"name": "x"}}'), { fact: { text: 'Ashtro likes tea' } }, 'a plain string fact; a scrap skill dropped');
   assert.throws(() => parseLesson('no'), /no JSON/);
-  assert.match(lessonPrompt('Ken'), /never secrets[^]*Never passwords[^]*when in doubt/i);
-  const input = lessonInput({ facts: [{ id: 'f1', text: 'Ken uses Chrome' }], index: '- tidy: When tidying', used: [{ slug: 'tidy', steps: '1. Sort.' }], turns: 'Ken: tidy', correction: "that's wrong, use Firefox" });
-  assert.match(input, /- f1: Ken uses Chrome[^]*- tidy: When tidying[^]*tidy:\n1\. Sort\.[^]*Ken: tidy[^]*use Firefox/);
-  assert.match(lessonInput({ turns: 'Ken: tidy' }), /without saying why/);
+  assert.match(lessonPrompt('Ashtro'), /never secrets[^]*Never passwords[^]*when in doubt/i);
+  const input = lessonInput({ facts: [{ id: 'f1', text: 'Ashtro uses Chrome' }], index: '- tidy: When tidying', used: [{ slug: 'tidy', steps: '1. Sort.' }], turns: 'Ashtro: tidy', correction: "that's wrong, use Firefox" });
+  assert.match(input, /- f1: Ashtro uses Chrome[^]*- tidy: When tidying[^]*tidy:\n1\. Sort\.[^]*Ashtro: tidy[^]*use Firefox/);
+  assert.match(lessonInput({ turns: 'Ashtro: tidy' }), /without saying why/);
   console.log('lesson pass tests: passed');
 }

@@ -8,12 +8,12 @@ const run = (turns, chunk = 3) => {
   r.finish();
   return { text: out.filter((e) => e.type === 'text').map((e) => e.text).join(''), emotes: out.filter((e) => e.type === 'emote').map((e) => e.action) };
 };
-const reply = "Hey Ken! Not much, just glowing on your screen. What are we doing?";
+const reply = "Hey Ashtro! Not much, just glowing on your screen. What are we doing?";
 // The bug: same reply repeated after a tool turn → shown once.
 let r = run([`[wave] ${reply}`, reply]);
 assert.equal(r.text, reply); assert.deepEqual(r.emotes, ['wave']);
 // Repeat with different whitespace/case still dropped.
-r = run([reply, '  hey ken!   Not much, just glowing on your screen.  What are we doing?']);
+r = run([reply, '  hey ashtro!   Not much, just glowing on your screen.  What are we doing?']);
 assert.equal(r.text, reply);
 // A new turn that only starts like the old one is kept, joined with a space.
 r = run(['Let me look.', 'Let me look. Your screen shows Brave.']);

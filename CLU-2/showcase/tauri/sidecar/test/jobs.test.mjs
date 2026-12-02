@@ -66,7 +66,7 @@ const text = J.jobsText((ms) => new Date(ms).toISOString());
 assert.match(text, new RegExp(`${wk.id}: Inbox \\(researcher\\) \\[paused\\]`));
 assert.match(text, /\[repeats daily\]/);
 assert.match(text, /\[ran; no next time\]/);
-assert.match(J.jobBrief(J.getJob(daily.id), 'Ken'), /scheduled job Ken set up \("Tech news", runs daily\)[^]*Sum up the tech news\./);
+assert.match(J.jobBrief(J.getJob(daily.id), 'Ashtro'), /scheduled job Ashtro set up \("Tech news", runs daily\)[^]*Sum up the tech news\./);
 
 // Removed for good; unknown ids are null, not a throw.
 assert.equal((await J.removeJob(once.id)).id, once.id);

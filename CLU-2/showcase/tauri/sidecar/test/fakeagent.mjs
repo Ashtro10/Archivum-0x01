@@ -22,7 +22,7 @@ const ANSWER = [
 const CONNECTION = [
   ['connection_tools', { server: 'mail' }],
   ['use_connection', { server: 'mail', tool: 'list_unread', args: '{"max":5}' }],
-  ['use_connection', { server: 'mail', tool: 'send_email', args: '{"to":"ken@example.com"}' }],
+  ['use_connection', { server: 'mail', tool: 'send_email', args: '{"to":"ashtro@example.com"}' }],
   ['finish', { outcome: 'One new email, from Ana.', report: 'One new email, from Ana: lunch on Friday?' }],
 ];
 

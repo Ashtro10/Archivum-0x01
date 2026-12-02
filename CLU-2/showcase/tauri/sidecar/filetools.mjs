@@ -220,6 +220,17 @@ export async function withFileLock(lockDir, file, fn, { waitMs = 10_000, staleMs
   try { return await fn(); } finally { await fs.rm(lock, { force: true }); }
 }
 
+/** Renames the edited copy over the file. On Windows a rename fails (EPERM, EACCES, EBUSY) while another process has the
+ *  file open (another agent reading it, an antivirus scan): it's tried again for up to about 3 s, as graceful-fs does. */
+export async function renameRetrying(from, to, { tries = 30, waitMs = 100, rename = fs.rename } = {}) {
+  for (let i = 0; ; i++) {
+    try { return await rename(from, to); } catch (e) {
+      if (i >= tries - 1 || !['EPERM', 'EACCES', 'EBUSY'].includes(e.code)) throw e;
+      await sleep(waitMs);
+    }
+  }
+}
+
 /** Temporary files an edit of `file` left behind when its process was killed mid-write: removed (only those whose
  *  process has ended, so a write in progress elsewhere is never touched). */
 export async function sweepTemp(file) {
@@ -266,7 +277,7 @@ export async function safeWrite(file, before, bytes, { backupDir, writeHook = nu
         const h = await fs.open(tmp, 'wx', st.mode & 0o7777);
         try { await (writeHook ? writeHook(tmp, bytes) : h.writeFile(bytes)); await h.sync(); } finally { await h.close(); }
         await fs.chmod(tmp, st.mode & 0o7777).catch(() => {});
-        await fs.rename(tmp, file);
+        await renameRetrying(tmp, file);
       } catch (e) { await fs.rm(tmp, { force: true }); throw e; }
     }
     const back = await fs.readFile(file);

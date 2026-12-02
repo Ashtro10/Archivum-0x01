@@ -243,6 +243,19 @@ const ok = (name) => { passed++; console.log(`  ok ${name}`); };
   // Through the tool, a hard-linked file is refused (its other name could be a key file).
   await assert.rejects(agentTools(dir).edit({ path: f, action: 'replace', target: 'new', text: 'x' }), /hard links/);
   assert.equal(read(f), 'new contents\n');
+  // Windows: a rename over a file another process has open fails with EPERM for a moment; it's tried again.
+  {
+    const { renameRetrying } = await import('../filetools.mjs');
+    let n = 0;
+    await renameRetrying('a', 'b', { waitMs: 1, rename: async () => { if (++n < 4) { const e = new Error('EPERM: operation not permitted, rename'); e.code = 'EPERM'; throw e; } } });
+    assert.equal(n, 4, 'succeeded on the 4th try');
+    n = 0;
+    await assert.rejects(renameRetrying('a', 'b', { tries: 3, waitMs: 1, rename: async () => { n++; const e = new Error('EPERM'); e.code = 'EPERM'; throw e; } }), /EPERM/);
+    assert.equal(n, 3, 'gives up after its tries');
+    n = 0;
+    await assert.rejects(renameRetrying('a', 'b', { waitMs: 1, rename: async () => { n++; const e = new Error('ENOENT'); e.code = 'ENOENT'; throw e; } }), /ENOENT/);
+    assert.equal(n, 1, 'other errors aren\'t retried');
+  }
   ok('rollback after a failed modification; a file changed mid-edit is not overwritten');
   assert.equal(planEdit('a\nb\n', { action: 'insert_after', target: 'a\n', text: 'x\n' }).text, 'a\nx\nb\n');
 }

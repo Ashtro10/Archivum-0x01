@@ -72,3 +72,15 @@ Left as they are, on purpose:
 | `showcase/tauri/sidecar/test/edittools.test.mjs` (new) | Edits, targets, discovery, exclusions, traversal, symlinks, credentials, unauthorized writes, rollback, parallel agents. |
 
 See `TEST-REPORT.md`, "Agent file tools".
+
+## 5. Validation round: fixes found by testing
+
+| File | Change |
+| --- | --- |
+| `showcase/tauri/sidecar/safety.mjs` | Windows names checked as Windows opens them (trailing dots and spaces dropped, any letter case, alternate data streams refused, `\\?\` and UNC forms kept as Windows paths); "inside home / the agent's folder / the workspace" judged where a path really leads (8.3 short names, letter case); Windows paths not resolved on macOS or Linux. Tests in `test/safety.test.mjs`. |
+| `showcase/tauri/sidecar/filetools.mjs`, `tools.mjs` | `edit_file` refuses hard-linked files; `find_files` enters a folder only if it resolves inside the search; a lock or temporary file left by a killed edit is cleared at once. |
+| `showcase/tauri/sidecar/research.mjs`, `tools.mjs` | Wikimedia pages (research's reads and the model's own `web_fetch`) through the MediaWiki API with an identifying User-Agent, one at a time, honouring Retry-After once: Wikimedia answered `web_fetch` with HTTP 429. |
+| `showcase/tauri/sidecar/evidence.mjs` (new), `sidekick.mjs` | The evidence rule: cited sites and figures checked against what was retrieved; what isn't backed is named under the reply. |
+| `showcase/tauri/sidecar/e2e/*`, `.github/workflows/*` | Real-model file-tool, refusal and watchdog tests; research probe diagnostics; the Windows job drives the installed sidecar; Windows-only security tests (`test/edittools-win.test.mjs`). |
+
+See `TEST-REPORT.md`, "Validation round".

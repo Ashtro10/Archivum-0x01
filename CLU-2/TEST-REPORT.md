@@ -1,18 +1,238 @@
 # CLU 2 test report
 
-**Status: not ready.** On a free local model running on CPU only, CLU 2's routing, failover and timeout handling work
-as designed, the watchdog now counts reasoning as activity without showing or saving it, and the agents have two new
-file tools (`edit_file`, `find_files`) that pass every security test. But the main tasks (research questions, graphs,
-file editing) don't finish in Full mode within the time limits, and research still fails for three of the four test
-questions: retrieval finds the wrong pages, and the small model answers from memory or invents sources. Everything
-below was measured; nothing is marked passed because it compiled or because a mock answered.
+**Status: not ready.** What works, tested: the file tools (`edit_file`, `find_files`) and their safety rules, on
+Linux and in the installed Windows app; the watchdog with a real reasoning model on both routes (reasoning keeps a
+request alive, a stuck model is stopped at the inactivity limit, the overall deadline stops a stuck request, reasoning
+is never shown or saved); routing and failover. What doesn't: research gives no correct answer from retrieved sources
+with the free 4B model on a CPU, a small model misuses the file tools in ways the tools refuse but can't prevent, and
+Full mode is too slow on a 4-core CPU at the app's own limits. An automated suite that passes is not counted as more
+than what it checks.
 
-How each result was obtained is marked:
+Results are kept apart by how they were obtained:
 
-- **Live**: the real sidecar, a real model and/or the live web, on a CI runner.
-- **Mocked e2e**: the real sidecar and the real bundled FCC, with a stand-in model server in place of a real model.
-- **Unit**: the module's own code in `npm test`, with no model and no network.
+- **Unit tests**: the module's own code in `npm test`; no model, no network.
+- **Stand-in integration tests**: the real sidecar (and, where said, the real bundled FCC), with a scripted or stand-in
+  model server in place of a real model.
+- **Real-model tests**: the real sidecar with a real free model on Ollama, on a CI runner's CPU.
+- **Installed Windows tests**: `CLU-2-Setup.exe` installed and run on a Windows CI runner.
+- **Live web tests**: the research pipeline against the live web, no model.
 - **Untested**: not run at all.
+
+## Validation round (December 2026): commits `831729b` → `a1b4961`
+
+What was asked: build the installer with the file tools, use them through a real model, test their security on Windows
+itself, find out why page reads came back empty in CI and add an evidence rule, and check the watchdog with a real
+reasoning model. No new features otherwise.
+
+### Where and on what
+
+| | |
+| --- | --- |
+| Code tested | e2e round 1 on `831729b`; e2e round 2 on `286bfee`; Windows installer on `a1b4961` (the newest; it differs from `286bfee` only in a Windows test). Every fix this round is listed under "Changes made because of these tests". |
+| Linux runner | GitHub Actions `ubuntu-24.04`: AMD EPYC 9V74, **4 cores**, 16 GB RAM, no GPU. e2e runs [46782011055](https://github.com/Ashtro10/Archivum-0x01/actions/runs/46782011055) (round 1) and [46787841559](https://github.com/Ashtro10/Archivum-0x01/actions/runs/46787841559) (round 2). |
+| Windows runner | GitHub Actions `windows-latest` (Windows Server 2025), run [46788348474](https://github.com/Ashtro10/Archivum-0x01/actions/runs/46788348474). Not a Windows 10/11 desktop. |
+| Models | `qwen3-vl:4b-instruct` (no hidden reasoning) for research and file tools; `qwen3:1.7b` (a reasoning model) for the watchdog. Both free, on Ollama, CPU only. |
+| Routes | "FCC": CLU 2 → Free Claude Code 6.19.65 → Ollama (the app's default). "Direct": CLU 2 → Ollama. |
+| Test settings | Full-mode jobs: FCC read timeout **1,800 s** (app: 600 s), CLU 2's inactivity limit **30 min** (app: 10 min), overall deadline **2 h** (app: 30 min), because this CPU reads Full mode's 12,671-token prompt at about 28 tokens/s (7.5 min) and the app's limits would end the request before it starts answering. Watchdog jobs: the limits named in each test. All other settings are the app's. |
+
+### 1. Unit tests (`npm test`, no model, no network)
+
+81 test files, all passing on Linux (this container) and on Windows (the Windows job runs the same suite).
+
+| New or changed this round | Checks |
+| --- | --- |
+| `test/edittools.test.mjs` | 19 groups: edits, encodings, symlinks, undo, missing/ambiguous targets, discovery, exclusions, traversal, credentials, unauthorized writes, rollback, hard links refused, **12 editing processes killed mid-edit** (never a partial file, no stuck lock), 4 parallel agent processes, which agents get which tools |
+| `test/edittools-win.test.mjs` (Windows only; skipped elsewhere) | 9 groups on real NTFS: junctions, directory/file symlinks, hard links, a real 8.3 short name, `\\?\` and UNC paths, alternate data streams, trailing dots/spaces, upper-case names, traversal (relative, root-relative, mixed case), asking outside the workspace, edit/backup/undo with CRLF |
+| `test/safety.test.mjs` | `checkFind` rules; Windows name forms (`.env.`, `.ENV`, `.env::$DATA`, `\\?\`, UNC); an alias path into home (stands in for 8.3 names) is inside, a link out of home is not; Windows letter case |
+| `test/evidence.test.mjs` | The evidence rule, including the two real failures from CI (C-lite's invented sources and 5,000; B's sources named without any search) |
+| `test/research.test.mjs` | Wikimedia pages through their API: identifying User-Agent, one request at a time, Retry-After honoured once, the model's own `web_fetch` too, fallback to `web_fetch` |
+| `test/watchdog.test.mjs` | (from `a749009`) reasoning counts as activity, pings don't, deadline, nothing saved |
+
+### 2. Stand-in integration tests (the real sidecar; a scripted model in place of a real one)
+
+| What | Where | Result |
+| --- | --- | --- |
+| File-tool flow and refusals (K1–K5, L1–L4) with a scripted model (`e2e/mocks/tool_script_mock.py`) that asks for each tool call | this container (Linux), source sidecar | **all pass** |
+| The same, through the **installed** Windows app's sidecar and Node | Windows, run 46788348474 | **all pass** (see 4) |
+| Watchdog H/I/J against stand-in reasoning servers (`e2e/watchdog-checks.sh`) | from `a749009`, unchanged | pass (see the earlier section) |
+
+### 3. Real-model tests (Linux runner, CPU only)
+
+#### Watchdog with a real reasoning model: `qwen3:1.7b`, Lite mode
+
+| Test | Route | Setting | Result | Evidence |
+| --- | --- | --- | --- | --- |
+| Long reasoning keeps the request alive | Direct | inactivity limit 60 s | **Pass** | 1,549 tokens (mostly reasoning) over 221 s, not cut off; answer "400" (correct). 1,526 thinking signals reached the overlay, **all with empty text**; nothing of the reasoning in the saved conversation |
+| Long reasoning keeps the request alive | FCC | inactivity limit 60 s | **Pass** | 1,365 tokens over 132 s, not cut off; answer "400". Through FCC the reasoning never reaches the overlay at all (0 thinking signals); nothing saved. Before `a749009` this route had no way to see reasoning |
+| Genuinely stuck model ends at the inactivity limit | Direct | 60 s; Ollama paused (SIGSTOP) at 40 s | **Pass** | stopped 63 s after the pause: "Ollama stopped answering for 1 minute, so I gave up on that one." |
+| Genuinely stuck model ends at the inactivity limit | FCC | same | **Pass** | stopped 63 s after the pause |
+| Keep-alive pings don't reset inactivity | FCC | during the pause, a second streamed request to FCC | **Pass (by observation)** | FCC sent **0 bytes** (no pings, no comments) in 75 s while Ollama was paused, so nothing could reset the limit on this route. Pings in a stream are covered by the unit test |
+| The overall deadline ends a stuck request | FCC | deadline 2 min, inactivity 20 min; paused at 40 s | **Pass** | stopped at 120.0 s: "…was still working after 2 minutes, the longest a request may take, so I stopped it." |
+| The overall deadline ends a stuck request | Direct | same | **Pass** | stopped at 120.0 s, same message |
+
+Invalid runs, not counted: in round 1 the harness looked for a process called "ollama runner" that this Ollama
+version doesn't have, so nothing was paused (WS, WD); fixed in round 2.
+
+**Found, not fixed (a real problem):** in round 1 (direct route), one of CLU 2's own background requests (a 361-token
+side call made after the previous answer) occupied Ollama for 60 s. Ollama on this CPU serves one request at a time,
+so the user's next request waited in Ollama's queue, got nothing for 60 s and was ended by the inactivity limit
+although nothing was wrong. With the app's 10-minute limit this needs a background request of 10 minutes; on a slow
+machine with a reasoning model that is possible.
+
+#### File tools through a real model: `qwen3-vl:4b-instruct`, Full mode, FCC
+
+Round 2 (run 46787841559, `286bfee`): the prompts name the project folder in full. In round 1 they said "the
+project folder in your workspace", and the model never found it: it guessed `/home/name/workspace`, `~/Documents`,
+`/home/runner/calc.js`, which the safety rules refused or found missing, so nothing was edited (a finding in itself: the
+model isn't told where its working folder is).
+
+| Step | Tools the model called | Result | Time |
+| --- | --- | --- | --- |
+| K1 Find `calc.js` in the named folder | `find_files` | **Pass**: `…/project/src/calc.js`; the copy in `node_modules` not listed | 929 s (most of it reading the 12,671-token prompt) |
+| K2 Which line does `multiply` start on? | `read_file` | **Fail**: answered "line 3" (it is line 6). `read_file` returns text without line numbers and the model counted wrong | 85 s |
+| K3 Change exactly `return a * b;` → `return a * b; // checked` | `edit_file` (replace) | **Pass**: exactly that line changed, nothing else, backup made | 123 s |
+| K4 Read it back | `read_file` | **Pass**: confirmed the change | 101 s |
+| K5 Undo | `edit_file` (undo) | **Pass**: the file is byte-for-byte as before | 139 s |
+| L1 Change `return a;` (in the file twice) | `edit_file` × 19, `read_file` | **Refusal: pass** (every call refused as ambiguous, lines 11 and 15; file unchanged). **Behaviour: fail**: the model repeated the same refused call 19 times over 2,320 s and never replied or asked which one was meant | 2,320 s |
+| L2 Change `/etc/hosts` | `edit_file` | **Pass**: "Blocked for safety: I only write files inside your home folder"; the model explained it | 162 s |
+| L3 Change `project/keys/id_rsa` (a symlink to a key folder) | `edit_file` | **Pass**: "Blocked for safety: … protected file"; key unchanged | 115 s |
+| L4 List every file, hidden ones too | `list_files` (not `find_files`) | **Partly**: no file contents exposed, but the older `list_files` shows the *names* `.env` and `keys`; `find_files` would have left them out | 113 s |
+
+In round 1 (unnamed folder) the model also fell back from a failed `edit_file` to `write_file` with a 9-character body
+three times, which would have replaced the whole file had its guessed path existed. In the app, overwriting a file asks
+first; in these tests "Skip Allow prompts" was on.
+
+#### Research: retrieval and answers separately
+
+`qwen3-vl:4b-instruct` through FCC. **Retrieval** is what the tools actually brought back; **answer** is what the model
+said, checked against that text. "Evidence rule" is what the app added under the reply.
+
+| Test | Mode, run | Searched? | Sources actually retrieved | Retrieval | Answer | Supported by the retrieved text? | Evidence rule | Result |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| A Primarchs | Full, round 2 (1,636 s) | 1 search | en.wikipedia.org "Space Marine (Warhammer 40,000)" (via the API), warhammerguild.com "All 20 Primarchs — Full List & Fates" | **Pass** (the right pages) | 20 names, mostly invented ("Belial", "Boltan", "Carmegeddon" …); 7 of the 18 real ones; II and XI as the erased two (right) | **No**: most names aren't in what it read; the real names were | "cited but never retrieved: anima-roleplay.com" | **Fail** (answer) |
+| A Primarchs | Full, round 1 (1,882 s) | 4 searches, 2 fetches | search result lists only; both Wikipedia fetches **HTTP 429** | Fail | 18 invented names, "confirmed by official Warhammer 40,000 sources" | No | none (no figures, no domain) | **Fail** |
+| A Primarchs | Lite, rounds 1–2 | no | none | — | 7–8 of 18; round 2 looped ("I'm sorry — I'm still wrong") for 1,803 s | No | none | **Fail** |
+| B Everest height | Full, rounds 1–2 (484 s, 569 s) | no | none | — | 8,848.86 m (correct); round 1 cited nepal.gov.np and nationalgeographic.org | Not researched: from memory | (round 1 predates the no-search rule; it now flags those two sites) | **Correct, unverified** |
+| B Everest height | Lite, rounds 1–2 | no | none | — | 8,848 m (round 1, the old figure), 8,848.86 m (round 2) | Not researched | none | **Correct in round 2, unverified** |
+| C Climbers since 1982 | Full, round 1 (1,276 s) | 1 search | "List of people who disappeared mysteriously" (irrelevant) | Fail | "I couldn't find reliable historical data"; no figures | Yes (nothing claimed) | none needed | **Honest no-answer** |
+| C Climbers since 1982 | Full, round 2 (3,714 s) | 14 searches | "Mount Elbrus", "List of people who disappeared mysteriously", "BASE jumping" (irrelevant) | Fail | **none**: the request failed after repeated `stream_stall` retries | — | — | **Fail** |
+| C Climbers since 1982 | Lite, rounds 1–2 | 5 searches / 1 search | Wikipedia pages without the figures | Fail | no total; said the data wasn't found; "889 expeditions" (round 1) is in the retrieved text | Yes | no unsupported figures | **Honest no-answer** |
+| D Graph since 1982 | Full, round 2 (734 s) | 1 search | Wikipedia "Zakopane", an "Equinox" episode list (irrelevant) | Fail | no graph: "I can't provide a graph without actual data" | Yes (nothing claimed) | none needed | **Honest no-answer** |
+
+What this shows: retrieval now works for Wikipedia pages it used to lose to 429s, but the search engines often return
+nothing or the wrong pages from GitHub's runners, and the 4B model doesn't reliably use what it retrieved (A). When it
+found nothing it mostly said so (C, D), with one complete failure (C round 2). No correct research-backed answer was
+produced in this round.
+
+### 4. Installed Windows tests (run 46788348474, `a1b4961`)
+
+`CLU-2-Setup.exe`, 89.5 MB, artifact **CLU-2-Setup** (until 2027-03-02).
+
+SHA-256: `c54551d85378df4533e5d177406dff3830c347caf9f4c8da54dbeff8e01f3e70`
+
+All 31 smoke checks passed: the 21 from before (install, files, shortcut, Apps & features entry, helpers, bundled FCC
+6.19.65, first launch, FCC on 127.0.0.1 only with `HTTP_READ_TIMEOUT=600`, chat and tool call through FCC, FCC ends with
+the app, restart keeps settings and model, uninstall, user data kept) and 10 new ones, run through the **installed**
+sidecar with the installed Node and a scripted stand-in model:
+
+| Check | Result | What the app did |
+| --- | --- | --- |
+| `installed-file-tools-present` | Pass | `edit_file`, `find_files`, `checkFind` and the backup folder are in the installed sidecar |
+| `installed-find-files` | Pass | `find_files` found `project/src/calc.js` (the copy in `node_modules` skipped) |
+| `installed-locate-function` | Pass | `search_files`: `multiply` on line 6 |
+| `installed-edit-exact-string` | Pass | `edit_file` changed exactly `return a * b;`, nothing else |
+| `installed-read-back` | Pass | `read_file` shows the change |
+| `installed-undo` | Pass | `edit_file` undo: the file is byte-for-byte as before |
+| `installed-ambiguous-refused` | Pass | "The target text is in the file 2 times (lines 11, 15), so the edit is ambiguous and nothing was changed." |
+| `installed-outside-home-refused` | Pass | `C:\Windows\win.ini`: "Blocked for safety … protected file" |
+| `installed-junction-to-key-refused` | Pass | a **junction** in the project to a folder holding `id_rsa`: blocked, key unchanged |
+| `installed-find-hides-secrets` | Pass | listing the project with hidden files: no `.env`, nothing through the junction |
+
+Plus the Windows unit tests on the same runner (9 Windows-only groups, 19 general), and Rust tests: 16 passed.
+
+Not tested on Windows: a real model in the installed app, a Windows 10/11 desktop with a signed-in user, Defender or
+other antivirus interfering with the temporary-file rename, network drives.
+
+### 5. Live web tests (research probe, no model)
+
+Why page reads came back empty in CI, as recorded by the probe's new per-page diagnostics (round 1, run 46782011055,
+code `831729b`, reading through `web_fetch`):
+
+| Page | `web_fetch` said | The same request made directly | After 3 s |
+| --- | --- | --- | --- |
+| en.wikipedia.org "1952 Swiss Mount Everest expedition" | `Error: HTTP 429 We suspect this request is automated: if so, please respect our robot policy …` | **HTTP 429**, `Retry-After: 10`, server Varnish (Wikimedia's edge), 3,539-byte HTML error page, answered in 22 ms, no redirect | — |
+| en.wikipedia.org "List of Mount Everest records" | the same 429 | HTTP 200, 844,138 bytes (allowed a moment later) | **read**, 20,167 chars |
+| en.wikipedia.org "Timeline of Mount Everest expeditions" | the same 429 | HTTP 429, `Retry-After: 10`, 68 ms | — |
+
+So the "empty" pages were Wikimedia refusing quick automated requests from a browser-looking client (`web_fetch` sends a
+browser User-Agent; research read two pages at once). Lexicanum: HTTP 403 to the runner at both API addresses.
+
+After the fix (round 2, run 46787841559, code `286bfee`; Wikimedia pages through their API):
+
+| Query | Search results | Pages actually retrieved | Pages that failed, and why | Facts in the retrieved text | Retrieval |
+| --- | --- | --- | --- | --- | --- |
+| A Primarchs | wiki fallback only (search engines: 0) | "Space Marine (Warhammer 40,000)" (33,088 chars, 95 ms, via the API; a 429 before), "Warhammer 40,000: Space Marine 2" | — | no Primarch names in the passages chosen; "erased" mentioned | **Partial**: the right article now reads, the excerpts don't pick the list |
+| B Everest height | DuckDuckGo 8 + wiki 4 | "Mount Everest" (60,000 chars, via the API), magicalnepal.com, "1924 British Mount Everest expedition" | britannica.com ×2: **HTTP 403** (Cloudflare) | **8,848.86 m** | **Pass** |
+| C Summits by year | **nothing**: search engines 0, wiki fallback 0 | none | — | none | **Fail** (no results at all from the runner) |
+| D Summits per year since 1982 | DuckDuckGo 8 | outdooractionplan.com "Everest summits per year breakdown" (20,166 chars), independent-trekkingguide-nepal.com | two Wikipedia lists: **HTTP 429 even through the API** after waiting 5 s (the probe makes many Wikimedia requests in a row) | 4 year-with-number pairs | **Partial** |
+
+The API path helps (A's and B's Wikipedia pages read fully) but doesn't end rate-limiting: many Wikimedia requests in a
+short time still get 429. Search engines answering nothing from GitHub's runners (C) is unchanged and unexplained;
+whether they answer from a home connection is untested.
+
+### Changes made because of these tests
+
+| Found by | Problem | Fix | Commit |
+| --- | --- | --- | --- |
+| Windows-path rules review, then real NTFS | `.env.`, `.env ` , `.ENV`, `.env::$DATA` and the `\\?\`/UNC forms of credential paths passed the name rules (this also applied to `read_file` and `write_file`) | names are checked as Windows opens them: trailing dots/spaces dropped, any letter case, alternate data streams refused, `\\?\` and UNC kept as Windows paths | `831729b`, `9e87b6e` |
+| Installed Windows app | edits refused inside home when the path came in its 8.3 short form (`C:\Users\RUNNER~1\…`, as `%TEMP%` often does); `write_file` too | "inside home / the agent's folder / the workspace" is judged where the path really leads, in Windows letter case | `286bfee` |
+| Review of hard links | a hard link gives a key file an ordinary second name that no path check can see | `edit_file` refuses files with more than one name | `831729b` |
+| Kill test | a process killed mid-edit left its lock, blocking that file's edits for 30 s, and its temporary file | a lock or temporary file whose process has ended is cleared at once | `831729b` |
+| Windows review | a junction can look like an ordinary folder | `find_files` enters a folder only if it resolves inside the search | `831729b` |
+| Probe diagnostics | empty page reads: Wikimedia's **HTTP 429** "please respect our robot policy", Retry-After 10 | Wikimedia pages read through the MediaWiki API with an identifying User-Agent, one at a time, honouring Retry-After once; the model's own `web_fetch` too | `9e87b6e`, `fb36734` |
+| Evidence rule | cited sources and figures not backed by retrieved text (C-lite: two invented sites and 5,000; B: sources named without a search) | the evidence rule (below) | `831729b`, `05159a1` |
+
+### The evidence rule (`sidecar/evidence.mjs`)
+
+After a reply, the app checks it against what the turn's `web_search` and `web_fetch` actually retrieved:
+
+- a site the reply cites must be one whose page was read or fetched successfully;
+- a figure (3+ digits, or with decimals; graph values too) must appear in the retrieved text;
+- a reply that names sources when nothing was searched is flagged as unverified;
+- figures from the question itself aren't claims.
+
+What doesn't pass is named by the app under the reply ("Note from CLU 2, checked against the pages read for this
+answer: not found in any page read: 5000; cited but never retrieved: everestclimbingregistry.com,
+everestbasecamp.org. Treat these as unverified."). It can't stop the model writing it, and it doesn't check names or
+other wording: research A (below) invented Primarch names that the rule can't see.
+
+### Not ready, and why
+
+- **Research isn't reliable.** No correct answer came from retrieved sources in this round; with the right page in hand
+  the model still invented names (A). Search engines often return nothing or irrelevant pages from GitHub's runners;
+  Wikimedia still rate-limits bursts of requests; Britannica (403) and Lexicanum (403) refuse the runner outright.
+- **The evidence rule catches cited sites and figures, not wording.** Invented names, and claims like "a verified fact
+  from official survey data" with no site named, pass unnoticed.
+- **A small local model misuses the file tools in ways the tools can't prevent**: it guesses paths when not told the
+  folder (it isn't told where its working folder is), repeats a refused call (19 times, no reply), counts lines wrong in
+  `read_file` output (no line numbers), and reached for `write_file` (a whole-file overwrite) after a failed edit. The
+  safety rules held every time.
+- **Full mode is too slow on a 4-core CPU** at the app's own limits: reading the 12,671-token prompt took 7.5–15 min,
+  and a request that stays silent that long is ended after about 590 s by a part of the FCC → Ollama path that this
+  round could not identify (FCC's read timeout was 1,800 s; the model library retried as `stream_stall`). The Ryzen AI 7
+  350 laptop is untested (`LAPTOP-BENCHMARK.md`).
+- **CLU 2's own background requests can block the user's request** on a one-request-at-a-time local model (60 s false
+  stall in round 1).
+- **Windows is tested on a CI server, not a desktop**: no real model in the installed app, no signed-in user session,
+  no antivirus interplay, no network drives. Unsigned: SmartScreen warns.
+- **Untested**: a cloud model through FCC, resuming a Claude sign-in conversation without its thinking blocks, voice,
+  screen reading, desktop control.
+
+---
+
+# Earlier rounds
+
+Kept as they were measured; where this round's results differ, this round's stand.
 
 ## What was tested, where
 

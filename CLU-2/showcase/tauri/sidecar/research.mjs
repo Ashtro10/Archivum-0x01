@@ -149,6 +149,22 @@ export function relevantPassages(markdown, query, max = PER_SOURCE_CHARS) {
   // Rows of a list or table under a matching heading, caption or row carry its match (the run of rows goes on until
   // a block that isn't a row); likewise a row of figures right under a matching block (an infobox under its caption).
   let carry = false;
+  // For a list question, the page's lists are kept whole and first: runs of five or more short rows that each name two
+  // or more things (a Primarch and his Legion), under a heading or row that matches the question. Other rows (long
+  // notes, a reading list) and prose come after them, as room allows.
+  const best = new Set();
+  if (listing) {
+    for (let i = 0; i < blocks.length; i++) {
+      if (!isRow(blocks[i])) continue;
+      let j = i;
+      while (j < blocks.length && isRow(blocks[j])) j++;
+      const run = [];
+      for (let k = i; k < j; k++) if (blocks[k].length <= 300 && capitalisedRuns(blocks[k]) >= 2) run.push(k);
+      const headed = (i > 0 && own[i - 1] > 0) || own[i] > 0;
+      if (run.length >= 5 && headed) for (const k of run) best.add(k);
+      i = j - 1;
+    }
+  }
   const scored = blocks.map((b, i) => {
     const row = isRow(b);
     let hits = own[i];
@@ -160,7 +176,8 @@ export function relevantPassages(markdown, query, max = PER_SOURCE_CHARS) {
     const names = listing ? Math.min(3, Math.floor(capitalisedRuns(b) / 2)) : 0;
     // For a list question, a list's rows come first: prose that mentions the subject would otherwise fill the room
     // before them (the Fandom Primarch page: thirty paragraphs about primarchs, then the table of them).
-    const rowFirst = listing && row ? 6 : 0;
+    const rowFirst = best.has(i) ? 30 : listing && row ? 6 : 0;
+    if (best.has(i) && !hits) hits = 1;
     const score = hits * 3 + names + rowFirst + Math.min(3, (b.match(/\b\d[\d,.]*\b/g) ?? []).length * 0.5) - (b.length > 900 ? 1 : 0);
     return { b: b.length > cut ? `${b.slice(0, cut)}…` : b, i, score, hits };
   }).filter((x) => x.hits > 0);

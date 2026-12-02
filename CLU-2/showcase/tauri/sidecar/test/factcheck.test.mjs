@@ -116,6 +116,11 @@ ${order.map(([n, p, l]) => `<tr>${cell(n)}${cell(p)}${cell(l)}</tr>`).join('\n')
   }
   assert.equal(verdict("The Primarch of the Space Wolves is Lion El'Jonson.", Q_WOLVES, excerpt(relevantPassages(`# Primarch\n\n${text}`, Q_WOLVES))).bad, true);
   assert.equal(verdict('The Primarch of the Space Wolves is Leman Russ.', Q_WOLVES, excerpt(relevantPassages(`# Primarch\n\n${text}`, Q_WOLVES))).bad, false);
+  // The live page also has long bullet notes about the primarchs and a second table: the list still reaches the model.
+  const notes = Array.from({ length: 20 }, (_, i) => `- Primarch ${i} of the Legion - ${'a long note about how this primarch died in the Horus Heresy and what his Legion did afterwards. '.repeat(3)}`).join('\n');
+  const second = `Number | Primarch | Legion | Allegiance | Current Status\n\n${Array.from({ length: 18 }, (_, i) => `I${i} | Name${i} | Legion${i} | Loyalist | Unknown`).join('\n\n')}`;
+  const crowded = relevantPassages(`# Primarch\n\n${notes}\n\n${second}\n\n${text}`, 'What are the names of 20 Primarchs from the Warhammer 40,000? What are their legions?').join('\n');
+  assert.equal(KNOWN.filter(([, p]) => crowded.includes(p.split(' ')[0])).length, 18, 'notes and a second table don\'t crowd the list out');
   ok('the Fandom Primarch table: one line per row, all eighteen kept, the right list shown, swapped rows refused');
 }
 

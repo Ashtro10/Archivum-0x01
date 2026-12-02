@@ -304,8 +304,8 @@ export async function readWikimedia(url, { signal, ms = 8000, fetchImpl = fetch,
 
 /** web_search, ranked and read. `searchTool` and `fetchTool`: GG Coder's tools (fetchTool keeps its safety checks). */
 /** One page as Markdown, or null if it failed or took longer than `ms`. Wikimedia pages go through their API. */
-export async function readPage(fetchTool, url, context, ms, { guard, fetchImpl } = {}) {
-  if (wikimediaPage(url)) {
+export async function readPage(fetchTool, url, context, ms, { guard, fetchImpl, wikiApi = false } = {}) {
+  if (wikiApi && wikimediaPage(url)) {
     const text = await readWikimedia(url, { signal: context?.signal, ms, ...(guard ? { guard } : {}), ...(fetchImpl ? { fetchImpl } : {}) });
     if (text) return text;
   }
@@ -320,7 +320,8 @@ export async function readPage(fetchTool, url, context, ms, { guard, fetchImpl }
   return text.replace(/^## \S+\n/, '');
 }
 
-export function withResearch(searchTool, fetchTool, { budgetMs = READ_BUDGET_MS, pageMs = PAGE_MS, pages = READ_PAGES, wikis = wikiSearch, guard } = {}) {
+// wikiApi: read Wikimedia pages through their API (the app and the probe turn it on; tests stay offline without it).
+export function withResearch(searchTool, fetchTool, { budgetMs = READ_BUDGET_MS, pageMs = PAGE_MS, pages = READ_PAGES, wikis = wikiSearch, guard, wikiApi = false } = {}) {
   return {
     ...searchTool,
     description: `${searchTool.description} Results come ranked (official and reference sources first) with excerpts read from the top pages.`,
@@ -346,7 +347,7 @@ export function withResearch(searchTool, fetchTool, { budgetMs = READ_BUDGET_MS,
       if (targets.length && fetchTool) {
         // Each page on its own, side by side, with its own time limit: one slow page no longer loses the others.
         const all = AbortSignal.timeout(budgetMs);
-        const got = await Promise.all(targets.map((r) => readPage(fetchTool, r.url, { ...context, signal: context?.signal ? AbortSignal.any([context.signal, all]) : all }, pageMs, guard ? { guard } : {})));
+        const got = await Promise.all(targets.map((r) => readPage(fetchTool, r.url, { ...context, signal: context?.signal ? AbortSignal.any([context.signal, all]) : all }, pageMs, { ...(guard ? { guard } : {}), wikiApi })));
         context?.signal?.throwIfAborted?.();
         read = targets.map((r, i) => ({ ...r, ok: got[i] != null, passages: got[i] != null ? relevantPassages(got[i], query) : [] })).filter((r) => r.ok);
       }

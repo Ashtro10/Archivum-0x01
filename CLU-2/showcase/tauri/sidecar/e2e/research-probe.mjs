@@ -32,7 +32,7 @@ async function diagnose(url) {
   }
 }
 const raw = createWebSearchTool(undefined, async () => null);
-const tool = withResearch(raw, fetchTool);
+const tool = withResearch(raw, fetchTool, { guard: guardFetch, wikiApi: true });
 const out = [];
 for (const q of QUERIES) {
   const t0 = Date.now();
@@ -59,7 +59,7 @@ for (const q of QUERIES) {
     if (!url) continue;
     const t = Date.now();
     // The app's own way of reading the page (Wikimedia through its API, other sites through web_fetch).
-    const page = await readPage(fetchTool, url, { signal: AbortSignal.timeout(30_000) }, 30_000, { guard: guardFetch });
+    const page = await readPage(fetchTool, url, { signal: AbortSignal.timeout(30_000) }, 30_000, { guard: guardFetch, wikiApi: true });
     const entry = { url, ms: Date.now() - t, chars: page?.length ?? 0, ok: page != null, via: wikimediaPage(url) ? 'Wikimedia API' : 'web_fetch' };
     if (!page) {
       const said = await fetchTool.execute({ url, format: 'markdown', max_length: 20000 }, { signal: AbortSignal.timeout(30_000) }).catch((e) => `THREW ${e?.message ?? e}`);

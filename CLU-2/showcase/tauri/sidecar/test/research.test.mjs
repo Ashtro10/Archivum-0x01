@@ -233,7 +233,8 @@ console.log('research tests: passed');
   assert.equal(maxInFlight, 1, 'one Wikimedia request at a time');
   // A second refusal, or a refusal with no time left: null, and readPage falls back to web_fetch.
   assert.equal(await readWikimedia('https://en.wikipedia.org/wiki/C', { fetchImpl: fake([429, 429]), wait: async () => {} }), null);
-  const viaTool = await readPage({ execute: async () => 'from web_fetch' }, 'https://en.wikipedia.org/wiki/D', {}, 3000, { fetchImpl: fake([500]) });
+  const viaTool = await readPage({ execute: async () => 'from web_fetch' }, 'https://en.wikipedia.org/wiki/D', {}, 3000, { fetchImpl: fake([500]), wikiApi: true });
+  assert.equal(await readPage({ execute: async () => 'tool only' }, 'https://en.wikipedia.org/wiki/F', {}, 3000), 'tool only', 'off unless asked for');
   assert.equal(viaTool, 'from web_fetch');
   // The safety guard sees the API address first.
   const guarded = await readWikimedia('https://en.wikipedia.org/wiki/E', { fetchImpl: fake([200]), guard: async (u) => (u.includes('api.php') ? 'Blocked' : null) });

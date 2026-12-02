@@ -1176,7 +1176,7 @@ A drawing stays until it's cleared, the window changes or the next one replaces 
     withResearch(createWebSearchTool(undefined, async (req) => {
       const side = sideSearchFor(await Promise.resolve().then(sideSearch).catch(() => null));
       return side ? side(req) : null;
-    }), webFetch, { guard: guardFetch }),
+    }), webFetch, { guard: guardFetch, wikiApi: true }),
     webFetch,
     {
       name: 'open', description: 'Open a website, a file or folder, or an app by name (e.g. "Safari", "https://skool.com", "~/Documents"). Links open in the default browser; set app to open one in a particular browser or app (e.g. app "Safari" when the user says "in Safari").',

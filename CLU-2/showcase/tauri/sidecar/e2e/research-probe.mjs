@@ -4,7 +4,7 @@
 import { writeFileSync } from 'node:fs';
 import { createWebFetchTool, createWebSearchTool } from '@kenkaiiii/ggcoder/web';
 import { guardFetch } from '../tools.mjs';
-import { WIKIS, readPage, wikimediaPage, withResearch } from '../research.mjs';
+import { WIKIS, readPage, relevantPassages, wikimediaPage, withResearch } from '../research.mjs';
 import { checkEvidence, insufficient } from '../evidence.mjs';
 
 const arg = (k, d) => { const i = process.argv.indexOf(`--${k}`); return i > 0 ? process.argv[i + 1] : d; };
@@ -89,8 +89,9 @@ for (const q of QUERIES) {
   if (q.test === 'W3') {
     const top = /\]\((\S+)\)/.exec(row.ranked[0] ?? '')?.[1];
     const page = top ? await readPage(fetchTool, top, { signal: AbortSignal.timeout(30_000) }, 30_000, { guard: guardFetch, wikiApi: true }) : null;
-    const at = page ? Math.max(0, page.search(/definitive list|Leman Russ/)) : 0;
-    console.error(`[research] W3 TOP PAGE ${top} (${page?.length ?? 0} chars) around the list:\n${JSON.stringify(page?.slice(Math.max(0, at - 300), at + 3500) ?? '')}`);
+    const at = page ? Math.max(0, page.indexOf('definitive list')) : 0;
+    console.error(`[research] W3 TOP PAGE ${top} (${page?.length ?? 0} chars) from "definitive list":\n${JSON.stringify(page?.slice(at, at + 5000) ?? '')}`);
+    console.error(`[research] W3 PASSAGES ${JSON.stringify(page ? relevantPassages(page, q.query) : [])}`);
   }
   if (q.answers) console.error(`[research] ${q.test} RANKED\n${row.ranked.join('\n')}\n[research] ${q.test} EXCERPTS\n${excerpts.slice(0, 6000)}`);
   console.error(`[research] ${q.test} ${row.seconds}s source=${row.source} engine=${row.engineResults} wiki=${row.wikiResults} read ${row.pagesRead.join(' ')} facts ${JSON.stringify(row.facts)}${row.verdicts ? ` verdicts ${JSON.stringify(row.verdicts)}` : ''}`);

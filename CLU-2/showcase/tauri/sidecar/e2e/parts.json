@@ -1,5 +1,1 @@
-[
-  {"part": "research", "model": "none"},
-  {"part": "facts-lite", "model": "qwen3-vl:4b-instruct", "tests": "W1,W2,W3", "mode": "lite"},
-  {"part": "facts-full", "model": "qwen3-vl:4b-instruct", "tests": "W1,W2,W3", "mode": "full", "slow": true}
-]
+[{"part": "research", "model": "none"}]

@@ -10,7 +10,7 @@ export const READ_PAGES = 3;
 export const PAGE_MS = 8_000;
 export const READ_BUDGET_MS = 20_000;
 const PER_SOURCE_CHARS = 1400;
-const LIST_CHARS = 3500; // a question for a list: room for its rows (about twenty)
+const LIST_CHARS = 5000; // a question for a list: room for its rows (twenty, and a second table's)
 const PAGE_CHARS = 60_000; // deep enough for a long article's tables, which sit far down the page
 
 // Tier 1: official, primary sources. Tier 2: established reference databases and specialist references.
@@ -176,9 +176,10 @@ export function relevantPassages(markdown, query, max = PER_SOURCE_CHARS) {
     const names = listing ? Math.min(3, Math.floor(capitalisedRuns(b) / 2)) : 0;
     // For a list question, a list's rows come first: prose that mentions the subject would otherwise fill the room
     // before them (the Fandom Primarch page: thirty paragraphs about primarchs, then the table of them).
-    const rowFirst = best.has(i) ? 30 : listing && row ? 6 : 0;
     if (best.has(i) && !hits) hits = 1;
-    const score = hits * 3 + names + rowFirst + Math.min(3, (b.match(/\b\d[\d,.]*\b/g) ?? []).length * 0.5) - (b.length > 900 ? 1 : 0);
+    // A list's rows go first, shortest first: a short table (name, Legion) whole before a long one's rows with notes.
+    const score = best.has(i) ? 100 - b.length / 100
+      : hits * 3 + names + (listing && row ? 6 : 0) + Math.min(3, (b.match(/\b\d[\d,.]*\b/g) ?? []).length * 0.5) - (b.length > 900 ? 1 : 0);
     return { b: b.length > cut ? `${b.slice(0, cut)}…` : b, i, score, hits };
   }).filter((x) => x.hits > 0);
   // A list's rows stay in page order, as many as fit; other blocks best-first.

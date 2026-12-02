@@ -142,6 +142,9 @@ export function relevantPassages(markdown, query, max = PER_SOURCE_CHARS) {
     const row = isRow(b);
     let hits = own[i];
     if (!hits && row && carry) hits = 1;
+    // A block right after a matching one that announces a list ("The following is a definitive list of the
+    // primarchs…", "The Primarchs:") is that list, however it's laid out (a gallery of names, lines without bullets).
+    if (!hits && i > 0 && own[i - 1] > 0 && /(?:\bfollowing\b|\blist of\b|\bbelow\b|:\s*$)/i.test(blocks[i - 1])) hits = 1;
     carry = row ? carry || own[i] > 0 : own[i] > 0;
     const names = listing ? Math.min(3, Math.floor(capitalisedRuns(b) / 2)) : 0;
     const score = hits * 3 + names + Math.min(3, (b.match(/\b\d[\d,.]*\b/g) ?? []).length * 0.5) - (b.length > 900 ? 1 : 0);

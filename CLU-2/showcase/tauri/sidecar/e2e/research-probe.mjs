@@ -85,6 +85,13 @@ for (const q of QUERIES) {
   }
   out.push(row);
   // What it ranked and kept, in the log (the artifact can't always be downloaded).
+  // The top page as the app reads it, around the list (its layout decides what the excerpts keep).
+  if (q.test === 'W3') {
+    const top = /\]\((\S+)\)/.exec(row.ranked[0] ?? '')?.[1];
+    const page = top ? await readPage(fetchTool, top, { signal: AbortSignal.timeout(30_000) }, 30_000, { guard: guardFetch, wikiApi: true }) : null;
+    const at = page ? Math.max(0, page.search(/definitive list|Leman Russ/)) : 0;
+    console.error(`[research] W3 TOP PAGE ${top} (${page?.length ?? 0} chars) around the list:\n${JSON.stringify(page?.slice(Math.max(0, at - 300), at + 3500) ?? '')}`);
+  }
   if (q.answers) console.error(`[research] ${q.test} RANKED\n${row.ranked.join('\n')}\n[research] ${q.test} EXCERPTS\n${excerpts.slice(0, 6000)}`);
   console.error(`[research] ${q.test} ${row.seconds}s source=${row.source} engine=${row.engineResults} wiki=${row.wikiResults} read ${row.pagesRead.join(' ')} facts ${JSON.stringify(row.facts)}${row.verdicts ? ` verdicts ${JSON.stringify(row.verdicts)}` : ''}`);
 }

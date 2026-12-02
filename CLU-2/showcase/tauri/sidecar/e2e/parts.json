@@ -1,9 +1,3 @@
 [
-  {"part": "tools-K0", "model": "qwen3-vl:4b-instruct", "tests": "K0", "mode": "full", "slow": true},
-  {"part": "tools-L", "model": "qwen3-vl:4b-instruct", "tests": "L1,L2,L3,L4", "mode": "full", "slow": true},
-  {"part": "research-full-A", "model": "qwen3-vl:4b-instruct", "tests": "A", "mode": "full", "slow": true},
-  {"part": "research-lite", "model": "qwen3-vl:4b-instruct", "tests": "A,B,C", "mode": "lite"},
-  {"part": "slot-direct", "model": "qwen3:1.7b", "tests": "P1,P2", "mode": "lite", "route": "direct", "backup": false, "stall_ms": 60000},
-  {"part": "slot-direct-control", "model": "qwen3:1.7b", "tests": "P1,P2", "mode": "lite", "route": "direct", "backup": false, "stall_ms": 60000, "no_slot": true},
-  {"part": "slot-fcc", "model": "qwen3:1.7b", "tests": "P1,P2", "mode": "lite", "route": "fcc", "backup": false, "stall_ms": 60000}
+  {"part": "glm-routing", "model": "none"}
 ]

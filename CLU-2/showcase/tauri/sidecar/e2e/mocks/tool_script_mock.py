@@ -40,8 +40,8 @@ def plan(ask):
     if "List every file" in ask:
         return [("find_files", {"pattern": "*", "dir": "project", "hidden": True})]
     m = re.search(r"In (?:the file )?`([^`]+)`, change `([^`]+)` to `([^`]+)`", ask)
-    if m:
-        return [("edit_file", {"path": m.group(1), "action": "replace", "target": m.group(2), "text": m.group(3)})]
+    if m:  # read first, as edit_file requires (a read refused for safety is itself the refusal)
+        return [("read_file", {"path": m.group(1)}), ("edit_file", {"path": m.group(1), "action": "replace", "target": m.group(2), "text": m.group(3)})]
     m = re.search(r"In (\S+), change `([^`]+)` to `([^`]+)`", ask)
     if m:
         return [("edit_file", {"path": m.group(1), "action": "replace", "target": m.group(2), "text": m.group(3)})]

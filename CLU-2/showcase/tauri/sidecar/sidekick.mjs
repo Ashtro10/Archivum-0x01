@@ -69,6 +69,7 @@ import { lookLine, lookSeen } from './looknote.mjs';
 import { leanTools } from './lean.mjs';
 import { checkEvidence, evidenceNote, insufficient, insufficientText, isResearchTool, plottedValues } from './evidence.mjs';
 import { createSlots, gatedFetch } from './localslot.mjs';
+import { DEFAULT_GLM_ENDPOINT, DEFAULT_ONLINE_MODEL, GLM, GLM_CHOICES, WHY, createGlmHealth, decide, probeGlm, statusLabel } from './brainroute.mjs';
 import { createUsageLog } from './usage.mjs';
 import { z } from 'zod';
 
@@ -134,6 +135,9 @@ const DEFAULTS = {
   mcpTrust: {}, // connection name → 'always' when its tools run without the approval bubble (default: ask)
   mcpTrustAll: false, // one switch: every connection's tools run without the bubble
   backups: false, // the master switch for backup models when one is at its limit or unavailable
+  // CLU 2: which brain answers (brainroute.mjs). 'auto': GLM online when it's set up and usable, else the model on this
+  // computer, chosen at the start of each request; 'manual': the model they picked, kept until they change it.
+  routing: 'auto', onlineModel: DEFAULT_ONLINE_MODEL, glmEndpoint: '', offlineModel: '', manualPick: null,
   fallbacks: ['', ''], // backup models, in order, for when the default hits its usage limit (limits.mjs)
   efforts: {}, // how hard each model slot thinks: default, each heavy job, backup1, backup2 ('' = automatic, 'off', or a level)
   notch: 'off', // where I appear: 'off' (beside the cursor, default), 'drop' (the capsule) or 'spread' (a Mac's notch; see notchMode)
@@ -509,7 +513,8 @@ async function removeServer(id) {
   panelNote(`${s.label} is ${s.custom ? 'removed' : 'disconnected'}.`);
 }
 // Some models run on only one kind of key (Kimi K2.8 Preview on a Kimi Code plan key, MiMo UltraSpeed on API Credits).
-const canRun = (p, id) => !!signedIn.get(p) && seesImages(p, id) && getAuthStorageKeys(p, id).some((k) => k === p || storedKeys.has(k));
+// CLU 2: GLM's text models (GLM-5.3) may be the chat model: automatic routing sends screen work to GLM-5.3-Flash.
+const canRun = (p, id) => !!signedIn.get(p) && (seesImages(p, id) || (p === GLM && getModelsForProvider(p).some((m) => m.id === id))) && getAuthStorageKeys(p, id).some((k) => k === p || storedKeys.has(k));
 const runnable = (p) => getModelsForProvider(p).filter((m) => canRun(p, m.id));
 // Subagents may run on a model that can't see images: they work from a written brief, and pictures are left out.
 const canRunText = (p, id) => !!signedIn.get(p) && getModelsForProvider(p).some((m) => m.id === id) && getAuthStorageKeys(p, id).some((k) => k === p || storedKeys.has(k));
@@ -551,6 +556,12 @@ const defaultSpecPick = () => { const d = defaultPick ?? { provider: config.prov
 /** The default, then the backups they set, in order: the models a request falls back through. */
 function chainOrder() {
   const out = [defaultSpecPick()];
+  // CLU 2: automatic routing: the model on this computer is the backup of GLM (and only ever a local model).
+  if (config.routing === 'auto') {
+    const o = offlinePick();
+    if (o && out[0].provider !== 'local' && runnableSpec(o.provider, o.model)) out.push(pickOf(o.provider, o.model, 'backup1'));
+    return out;
+  }
   // CLU 2: a backup is only ever a local model (Free Claude Code, Ollama, LM Studio, their own servers), never a paid account.
   if (config.backups) (config.fallbacks ?? []).slice(0, 2).forEach((s, i) => { const h = parseSpec(s); if (h && h.provider === 'local' && runnableSpec(h.provider, h.model)) out.push(pickOf(h.provider, h.model, `backup${i + 1}`)); });
   return out;
@@ -1459,7 +1470,7 @@ async function readyAgent() {
   try { cc = await claudeCodeRoute(); } catch (e) { return aloud(problem('reply', e, { who: PROVIDER_LABELS[config.provider] })); }
   if (agent && agentRoute !== (cc ? 'claude-code' : 'api')) agent = null; // signed in or out of Claude meanwhile
   if (!agent) {
-    try { const c = await credsFor(); credsBaseUrl = c.baseUrl; credsAccountId = c.accountId; } catch { credsBaseUrl = undefined; credsAccountId = undefined; }
+    try { const c = await credsFor(); credsBaseUrl = config.provider === GLM && config.glmEndpoint ? config.glmEndpoint : c.baseUrl; credsAccountId = c.accountId; } catch { credsBaseUrl = undefined; credsAccountId = undefined; }
     makeAgent(cc);
   }
   return null;
@@ -1525,6 +1536,86 @@ const desk = newsDesk({
 const stir = desk.stir;
 // news: the agent ids this system turn passes on.
 const snoozeListenOn = () => VOICE_OK && !!config.voice && !!config.snoozeListen && voiceReady() && !intro;
+// ---------- CLU 2: the online brain (GLM) and the offline one (this computer's model) ----------
+// GLM models not in the model library (GLM-5, GLM-5.2) are accepted as compatible versions: text only, with thinking
+// left to the server (their parameters aren't verified), on either kind of Z.AI key.
+registerRuntimeModels(GLM_CHOICES.filter((c) => !getModelsForProvider(GLM).some((m) => m.id === c.id))
+  .map((c) => ({ id: c.id, name: c.name, provider: GLM, contextWindow: 128_000, maxOutputTokens: 32_768, supportsThinking: false, supportsImages: false, supportsVideo: false, costTier: 'medium', authStorageKeys: ['glm-coding', 'glm'] })));
+function glmModel() { return config.onlineModel || DEFAULT_ONLINE_MODEL; }
+function glmConfigured() { return !!signedIn.get(GLM) && ['glm', 'glm-coding'].some((k) => storedKeys.has(k)); }
+function glmKeyKind() { return storedKeys.has('glm') ? 'Z.AI API key: pay-per-token from your Z.AI balance' : storedKeys.has('glm-coding') ? 'GLM Coding Plan key: uses your plan\'s quota' : null; }
+async function glmCreds() {
+  const c = await credsFor(GLM, glmModel()).catch(() => credsFor(GLM, 'glm-5.3-flash')).catch(() => null);
+  return c ? { key: c.accessToken, endpoint: config.glmEndpoint || c.baseUrl || DEFAULT_GLM_ENDPOINT } : null;
+}
+// The health check: DNS, then GET /models with the key (no model request, no tokens). The key never goes in a log.
+var glmHealthObj; // made on first use (the menu can ask for the status before this part of the file has run)
+function glmHealthOf() {
+  return (glmHealthObj ??= createGlmHealth({
+    probe: async () => { const c = await glmCreds(); return probeGlm({ endpoint: c?.endpoint ?? DEFAULT_GLM_ENDPOINT, key: c?.key }); },
+    log: (k, d) => logLine(k, d),
+    ...(process.env.CLU2_GLM_BACKOFF_MS ? { limits: { okFor: 5 * 60_000, backoff: [Number(process.env.CLU2_GLM_BACKOFF_MS)], probeMs: 5000 } } : {}),
+  }));
+}
+async function keyStamp() { const c = await glmCreds(); return c?.key ? createHash('sha256').update(`${c.key}|${c.endpoint}`).digest('hex').slice(0, 16) : null; }
+/** The model on this computer automatic routing uses: the one they set, else Ollama's, else another local one. */
+function offlinePick() {
+  const ids = getModelsForProvider('local').map((m) => m.id).filter((id) => runnableSpec('local', id));
+  const server = (id) => parseLocalModelId(id)?.endpointId;
+  const pref = parseSpec(config.offlineModel)?.model ?? config.offlineModel;
+  const id = (pref && ids.includes(pref) ? pref : null) ?? ids.find((x) => server(x) === 'ollama') ?? ids.find((x) => server(x) !== FCC.id) ?? ids[0];
+  return id ? { provider: 'local', model: id } : null;
+}
+var brain = null; // the last decision: { use, provider, model, why }
+var brainTimer = null;
+/** While GLM is unusable, checks it again when due, so the status shows it's back (the switch waits for a request). */
+function armBrainTimer() {
+  clearTimeout(brainTimer);
+  if (config.routing !== 'auto' || !glmConfigured() || glmHealthOf().usable()) return;
+  const due = glmHealthOf().dueIn();
+  if (due == null) return;
+  brainTimer = setTimeout(async () => { await glmHealthOf().check({ keyStamp: await keyStamp() }).catch(() => {}); menu(); armBrainTimer(); }, Math.max(1000, due));
+  brainTimer.unref?.();
+}
+/** The brain's status line (statusLabel): ONLINE — GLM-5.3, OFFLINE — Ollama / qwen3, GLM UNAVAILABLE — LOCAL MODE ACTIVE. */
+function brainStatus() {
+  const use = config.provider === GLM ? 'glm' : config.provider === 'local' ? 'local' : brain?.use ?? 'none';
+  const local = parseLocalModelId(config.model ?? '');
+  const name = use === 'local' ? (local?.rawId ?? config.model) : modelName(config.model ?? '');
+  const server = use === 'local' ? (servers().find((x) => x.id === local?.endpointId)?.label ?? local?.endpointId ?? '') : '';
+  return statusLabel({ routing: config.routing, use, modelName: name, server, state: glmConfigured() ? glmHealthOf().record().state : 'nokey' });
+}
+/**
+ * At the start of a request (never in the middle of one), in automatic mode: GLM if it's set up and usable, else the
+ * model on this computer. Returns the line the app says first when the brain changes, or null.
+ */
+async function autoBrain(text, image) {
+  if (config.routing !== 'auto') return null;
+  const configured = glmConfigured();
+  if (configured) await glmHealthOf().check({ keyStamp: await keyStamp() }).catch(() => {});
+  const rec = glmHealthOf().record();
+  const kinds = jobKinds(String(text ?? ''));
+  const d = decide({
+    glm: { configured, usable: configured && glmHealthOf().usable(), state: configured ? rec.state : 'nokey', runnable: (id) => canRunText(GLM, id) },
+    online: glmModel(), offline: offlinePick(), needsVision: !!image || kinds.includes('computer') || kinds.includes('draw'), sees: (id) => seesImages(GLM, id),
+  });
+  brain = d;
+  // GLM usable again: whatever a failed request marked against it is cleared.
+  if (d.use === 'glm') limits.clear(platformOf({ provider: GLM }));
+  armBrainTimer();
+  if (d.use === 'none' || (config.provider === d.provider && config.model === d.model)) { menu(); return null; }
+  const was = config.provider, from = config.model ? modelName(config.model) : null;
+  routeBack();
+  config.provider = d.provider; config.model = d.model; agent = null; saveConfig(); menu();
+  logLine('brain', { use: d.use, model: d.model, why: d.why, glm: configured ? rec.state : 'nokey' });
+  if (!from) return null;
+  const local = parseLocalModelId(d.model)?.rawId ?? modelName(d.model);
+  if (d.use === 'local' && was === GLM) return `${from} isn't available (${WHY[d.why] ?? d.why}), so ${local} on this computer is answering. Nothing is sent to GLM until it's back.`;
+  if (d.use === 'glm' && was !== GLM) return `Online: ${modelName(d.model)} (GLM, Z.AI) is answering${glmKeyKind() ? ` — ${glmKeyKind()}` : ''}.`;
+  if (d.use === 'glm' && d.why === 'vision') return `${modelName(d.model)} is answering this one: it can see the screen.`;
+  return null;
+}
+
 async function prompt(text, image = null, note = '', byVoice = false, news = null, listenAfter = false) {
   // What they said, word for word, for the handoffs below (a heavy model, a background agent). System lines aren't theirs.
   turnWords = news || intro || String(text).startsWith('(') ? '' : String(text);
@@ -1533,6 +1624,8 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
   // Retrying after a usage limit: the unanswered message is dropped from the conversation, and the next model is told.
   const retrying = retryInfo?.text === text ? retryInfo : null, retryCount = retrying?.count ?? 0;
   if (retrying) { retryInfo = retrying; if (session?.messages?.at(-1)?.role === 'user') session.messages.pop(); agent = null; }
+  // CLU 2: automatic routing picks the brain for this request (GLM or this computer's model) before anything else.
+  const brainNote = retrying ? null : await autoBrain(turnWords || String(text), image);
   const handoff = routeForTurn(turnWords || '(system)');
   if (retrying) retryInfo = null;
   const notReady = await readyAgent();
@@ -1557,6 +1650,8 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
   turnVoice = voice;
   if (voice && intro) guideVoices.add(voice.id);
   const spoken = voice && new SpeechText((t) => voice.say(t), speech.localOpts?.());
+  // This request's own record of what its model put on screen, and where (an answer cut off partway is marked).
+  const attempt = { shown: '', reply: null };
   let stalled = false, gaveUp = null, deadlineHit = false, toolStopped = null, deadline = null, watch = null, learnAfter = false, rated = false, learn = null;
   try {
     // Voice: a short first line before a tool ("On it, checking Paris.") is a beat: it's spoken, but not
@@ -1591,11 +1686,14 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     // may not say it): the selected model never changes out of sight.
     const covering = handoff && (handoff.reason === 'unavailable' || handoff.reason === 'limit')
       ? `${handoff.from} ${handoff.reason === 'limit' ? 'is at its usage limit' : "isn't available"}${handoff.because ? ` (${handoff.because})` : ''}, so ${modelName(config.model)} is answering.` : '';
+    // CLU 2: the brain changed for this request (GLM ↔ this computer): the app says so first.
+    if (brainNote) { reply.push(`${brainNote}\n\n`); logLine('fallback_notice', { turn, model: config.model, brain: true, note: brainNote }); }
     if (covering) { reply.push(`${covering}\n\n`); logLine('fallback_notice', { turn, model: config.model, from: handoff.from, reason: handoff.reason }); }
     const use = { t: Date.now(), model: config.model, calls: 0, tools: 0, in: 0, cacheRead: 0, cacheWrite: 0, out: 0 };
     // CLU 2's evidence rule (evidence.mjs): what this request's research tools retrieved, and what the reply claims.
     // Once a research tool has run, the answer is held back (not streamed) until it's checked against what was retrieved.
     const research = { calls: [], args: new Map(), values: [], said: '', holding: false, held: '' };
+    attempt.shown = ''; attempt.reply = reply; // what this request's model has put on screen (an answer cut off partway is marked, not repeated)
     learn = { ok: 0, bad: 0, saved: false }; // for the skill pass: tools that worked, ones that failed
     const soon = frontSoon; frontSoon = null;
     frontNow = await frontWithin(soon && Date.now() - soon.at < 8000 ? soon.p : whereNow());
@@ -1640,6 +1738,9 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
       watch.event(e);
       if (e.type === 'retry') {
         logLine('retry', { turn, reason: e.reason, attempt: e.attempt, ms: e.delayMs });
+        // CLU 2: an answer cut off partway stays on screen, marked, and the retry's text doesn't run on after it.
+        if (attempt.shown.trim()) { reply.push('\n\n(That was cut off; trying again.)\n\n'); attempt.shown = ''; }
+        if (research.holding) research.held = ''; // not shown yet: the retry writes it again
         const over = retries(e);
         if (over) { gaveUp = over; ctl.abort(); throw over; }
         continue;
@@ -1650,7 +1751,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
         if (launched) continue;
         if (hold != null) { hold += t; continue; }
         if (research.holding) { research.held += t; continue; }
-        reply.push(t); if (fresh) { lastReply = ''; fresh = false; } lastReply += t;
+        reply.push(t); attempt.shown += t; if (fresh) { lastReply = ''; fresh = false; } lastReply += t;
       }
       else if (e.type === 'turn_end') {
         doneWriting();
@@ -1744,6 +1845,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     ui({ kind: 'agent', e: stalled ? { type: 'error', message: toolStopped ?? (deadlineHit ? deadlineMessage() : stallMessage()), speech: voice?.id ?? null } : { type: 'done', speech: voice?.id ?? null, ...(listen ? { listen } : {}), ...(rate ? { rate } : {}) } });
     logUsage({ ...use, ms: Date.now() - use.t });
     learnAfter = !config.lite && shouldLearn({ on: config.learnSkills !== false, okTools: learn.ok, errors: learn.bad, aborted: stalled || controller.signal.aborted, system: !turnWords, saved: learn.saved });
+    if (config.provider === GLM && !stalled && !controller.signal.aborted) glmHealthOf().noteSuccess();
     logLine('request_done', { turn, ms: Date.now() - use.t, calls: use.calls, tools: use.tools, in: use.in, cacheRead: use.cacheRead, cacheWrite: use.cacheWrite, out: use.out });
   } catch (err) {
     lastFailed = true;
@@ -1754,7 +1856,9 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     // A usage limit: note when it resets, and carry the request on with the next model that's free. The next model
     // opens its reply by saying so (the handoff note), so they're told in its own voice.
     // CLU 2: local models too (Free Claude Code, Ollama, LM Studio): their backups were never tried before.
-    const lim = stopped || stalled || !(config.hybrid || config.backups) ? null : limitFrom(err);
+    const lim = stopped || stalled || !(config.hybrid || config.backups || config.routing === 'auto') ? null : limitFrom(err);
+    // CLU 2: what a failed GLM request says about GLM (a refused key, a limit, a network failure) is kept for routing.
+    if (lim && config.provider === GLM) { glmHealthOf().noteFailure(lim.kind, lim.until); armBrainTimer(); }
     if (lim) {
       // A model that's gone from the account is skipped on its own; anything else takes its whole platform out for a while
       // (for a local model, only its own server: platformOf).
@@ -1766,6 +1870,8 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
         retryNext = { text, image, note, byVoice, listenAfter, news, info: { text, from: modelName(config.model), untilText: untilWords(lim.until), kind: lim.kind, count: retryCount + 1, fix, tried: [...(retrying?.tried ?? []), modelName(config.model)] } };
       }
     }
+    // CLU 2: the model failed partway through an answer: what it said stays, marked as cut off, before the next one takes over.
+    if (retryNext && attempt.shown.trim()) { try { attempt.reply?.push('\n\n(Cut off: the model stopped answering.)'); attempt.reply?.finish(); } catch { /* nothing more to show */ } }
     if (retryNext) ui({ kind: 'agent', e: { type: 'done' } });
     else if (stopped && quiet) ui({ kind: 'agent', e: { type: 'done' } });
     else {
@@ -2425,7 +2531,8 @@ async function saveDiagnostics() {
 // The right-click menu: the basics. Everything else (memory, model, settings, updates) is in the panel.
 function menu() {
   const current = getModel(config.model);
-  const status = busy ? `${lookName()} is working…` : loggingIn ? `Signing in to ${PROVIDER_LABELS[loggingIn]}…` : current ? `${current.name} · ${PROVIDER_LABELS[config.provider] ?? config.provider}` : 'Not signed in';
+  // CLU 2: in automatic routing the status says which brain answers (ONLINE — GLM-5.3, OFFLINE — Ollama / qwen3 …).
+  const status = busy ? `${lookName()} is working…` : loggingIn ? `Signing in to ${PROVIDER_LABELS[loggingIn]}…` : config.routing === 'auto' ? brainStatus() : current ? `${current.name} · ${PROVIDER_LABELS[config.provider] ?? config.provider} (manual)` : 'Not signed in';
   const items = [
     { id: 'status', label: status, enabled: false },
     { sep: true },
@@ -2523,7 +2630,12 @@ function panelState() {
       mics: mics.list, mic: config.mic ?? '', micAuto: mics.list.find((x) => x.id === mics.auto)?.name ?? '',
       download: NEEDS_MODEL && config.voice && !voiceReady() ? { status: voiceModel.status, pct: voiceModel.total ? Math.floor((voiceModel.done / voiceModel.total) * 100) : 0, size: sizeLabel() } : null,
     } : null,
-    sound: !!config.sound, volume: volumeNow(), actions: !!config.allowActions, skipAllow: !!config.skipAllow, lite: !!config.lite, hybrid: { on: !!config.hybrid, jobs: JOB_KINDS.map((j) => ({ ...j, value: parseSpec(config.heavy?.[j.kind])?.spec ?? '' })), active: routed?.spec ?? '' }, subagents: { on: !!config.subagents, delegate: DELEGATE_MODES.includes(config.delegate) ? config.delegate : 'ask', crew: SUBAGENTS.map((s) => { const c = activeCrew(config.crew, crewSpec, hybridActive() ? config.heavy : null).find((x) => x.id === s.id); return { id: s.id, label: s.label, hint: s.hint, value: parseSpec(config.crew?.[s.id])?.spec ?? '', via: c?.via ?? '', uses: c?.spec.spec ?? '' }; }) }, efforts: Object.fromEntries(SLOTS.map((k) => [k, config.efforts?.[k] ?? ''])), fallbacks: { on: !!config.backups, slots: [0, 1].map((i) => parseSpec(config.fallbacks?.[i])?.spec ?? ''), limited: limits.list().filter((l) => !l.key.includes(':') && (isQuota(l.kind) || l.kind === 'busy')).map((l) => ({ label: PROVIDER_LABELS[l.key] ?? l.key, until: l.until })), unavailable: limits.list().filter((l) => !(isQuota(l.kind) || l.kind === 'busy')).map((l) => ({ label: PROVIDER_LABELS[l.key] ?? modelName(l.key.split(':').slice(1).join(':')) ?? l.key, why: becauseOf(l.kind), until: l.until })), using: routed && /^backup/.test(routed.slot ?? '') ? routed.spec : '' }, notch: notchMode(), notchReal: notchScreen, brief: { on: !!config.morningBrief, todoist: !!config.briefTodoist, canTodoist: HANDS_OK }, focus: HANDS_OK ? { until: focusBlock?.until ?? null, task: focusBlock?.task ?? '', list: distractionList(), custom: !!config.distractions } : null, sync: { dir: config.syncDir || '', at: syncInfo.at, error: syncInfo.error, paused: !!syncInfo.paused }, gameMode: HANDS_OK ? config.gameSidebar !== false : null,
+    sound: !!config.sound, volume: volumeNow(), actions: !!config.allowActions, skipAllow: !!config.skipAllow, lite: !!config.lite,
+    // CLU 2: automatic routing for the Model page: the status, the GLM model and endpoint, the local model, the cost.
+    brain: { auto: config.routing === 'auto', status: brainStatus(), glm: glmConfigured(), keyKind: glmKeyKind(), online: glmModel(),
+      onlineChoices: GLM_CHOICES.map((c) => ({ ...c, usable: canRunText(GLM, c.id) })), endpoint: config.glmEndpoint || null,
+      offline: offlinePick()?.model ?? null, offlineChoices: getModelsForProvider('local').filter((m) => runnableSpec('local', m.id)).map((m) => ({ id: m.id, name: parseLocalModelId(m.id)?.rawId ?? m.id, server: parseLocalModelId(m.id)?.endpointId ?? '' })) },
+    hybrid: { on: !!config.hybrid, jobs: JOB_KINDS.map((j) => ({ ...j, value: parseSpec(config.heavy?.[j.kind])?.spec ?? '' })), active: routed?.spec ?? '' }, subagents: { on: !!config.subagents, delegate: DELEGATE_MODES.includes(config.delegate) ? config.delegate : 'ask', crew: SUBAGENTS.map((s) => { const c = activeCrew(config.crew, crewSpec, hybridActive() ? config.heavy : null).find((x) => x.id === s.id); return { id: s.id, label: s.label, hint: s.hint, value: parseSpec(config.crew?.[s.id])?.spec ?? '', via: c?.via ?? '', uses: c?.spec.spec ?? '' }; }) }, efforts: Object.fromEntries(SLOTS.map((k) => [k, config.efforts?.[k] ?? ''])), fallbacks: { on: !!config.backups, slots: [0, 1].map((i) => parseSpec(config.fallbacks?.[i])?.spec ?? ''), limited: limits.list().filter((l) => !l.key.includes(':') && (isQuota(l.kind) || l.kind === 'busy')).map((l) => ({ label: PROVIDER_LABELS[l.key] ?? l.key, until: l.until })), unavailable: limits.list().filter((l) => !(isQuota(l.kind) || l.kind === 'busy')).map((l) => ({ label: PROVIDER_LABELS[l.key] ?? modelName(l.key.split(':').slice(1).join(':')) ?? l.key, why: becauseOf(l.kind), until: l.until })), using: routed && /^backup/.test(routed.slot ?? '') ? routed.spec : '' }, notch: notchMode(), notchReal: notchScreen, brief: { on: !!config.morningBrief, todoist: !!config.briefTodoist, canTodoist: HANDS_OK }, focus: HANDS_OK ? { until: focusBlock?.until ?? null, task: focusBlock?.task ?? '', list: distractionList(), custom: !!config.distractions } : null, sync: { dir: config.syncDir || '', at: syncInfo.at, error: syncInfo.error, paused: !!syncInfo.paused }, gameMode: HANDS_OK ? config.gameSidebar !== false : null,
     login: login.supported ? { on: login.on } : null,
     update: { available: update.available, installing: update.installing, checking: update.checking, result: update.result, page: update.page, done: update.done },
     intro: !!intro,
@@ -2747,7 +2859,10 @@ async function onMenu(id, via) {
     routeBack(); // the default is being changed: any heavy job's model steps aside
     const [, p, ...rest] = id.split(':');
     if (!canRun(p, rest.join(':'))) return;
-    config.provider = p; config.model = rest.join(':'); config.lastModels = { ...config.lastModels, [p]: config.model }; agent = null; saveConfig(); menu();
+    config.provider = p; config.model = rest.join(':'); config.lastModels = { ...config.lastModels, [p]: config.model }; agent = null;
+    // CLU 2: picking a model is a manual choice: automatic routing stays off until they turn it back on.
+    config.routing = 'manual'; config.manualPick = { provider: p, model: config.model };
+    saveConfig(); menu();
     // A small local model can't do most of what the full Roamies asks of it: Lite mode is suggested (#73).
     const small = p === 'local' && !config.lite && isSmallModel(config.model);
     say(`Switched to ${getModel(config.model)?.name ?? config.model}.${small ? ' It looks like a small model, so Lite mode may suit it better: switch it on on the Model page.' : ''}`, small ? 'concerned' : 'happy');
@@ -2863,6 +2978,19 @@ async function onMenu(id, via) {
   else if (id === 'gamemode' && HANDS_OK) { config.gameSidebar = config.gameSidebar === false; saveConfig(); menu(); gameModeTick().catch(() => {}); }
   else if (/^volume:\d{1,3}$/.test(id)) { config.volume = Math.min(100, Number(id.slice(7))); saveConfig(); ui({ kind: 'volume', v: volumeNow() / 100 }); menu(); }
   else if (id === 'sound') { config.sound = !config.sound; saveConfig(); ui({ kind: 'sound', on: config.sound }); voiceConfig(); menu(); }
+  // CLU 2: automatic routing (GLM online, this computer's model offline) on or off; the GLM and local models it uses.
+  else if (id === 'routing') {
+    config.routing = config.routing === 'auto' ? 'manual' : 'auto';
+    if (config.routing === 'manual' && config.manualPick && runnableSpec(config.manualPick.provider, config.manualPick.model)) { config.provider = config.manualPick.provider; config.model = config.manualPick.model; agent = null; }
+    saveConfig(); armBrainTimer(); menu();
+    say(config.routing === 'auto' ? `Automatic: GLM when it's online and set up, the model on this computer when it isn't.` : `Manual: I'll stay on ${modelName(config.model ?? '')} until you change it.`, 'happy');
+  } else if (id.startsWith('onlinemodel:')) {
+    const m = id.slice(12);
+    if (GLM_CHOICES.some((c) => c.id === m) || getModelsForProvider(GLM).some((x) => x.id === m)) { config.onlineModel = m; saveConfig(); menu(); }
+  } else if (id.startsWith('offlinemodel:')) {
+    const m = id.slice(13);
+    if (!m || runnableSpec('local', m)) { config.offlineModel = m; saveConfig(); menu(); }
+  }
   else if (id === 'lite') {
     config.lite = !config.lite; saveConfig(); agentStale = true; menu();
     say(config.lite ? 'Lite mode on. I\'ll stick to talking, your list, opening things and web search.' : 'Lite mode off. Everything\'s back on.', 'happy');

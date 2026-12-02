@@ -647,9 +647,31 @@
     const head = el('div', { className: 'mhead' }, tabRow('Model', 'model-panel', tabs, t, (id) => { ui.tabs.model = id; }));
     if (t === 'accounts') return [head, tabPanel('model-panel', t, el('div', { className: 'group paged' }, el('div', { className: 'ghead' }, el('p', { textContent: 'Sign in to use their models.' })), box)), foot(null, nav)];
     return [head, tabPanel('model-panel', t, ...(t === 'hybrid' ? [hybrid] : t === 'crew' ? [crew] : t === 'backups' ? [backups] : [group(null, 'Which AI answers you.', null,
+      ...brainRows(),
       select ?? el('p', { className: 'empty', textContent: 'Sign in on the Accounts tab first.' }),
       effortRow('default', model, true),
       toggle('Lite mode', 'For small or local models. Fewer features.', state.lite, () => act('lite'), 'lite'))]))];
+  }
+  // CLU 2: automatic routing: GLM (Z.AI) online when it's set up and usable, the model on this computer otherwise. The
+  // status line says which answers; the two selects pick them. Picking a model below switches routing to manual.
+  function brainRows() {
+    const b = state.brain;
+    if (!b) return [];
+    const opt = (value, text, sel, dis = false) => el('option', { value, textContent: text, selected: !!sel, disabled: dis });
+    return [
+      toggle('Automatic', 'GLM when it’s online and set up; the model on this computer when it isn’t.', b.auto, () => act('routing'), 'routing'),
+      el('p', { className: 'wrap', 'data-k': 'brain-status', textContent: b.status }),
+      b.auto ? el('span', { className: 'px field select' },
+        el('select', { 'aria-label': 'Online model (GLM)', 'data-k': 'onlinemodel', on: { change: (e) => act(`onlinemodel:${e.target.value}`) } },
+          ...b.onlineChoices.map((c) => opt(c.id, `${c.name}${c.usable ? '' : ' (needs another kind of key)'}`, c.id === b.online)))) : null,
+      b.auto ? el('span', { className: 'px field select' },
+        el('select', { 'aria-label': 'Offline model (this computer)', 'data-k': 'offlinemodel', on: { change: (e) => act(`offlinemodel:${e.target.value}`) } },
+          b.offlineChoices.length ? null : opt('', 'No model on this computer yet', true, true),
+          ...b.offlineChoices.map((c) => opt(c.id, `${c.name} (${c.server})`, c.id === b.offline)))) : null,
+      b.auto ? el('p', { className: 'wrap', textContent: b.glm
+        ? `GLM is not free: ${b.keyKind}. ${b.endpoint ? `Endpoint: ${b.endpoint}.` : ''} Nothing goes to GLM while the model on this computer is answering.`
+        : 'No GLM key yet: add a Z.AI key on the Accounts tab to use GLM online. Until then the model on this computer answers.' }) : null,
+    ].filter(Boolean);
   }
   // Hybrid models: a fast default for chatting, and the jobs that switch to a model picked here, then back. Shown once
   // an account is signed in. Each job's value is '' (the default model) or 'provider:modelId'.

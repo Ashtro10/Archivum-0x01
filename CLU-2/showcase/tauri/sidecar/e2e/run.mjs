@@ -31,6 +31,8 @@ const data = mkdtempSync(path.join(os.tmpdir(), 'clu2-e2e-'));
 writeFileSync(path.join(data, 'sidekick.json'), JSON.stringify({
   onboarded: true, setupVersion: 2, voice: false, sound: false, learnSkills: false, recentActivity: true,
   allowActions: true, skipAllow: true, provider: 'local', model: PRIMARY,
+  // Which brain: the tests pick their models (manual), except the GLM routing tests (E2E_ROUTING=auto).
+  routing: process.env.E2E_ROUTING || 'manual', ...(process.env.E2E_GLM_ENDPOINT ? { glmEndpoint: process.env.E2E_GLM_ENDPOINT } : {}),
   // E2E_LITE=1: the app's own Lite mode (the setting on the Model page), for comparison only.
   lite: process.env.E2E_LITE === '1',
   ...(process.env.E2E_DEADLINE_MIN ? { requestDeadlineMinutes: Number(process.env.E2E_DEADLINE_MIN) } : {}),
@@ -457,13 +459,54 @@ const guardTests = {
     check: (r) => ({ toolErrors: toolErrors(r), refusedUnread: toolErrors(r).some((e) => /first with read_file/.test(e ?? '')), fileUnchanged: readOr(CALC) === CALC_TEXT, reply: r.reply }) },
 };
 const r0 = (r) => new Date(Date.now() - r.ms - 5000).toISOString();
-Object.assign(TESTS, fileTests, watchTests, slotTests, guardTests);
+// ---------- Automatic routing: GLM online, the model on this computer offline (G1–G11). ----------
+// A stand-in GLM (e2e/mocks/glm_mock.py, E2E_GLM_URL) is switched between working, unreachable, rate-limited, out of
+// quota and refusing the key; a second stand-in is the model on this computer. One conversation throughout, so what
+// was said carries across switches. Counts of the requests GLM received show duplicates and retry loops.
+const GLM_URL = process.env.E2E_GLM_URL;
+const glmMode = (mode) => fetch(`${GLM_URL}/control`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ mode }) });
+const glmStats = () => fetch(`${GLM_URL}/stats`).then((r) => r.json());
+let glmBefore = null;
+const glmSetup = (mode, waitMs = 0, also = async () => {}) => async () => { await glmMode(mode); await also(); if (waitMs) await sleep(waitMs); glmBefore = await glmStats(); };
+const OFFLINE = process.env.E2E_OFFLINE_MODEL;
+const brainCheck = async (r, extra = {}) => {
+  const after = await glmStats(), logs = logLines(r0(r));
+  const kinds = ['brain', 'glm_health', 'fallback_notice', 'limit', 'retry'];
+  return { answeredBy: r.models.at(-1) ?? null, models: r.models, reply: r.reply.slice(0, 2000), glmChatRequests: after.chat - (glmBefore?.chat ?? 0), glmModelsChecks: after.models - (glmBefore?.models ?? 0),
+    reasoningShown: r.thinkingTextShown.length > 0 || /Private GLM reasoning/.test(r.reply), reasoningSaved: /Private GLM reasoning/.test(r.savedSession), errors: r.errors,
+    events: logs.filter((l) => kinds.includes(l.kind)).map((l) => ({ kind: l.kind, ...l.data })), tools: r.tools.map((t) => t.name), ...extra };
+};
+const glmTests = {
+  G1: { q: 'Hello there.', before: glmSetup('ok'), check: (r) => brainCheck(r) },
+  G2: { keep: true, q: 'My name is Zed. Please remember it.', before: glmSetup('ok'), check: (r) => brainCheck(r) },
+  // GLM goes away mid-conversation: this request fails on GLM, is answered by the local model (which has the history).
+  G3: { keep: true, q: 'What is my name?', before: glmSetup('dead'), check: (r) => brainCheck(r, { remembersName: /Your name is Zed/.test(r.reply) }) },
+  // Still unreachable: straight to the local model, no new request to GLM.
+  G4: { keep: true, q: 'Hello again.', before: glmSetup('dead', 3000), check: (r) => brainCheck(r) },
+  G5: { keep: true, q: 'Is GLM back yet?', before: glmSetup('limit', 3000), check: (r) => brainCheck(r) },
+  G6: { keep: true, q: 'And now?', before: glmSetup('quota', 3000), check: (r) => brainCheck(r) },
+  // Back: checked (GET /models), then GLM answers again, saying so; the name is still known.
+  G7: { keep: true, q: 'What is my name, now that you are back?', before: glmSetup('ok', 3000), check: (r) => brainCheck(r, { remembersName: /Your name is Zed/.test(r.reply) }) },
+  // The key is refused by a real request: answered locally, and GLM isn't tried again until the key changes.
+  G8: { keep: true, q: 'Tell me something.', before: glmSetup('auth'), check: (r) => brainCheck(r) },
+  G9: { keep: true, q: 'Tell me something else.', before: glmSetup('ok', 3000), check: (r) => brainCheck(r) },
+  // A new key: checked, and GLM is used again; a tool call through GLM.
+  G10: { keep: true, q: '[tool] Find calc.js for me.', before: glmSetup('ok', 0, async () => { send({ type: 'panel_key', provider: 'glm', kind: 'glm', key: 'test-key-2' }); await sleep(1500); }), check: (r) => brainCheck(r) },
+  // Manual override: they pick the local model; GLM works but isn't used, and the choice is kept. Then automatic again.
+  G11: { keep: true, q: '[tool] Find calc.js again.', before: glmSetup('ok', 0, async () => { send({ type: 'menu', id: `model:local:${OFFLINE}` }); await sleep(1000); }), check: (r) => brainCheck(r) },
+  G12: { keep: true, q: 'Hello once more.', before: glmSetup('ok', 0, async () => { send({ type: 'menu', id: 'routing' }); await sleep(1000); }), check: (r) => brainCheck(r) },
+  // GLM drops the connection partway through an answer: what it had said isn't silently lost; the request finishes once.
+  G13: { keep: true, q: 'Tell me a short story.', before: glmSetup('partial'), check: (r) => brainCheck(r, { partialKept: /The first half of an answer from GLM/.test(r.reply) }) },
+};
+Object.assign(TESTS, fileTests, watchTests, slotTests, guardTests, glmTests);
 
 const results = { started: new Date().toISOString(), primary: PRIMARY, backup: BACKUP ?? null, tests: [] };
 const save = () => writeFileSync(OUT, JSON.stringify(results, null, 2));
 try {
   send({ type: 'ui_ready' });
   results.fccConnected = process.env.E2E_NO_FCC === '1' ? null : await waitForLog('fcc', (d) => d?.kind === 'connected', 120_000);
+  // A GLM key for the routing tests (a stand-in's: E2E_GLM_ENDPOINT points GLM at it).
+  if (process.env.E2E_GLM_KEY) { send({ type: 'panel_key', provider: 'glm', kind: 'glm', key: process.env.E2E_GLM_KEY }); await sleep(1500); }
   // The backup's server is connected the way the Model page's Connect does it.
   for (const id of new Set([PRIMARY, BACKUP].map((m) => m?.split('/')[1]).filter((x) => x && x !== 'fcc'))) send({ type: 'menu', id: `local:connect:${id}` });
   await sleep(8000);
@@ -479,7 +522,7 @@ try {
     await t.after?.();
     // What the during hook recorded on the live test object is copied onto the result.
     for (const k of ['paused', 'pingProbe', 'duringError']) if (live?.[k] !== undefined) r[k] = live[k];
-    r.checks = t.check(r);
+    r.checks = await t.check(r);
     console.error(`[e2e] ${name} done in ${Math.round(r.ms / 1000)} s: ${JSON.stringify(r.checks).slice(0, 300)}`);
     results.tests.push(r); save();
   }

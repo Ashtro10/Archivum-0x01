@@ -19,7 +19,15 @@ Results are kept apart by how they were obtained:
 - **Live web tests**: the research pipeline against the live web, no model.
 - **Untested**: not run at all.
 
-## Latest Windows installer (`4060191`, run [46820625855](https://github.com/Ashtro10/Archivum-0x01/actions/runs/46820625855))
+## Latest Windows installer (`3e1f2aa`, run [46849115307](https://github.com/Ashtro10/Archivum-0x01/actions/runs/46849115307))
+
+`CLU-2-Setup.exe`, 89.6 MB, artifact **CLU-2-Setup** (until 2027-03-02). SHA-256:
+`13302c01a9f9b023d0b09fef88eed6ce31a7c5efbd89aa39058a059cef2a09d1`. All 31 smoke checks, the sidecar suite and 16 Rust
+tests passed. Adds, from a real laptop's diagnostics: a model loaded with too little context (LM Studio's 8,192;
+CLU 2 needs 32,768) now says "Over the model's context: new chat, or load it with 32k+." where Free Claude Code's
+wording gave E20; and automatic routing's offline model, when none is set, is the local model in use or last used.
+
+## Previous Windows installer (`4060191`, run [46820625855](https://github.com/Ashtro10/Archivum-0x01/actions/runs/46820625855))
 
 `CLU-2-Setup.exe`, 89.5 MB, artifact **CLU-2-Setup** (until 2027-03-02). It includes GLM/Ollama routing, the agent
 reliability fixes and every fix since.

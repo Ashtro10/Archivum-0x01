@@ -19,6 +19,80 @@ Results are kept apart by how they were obtained:
 - **Live web tests**: the research pipeline against the live web, no model.
 - **Untested**: not run at all.
 
+## Correctness hardening, creator identity, avatar (commits `c49a405`, `a34120d`; not yet pushed)
+
+**Status:** committed locally, not pushed. CI (live web, real model, Windows installer) runs only after a push, so
+every result in this section is **mocked or local** until then.
+
+### Creator identity: Ashtro
+
+| Removed or replaced | Where |
+|---|---|
+| The old creator by-line | `panel/index.html` → **By Ashtro** |
+| About page "Made by" card | the old creator's drawn figure (a sprite in `roamies/people.js`, deleted), their social and course links, and "Based on Roamies" → **Ashtro, Creator of CLU 2**, with Ashtro's avatar and a link to this repository |
+| What the model is told about the app | "based on Roamies by <old creator>" (`sidekick.mjs`, `lite.mjs`) and the same in `about.mjs` → "made by Ashtro" |
+| Installer and package metadata | `tauri.conf.json` copyright → "CLU 2 by Ashtro. AGPL-3.0-only."; repository and homepage in `Cargo.toml` and `sidecar/package.json` → Ashtro10/Archivum-0x01 |
+| Updates | The update feed and the "download it from" link pointed at the Roamies releases. Update checks are now off in the sidecar too (the Rust side already was), and the links point at this repository. |
+| Onboarding | Fish Audio referral link (`?fpr=…`, labelled "affiliate link") → plain fish.audio link |
+| Docs | README rewritten for CLU 2 (the original app's README, badges, courses, website and star history removed); SECURITY, CONTRIBUTING, issue template → this repository; PRIVACY contact email removed (issues on this repository instead); HARNESS-ASSESSMENT and CHANGES reworded |
+| Sample user | The old creator's first name in test fixtures and the onboarding preview's canned chat → "Ashtro" (as you chose) |
+
+**Kept on purpose** (`test/creator.test.mjs` allows exactly these):
+
+- `LICENSE`: the AGPL-3.0 text.
+- `UPSTREAM.md`: now a short provenance and licence notice. The AGPL requires a modified version to say what it was modified from, so this file names the source repository, commit and licence (no personal credit).
+- `THIRD_PARTY_NOTICES.md`: the agent library's licence entry.
+- The `@kenkaiiii/*` npm package names. These are code dependencies, and renaming them would break the app.
+- The keychain service id `com.kenkai.roamies`. It's never shown, and renaming it would make saved keys unreadable (as you chose).
+
+Third-party credits inside the downloaded Python runtime aren't project files and aren't scanned.
+
+**Regression test:** `test/creator.test.mjs`
+- Scans all 263 git-tracked text files for the old name, handle, sites, social accounts, email, referral code and repository.
+- Checks the creator config, the by-line, the About card code, the prompts, the installer copyright and the updater endpoints.
+- Verified to fail when the old by-line is put back.
+
+### Avatar
+
+| | |
+|---|---|
+| The picture | `showcase/panel/assets/ashtro-avatar.png`: the exact file supplied (1332 × 1332 PNG, opaque background; SHA-256 `053957089332f3d2532f60f6405da5b22ae977b28b884a8d70c4545159e466c8`) |
+| One reference | `showcase/panel/creator.js`: `CREATOR = { name, role, avatar, avatarAlt, sizes: { card: 74, small: 24 }, source }`. To change the avatar, replace that one file or path. |
+| Where it shows | The About page's "Made by" card (74 px) and the README. The 24 px size is ready for any small place that needs it. The companion's own looks (pixel figures) are separate and unchanged. |
+| Display | Drawn sharp (`image-rendering: pixelated`), `object-fit: contain`, so proportions are kept. A transparent picture would stay transparent. |
+| Placeholder | If the file is missing or won't load, a tile with the initial "A" shows instead. |
+| Checked | Rendered in Chromium with the panel's CSS: the image loads at 1332 px natural size and shows at 74 px, pixelated. The placeholder also renders. |
+
+### Correctness
+
+Each fix is tested against the reply a real model actually gave in CI (`test/factcheck2.test.mjs`).
+
+| Problem (from the last report) | Fix | Test (mocked) |
+|---|---|---|
+| "Jaghatai Khan is not a Primarch" was shown | Role claims are checked as statements. When a sentence gives a name a role the question is about ("is (not) the/a … Primarch"), that claim is checked against one source sentence, or one table row together with its header. A negative claim needs a source that says it, and is refused when the sources give the name that role. | Pass: refused as "Contradicted by the pages read" |
+| Unsupported statements about names that are in the sources | A role the sources never give a name ("Logan Grimnar is the current Primarch") is unsupported. | Pass: refused; "Logan Grimnar is the Chapter Master" is shown |
+| II and XI not reported as redacted | Entries the sources mark `RECORDS REDACTED`, redacted, expunged or unknown are found. If a list answer doesn't say so, CLU adds a line naming them and saying their identities aren't known. Names made up for those slots are list rows no source mentions, so they are removed (now also for rows with a single name). | Pass |
+| Repeated rows padding a list to 20 | Repeats are removed (the first occurrence stays), and CLU says which. | Pass, using the real CI reply that repeated Rogal Dorn and Ferrus Manus |
+| A list question ended in "Something went wrong (E20)" | Cause: the model called `draw` (a photo card) with `type: "photo"` instead of `kind: "photo"`, three times; the agent library stopped the request, and the error wasn't in the table. Now `draw` accepts `type` as the kind. If a tool is misused three times anyway, the line reads "The model kept misusing the draw tool (E20). Ask again." Every reply-area code (E21–E2F) is taken, so this keeps E20 and doesn't add a code; the raw error still goes to the log and Copy details. | Pass: the exact CI arguments now parse; unknown kinds are still refused |
+
+**What was deliberately not done:** none of these fixes uses a hard-coded answer or a new instruction in the system prompt, and no check was loosened.
+
+### Tests
+
+| Test | Kind | Result |
+|---|---|---|
+| Full sidecar suite (`npm test`, 119 files including `creator`, `factcheck`, `factcheck2`, `evidence`, `research`) | mocked / local | **Pass**, run twice. One run had a failure in `edittools.test.mjs`: a concurrency test waited past its 10 s file-lock limit under load. This is pre-existing code this round didn't touch; it also appeared once earlier and passed on rerun. |
+| Avatar rendering in Chromium | local | Pass |
+| Live web (research probe: Space Wolves, Jaghatai Khan, twenty Primarchs, redacted entries) | live web | **Not run:** needs a push |
+| Real model, Lite and Full (W1–W3, with new checks for repeated names, saying II/XI are redacted, and denying Khan is a Primarch) | real model (`qwen3-vl:4b`, CI CPU) | **Not run:** needs a push |
+| Windows installer build and installed-app smoke checks | CI | **Not run:** needs a push |
+| Qwen 3.5 9B (your model) | — | Not tested anywhere |
+
+### Still open
+
+- **The role check only covers simple statements.** It handles "X is/was (not) [a/the …] ROLE", where ROLE is a word from the question. Other phrasings, such as "X, who never led…" or "X belongs to…", aren't checked as roles; they still get the name-pairing check.
+- **The `edittools` lock-timeout flake**, described above.
+
 ## Fact correctness: the Primarch failures (commits `4fe0f9e` → `3ba9c2a`)
 
 **The failures on your machine** (Qwen 3.5 9B through LM Studio):

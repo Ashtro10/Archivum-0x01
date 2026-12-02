@@ -99,7 +99,7 @@ const refused = async () => { const e = new TypeError('fetch failed'); e.cause =
 // 5. The app: the brain is picked at the start of a request; failures and successes feed GLM's health; manual picks stick.
 {
   const { readFileSync } = await import('node:fs');
-  const side = readFileSync(new URL('../sidekick.mjs', import.meta.url), 'utf8');
+  const side = readFileSync(new URL('../sidekick.mjs', import.meta.url), 'utf8').replace(/\r\n/g, '\n'); // Windows checkouts use CRLF
   assert.match(side, /const brainNote = retrying \? null : await autoBrain\(turnWords \|\| String\(text\), image\);\n  const handoff = routeForTurn/);
   assert.match(side, /if \(lim && config\.provider === GLM\) \{ glmHealthOf\(\)\.noteFailure\(lim\.kind, lim\.until\); armBrainTimer\(\); \}/);
   assert.match(side, /config\.routing = 'manual'; config\.manualPick = \{ provider: p, model: config\.model \};/);

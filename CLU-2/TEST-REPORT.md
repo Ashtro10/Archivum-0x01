@@ -74,7 +74,16 @@ Across every run, the model never gave Lion El'Jonson or Jaghatai Khan for the S
 - **Your LM Studio context is too small.** At 8,192 tokens, CLU's request alone overflows it before any research (the E20/E25 in your log). Load the model with 32k or more.
 - **Speed is unmeasured.** CI's CPU took 2–22 minutes per answer, which says nothing about your machine.
 
-## Latest Windows installer (`3e1f2aa`, run [46849115307](https://github.com/Ashtro10/Archivum-0x01/actions/runs/46849115307))
+## Latest Windows installer (`3ba9c2a`, run [46906794142](https://github.com/Ashtro10/Archivum-0x01/actions/runs/46906794142))
+
+Includes the fact-correctness round above. Built by `clu2-windows.yml`: the sidecar tests and the installed-app smoke checks passed.
+
+| | |
+|---|---|
+| Download | the `CLU-2-Setup` artifact on that run (signed-in GitHub account needed) |
+| `CLU-2-Setup.exe` SHA-256 | `396c4cab0aa30646825dd35a7b4b3e57c034767a7d40fcb5f7b6090af3e68d77` (89.6 MB) |
+
+## Previous Windows installer (`3e1f2aa`, run [46849115307](https://github.com/Ashtro10/Archivum-0x01/actions/runs/46849115307))
 
 `CLU-2-Setup.exe`, 89.6 MB, artifact **CLU-2-Setup** (until 2027-03-02). SHA-256:
 `13302c01a9f9b023d0b09fef88eed6ce31a7c5efbd89aa39058a059cef2a09d1`. All 31 smoke checks, the sidecar suite and 16 Rust

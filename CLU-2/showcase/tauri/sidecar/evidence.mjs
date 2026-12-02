@@ -3,6 +3,7 @@
 //   - a cited site must be one whose page was read (web_search's excerpts) or fetched (web_fetch) successfully;
 //   - a number must appear in the retrieved text (search snippets included: the engine did return that text);
 //   - when nothing was retrieved, the answer's figures and sources are unverified, and the app says so.
+//   - a reply that names sources without any research in its turn: every source and figure in it is unverified.
 // The model can't be made to obey this (a small one ignores "don't fill in numbers"), so the app checks the reply
 // itself and adds a line, in its own voice, naming what isn't backed by a source. Pure functions; no network.
 
@@ -73,15 +74,17 @@ export function citedSites(text) {
 /**
  * The check for one turn. `reply`: the text shown; `values`: numbers it plotted (graphs); `question`: what was asked
  * (figures from the question itself aren't claims); `calls`: the turn's research tool calls.
- * Returns null when the turn did no research; otherwise { read, unsupportedNumbers, unreadCitations, nothingRead }.
+ * Returns null when the turn did no research and cites no source; otherwise
+ * { read, figures, unsupportedNumbers, unreadCitations, nothingRead, researched }.
  */
 export function checkEvidence({ reply = '', values = [], question = '', calls = [] }) {
-  if (!(calls ?? []).some((c) => isResearchTool(c?.name))) return null;
+  const researched = (calls ?? []).some((c) => isResearchTool(c?.name));
+  if (!researched && !citedSites(reply).length) return null;
   const got = retrieved(calls), ev = plainNumber(got.text), asked = new Set(figuresIn(question));
   const figures = [...new Set([...figuresIn(reply), ...values.flatMap((v) => figuresIn(String(v)))])].filter((n) => !asked.has(n));
   const unsupportedNumbers = figures.filter((n) => !new RegExp(`(^|[^\\d.])${n.replace('.', '\\.')}(?![\\d])`).test(ev));
   const unreadCitations = citedSites(reply).filter((s) => !got.read.some((r) => sameSite(r, s)));
-  return { read: got.read, figures, unsupportedNumbers, unreadCitations, nothingRead: got.read.length === 0 && !got.text };
+  return { read: got.read, figures, unsupportedNumbers, unreadCitations, nothingRead: got.read.length === 0 && !got.text, researched };
 }
 
 const list = (xs) => xs.slice(0, 8).join(', ') + (xs.length > 8 ? ` and ${xs.length - 8} more` : '');
@@ -89,6 +92,7 @@ const list = (xs) => xs.slice(0, 8).join(', ') + (xs.length > 8 ? ` and ${xs.len
 export function evidenceNote(r) {
   if (!r) return '';
   const parts = [];
+  if (!r.researched) return `Note from CLU 2: no page was read for this answer, so the sources it names (${list(r.unreadCitations)}) weren't checked and its figures are unverified.`;
   if (r.nothingRead && (r.figures.length || r.unreadCitations.length)) return 'Note from CLU 2: no page could be read for this answer, so its figures and sources are unverified.';
   if (r.unsupportedNumbers.length) parts.push(`not found in any page read: ${list(r.unsupportedNumbers)}`);
   if (r.unreadCitations.length) parts.push(`cited but never retrieved: ${list(r.unreadCitations)}`);

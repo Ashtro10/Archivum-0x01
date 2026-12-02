@@ -76,7 +76,15 @@ https://en.wikipedia.org/wiki/Mount_Everest
   assert.equal(evidenceNote(checkEvidence({ reply: "I couldn't find reliable figures.", calls })), '', 'an honest "couldn\'t find" needs no note');
 }
 
-// No research in the turn: not checked (a calculation, a chat).
+// No research, but sources named anyway (CI run 46782011055, test B in Full mode): flagged as never retrieved.
+{
+  const reply = '**8848.86 metres** — the most recent official measurement from the survey conducted by Nepal and the Chinese Survey Department in 2020.\n\nSources: [Nepal Government Official Website](https://www.nepal.gov.np) | [National Geographic](https://www.nationalgeographic.org)';
+  const r = checkEvidence({ reply, question: 'What is the height of Mount Everest in metres?', calls: [] });
+  assert.equal(r.researched, false);
+  assert.deepEqual(r.unreadCitations, ['nepal.gov.np', 'nationalgeographic.org']);
+  assert.equal(evidenceNote(r), "Note from CLU 2: no page was read for this answer, so the sources it names (nepal.gov.np, nationalgeographic.org) weren't checked and its figures are unverified.");
+}
+// No research in the turn and no source named: not checked (a calculation, a chat).
 assert.equal(checkEvidence({ reply: '17 × 3 = 51, and 8848', calls: [{ name: 'read_file', result: 'x' }] }), null);
 assert.equal(evidenceNote(null), '');
 

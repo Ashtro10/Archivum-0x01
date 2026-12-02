@@ -1732,7 +1732,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     const use = { t: Date.now(), model: config.model, calls: 0, tools: 0, in: 0, cacheRead: 0, cacheWrite: 0, out: 0 };
     // CLU 2's evidence rule (evidence.mjs): what this request's research tools retrieved, and what the reply claims.
     // Once a research tool has run, the answer is held back (not streamed) until it's checked against what was retrieved.
-    const research = { calls: [], args: new Map(), values: [], said: '', holding: false, held: '' };
+    const research = { calls: [], args: new Map(), values: [], said: '', holding: false, held: '', turnText: '', lastTurn: '', newTurn: false };
     attempt.shown = ''; attempt.reply = reply; // what this request's model has put on screen (an answer cut off partway is marked, not repeated)
     learn = { ok: 0, bad: 0, saved: false }; // for the skill pass: tools that worked, ones that failed
     const soon = frontSoon; frontSoon = null;
@@ -1794,7 +1794,13 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
         const t = echo.push(e.text);
         if (launched) continue;
         if (hold != null) { hold += t; continue; }
-        if (research.holding) { research.held += t; continue; }
+        if (research.holding) {
+          research.held += t;
+          // The answer is the model's last turn: after each search a small model writes its whole answer again.
+          if (research.newTurn) { research.turnText = ''; research.newTurn = false; }
+          research.turnText += t;
+          continue;
+        }
         reply.push(t); attempt.shown += t; if (fresh) { lastReply = ''; fresh = false; } lastReply += t;
       }
       else if (e.type === 'turn_end') {
@@ -1803,6 +1809,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
         fresh = true;
         { const t = echo.flush(); if (!launched) { if (research.holding) research.held += t; else { reply.push(t); lastReply += t; } } }
         if (research.holding && research.held.trim() && !/\n\s*$/.test(research.held)) research.held += '\n\n';
+        if (research.holding) { if (research.turnText.trim()) research.lastTurn = research.turnText; research.newTurn = true; }
         reply.endTurn();
         spoken?.flush();
         releaseBeat(false);
@@ -1859,7 +1866,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     // figures and cited sites. If it isn't supported, the app gives an insufficient-evidence result instead of it.
     // Without research, a reply that names sources gets a note that they weren't checked.
     {
-      let answer = research.holding ? research.held.trim() : research.said;
+      let answer = research.holding ? (research.lastTurn.trim() || research.turnText.trim() || research.held.trim()) : research.said;
       // A lookup's answer is checked against its own question (for "that's wrong", the question it corrects).
       let ev = checkEvidence({ reply: answer, values: research.values, question: research.plan?.question ?? text, calls: research.calls });
       // Rows of a list that name something no page read mentions are taken out (and said so), and the rest is checked

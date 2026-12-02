@@ -169,7 +169,7 @@ Sources: [Warhammer Guild](https://warhammerguild.com/lore/all-primarchs/) and [
 // The chat holds a research answer until it's checked, and shows the insufficient-evidence result when it fails.
 {
   const side = readFileSync(new URL('../sidekick.mjs', import.meta.url), 'utf8');
-  assert.match(side, /if \(research\.holding\) \{ research\.held \+= t; continue; \}/);
+  assert.match(side, /if \(research\.holding\) \{\n\s+research\.held \+= t;[^]*?continue;\n\s+\}/, 'held, not streamed');
   assert.match(side, /const fails = research\.holding && !!answer && !unchecked && insufficient\(ev\);/);
   assert.match(side, /research\.holding \? \(fails \? insufficientText\(ev\) : `\$\{answer\}/);
 }

@@ -54,6 +54,8 @@ const verdict = (reply, question, result = TABLE) => { const ev = checkEvidence(
   // denying the subject still has its other names checked.
   assert.ok(!shown('The Primarch of the Space Wolves is Leman Russ. Jaghatai Khan is associated with the Death Guard — not the Space Wolves.'), 'Jaghatai Khan — Death Guard: refused');
   assert.ok(shown('The Primarch of the Space Wolves is Leman Russ. Jaghatai Khan led the White Scars, not the Space Wolves.'), 'Jaghatai Khan — White Scars: shown');
+  // From the final Full-mode run: "…the Primarch of the **White Scars** Legion, not the Space Wolves" ("Legion" isn't the subject).
+  assert.ok(shown("The Primarch of the Space Wolves is **Leman Russ**. Jaghatai Khan, however, is the Primarch of the **White Scars** Legion, not the Space Wolves."), 'a right rebuttal with "Legion" in it');
   ok('sources, background and names said to be wrong are not claims; a wrong answer still fails beside them');
 }
 
@@ -182,6 +184,7 @@ ${order.map(([n, p, l]) => `<tr>${cell(n)}${cell(p)}${cell(l)}</tr>`).join('\n')
   assert.match(side, /const factNote = plan \? await researchFirst\(plan, research, controller\.signal, turn\) : '';/);
   assert.match(side, /question: research\.plan\?\.question \?\? text, calls: research\.calls/);
   assert.match(side, /research\.holding = true; research\.plan = plan;/, 'a lookup\'s answer is held until checked');
+  assert.match(side, /let answer = research\.holding \? \(research\.lastTurn\.trim\(\) \|\| research\.turnText\.trim\(\) \|\| research\.held\.trim\(\)\)/, 'a held answer is the last turn\'s, not every turn\'s');
   const tools = readFileSync(new URL('../tools.mjs', import.meta.url), 'utf8');
   assert.match(tools, /none of its text was read\. To read a page, use web_fetch\./, 'open says it read nothing');
   ok('wired: research first, held, checked against the question it answers');

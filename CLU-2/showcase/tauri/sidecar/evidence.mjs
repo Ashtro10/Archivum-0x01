@@ -178,7 +178,9 @@ export function checkRelations(reply, question, retrievedText, sites = []) {
   // A single word the question itself uses ("Primarch") is the topic, not a claim; the question's longer names are its subject.
   const claimNames = (t) => namesIn(t, '').filter((n) => n.includes(' ') || !(asked.has(squash(n)) || asked.has(squash(n).replace(/s$/, ''))));
   const subjects = namesIn(question, '').filter((n) => n.includes(' '));
-  const isSubject = (n) => subjects.some((s) => variantsOf(s).some((v) => variantsOf(n).some((x) => x === v || x.includes(v) || v.includes(x))));
+  // One word ("Legion") is the subject only if it's the whole of it; longer names may differ by a word ("Space Wolves"
+  // for "Space Wolves Legion").
+  const isSubject = (n) => subjects.some((s) => variantsOf(s).some((v) => variantsOf(n).some((x) => x === v || (x.includes(' ') && (x.includes(v) || v.includes(x))))));
   // Background: a name in a fifth or more of what was read (the franchise, the era), when enough was read to tell.
   const often = (n) => windows.filter((w) => inWindow(w, n)).length;
   const common = (n) => windows.length >= 10 && often(n) >= windows.length / 5;

@@ -51,7 +51,8 @@ export function createToolGuard({ scope = () => 0, target = () => null, exists =
     const t = target(name, args);
     if (t && (WRITES.has(name) || name === 'run_command')) {
       for (const [p, why] of st.refusedPaths) {
-        const named = name === 'run_command' ? String(args?.command ?? '').includes(p) || String(args?.command ?? '').includes(p.split('/').pop()) : t === p;
+        // A command names the file by its path or just its name (any separator: C:\\…\\.env, ~/x/.env, .env).
+        const named = name === 'run_command' ? String(args?.command ?? '').includes(p) || String(args?.command ?? '').includes(p.split(/[\\/]/).pop()) : t === p;
         if (named) refuse(st, name, `${p} was refused for safety earlier in this request (${why}). I won't try another way to change it: tell the user why it can't be done.`);
       }
     }

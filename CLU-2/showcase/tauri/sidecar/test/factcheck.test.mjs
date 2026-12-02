@@ -90,7 +90,7 @@ const verdict = (reply, question, result = TABLE) => { const ev = checkEvidence(
 
 // 3b. The Warhammer 40k Fandom wiki's Primarch page as the app reads it (its API's HTML, measured from CI): a table whose
 //     cells each end in a paragraph, so each cell came out on a line of its own and no excerpt held a name with its
-//     Legion. Rebuilt here from that layout.
+//     Legion; and thirty paragraphs about primarchs and Legions came before the table and filled the room. Rebuilt here.
 {
   const { wikiText } = await import('../research.mjs');
   const order = [['XVIth', 'Horus', 'Luna Wolves / Sons of Horus'], ['VIth', 'Leman Russ', 'Space Wolves'], ['IInd', 'RECORDS REDACTED', 'RECORDS REDACTED'], ['Xth', 'Ferrus Manus', 'Iron Hands'],
@@ -99,7 +99,7 @@ const verdict = (reply, question, result = TABLE) => { const ev = checkEvidence(
     ['XIVth', 'Mortarion', 'Death Guard'], ['XVIIth', 'Lorgar', 'Word Bearers'], ['Vth', 'Jaghatai Khan', 'White Scars'], ['VIIIth', 'Konrad Curze', 'Night Lords'],
     ['XIIth', 'Angron', 'World Eaters'], ['XIXth', 'Corvus Corax', 'Raven Guard'], ['XIth', 'RECORDS REDACTED', 'RECORDS REDACTED'], ['XXth', 'Alpharius Omegon', 'Alpha Legion']];
   const cell = (x) => `<td><p>${x}\n</p></td>`;
-  const html = `<p>The primarchs were the 20 genetically-engineered sons of the Emperor.</p>${'<p>The Emperor travelled widely during the Age of Strife, and much of what He did then is unknown.</p>'.repeat(10)}
+  const html = `<p>The primarchs were the 20 genetically-engineered sons of the Emperor.</p>${Array.from({ length: 25 }, (_, i) => `<p>Paragraph ${i + 1}: the primarchs of the Legions were scattered across the galaxy by the Chaos Gods, and the Emperor of Mankind searched for His primarchs during the Great Crusade, finding each primarch grown to adulthood on a distant world. ${'More about the primarch and his Legion. '.repeat(8)}</p>\n`).join('')}
 <p>The following is a definitive list of the order in which the primarchs were rediscovered by the Emperor of Mankind during the Great Crusade.</p>
 <table class="wikitable"><tbody><tr><th><p>Legion Number\n</p></th><th><p>Primarch\n</p></th><th><p>Legion Name\n</p></th></tr>
 ${order.map(([n, p, l]) => `<tr>${cell(n)}${cell(p)}${cell(l)}</tr>`).join('\n')}</tbody></table><h3>Horus Heresy</h3><p>At the height of the Great Crusade, Horus fell.</p>`;

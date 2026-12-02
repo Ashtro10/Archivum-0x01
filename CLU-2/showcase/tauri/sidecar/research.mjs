@@ -140,7 +140,9 @@ export function relevantPassages(markdown, query, max = PER_SOURCE_CHARS) {
   // The question's own subject stays when it's the only word left ("primarch" on the Primarch page).
   if (blocks.length >= 8) {
     const spread = [...words].map((w) => [w, bags.filter((x) => x.has(w)).length]).sort((a, b) => b[1] - a[1]);
-    for (const [w, n] of spread) if (n > blocks.length / 2 && [...words].some((x) => x !== w && bags.some((b) => b.has(x)))) words.delete(w);
+    // (A number left over, "20" in "20 Primarchs", is a count, not a subject: it doesn't keep the subject out.)
+    const present = (x) => !/^\d+$/.test(x) && bags.filter((b) => b.has(x)).length >= 2;
+    for (const [w, n] of spread) if (n > blocks.length / 2 && [...words].some((x) => x !== w && present(x))) words.delete(w);
   }
   const hitsOf = (b, i) => [...bags[i]].filter((w) => words.has(w)).length;
   const own = blocks.map((b, i) => hitsOf(b, i));
@@ -156,7 +158,10 @@ export function relevantPassages(markdown, query, max = PER_SOURCE_CHARS) {
     if (!hits && i > 0 && own[i - 1] > 0 && /(?:\bfollowing\b|\blist of\b|\bbelow\b|:\s*$)/i.test(blocks[i - 1])) hits = 1;
     carry = row ? carry || own[i] > 0 : own[i] > 0;
     const names = listing ? Math.min(3, Math.floor(capitalisedRuns(b) / 2)) : 0;
-    const score = hits * 3 + names + Math.min(3, (b.match(/\b\d[\d,.]*\b/g) ?? []).length * 0.5) - (b.length > 900 ? 1 : 0);
+    // For a list question, a list's rows come first: prose that mentions the subject would otherwise fill the room
+    // before them (the Fandom Primarch page: thirty paragraphs about primarchs, then the table of them).
+    const rowFirst = listing && row ? 6 : 0;
+    const score = hits * 3 + names + rowFirst + Math.min(3, (b.match(/\b\d[\d,.]*\b/g) ?? []).length * 0.5) - (b.length > 900 ? 1 : 0);
     return { b: b.length > cut ? `${b.slice(0, cut)}…` : b, i, score, hits };
   }).filter((x) => x.hits > 0);
   // A list's rows stay in page order, as many as fit; other blocks best-first.

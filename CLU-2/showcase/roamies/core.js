@@ -484,9 +484,9 @@
   R.rtl = (s) => RTL.test(String(s ?? ''));
   // A canvas font for right-to-left text: the Arabic font first, so its own narrow space is used between Arabic words
   // (Martian Mono's space is a whole monospace cell, and Exo 2's is wider than Arabic wants). Other text keeps the font it was given.
-  // CLU 2: the three characters' art: CLU the globe, MALVEX the chrome machine, ISHA the hologram woman (their
-  // placeholders). Looks saved before the characters keep working.
-  R.ART = { clu: 'jarvis', malvex: 'ultren', isha: 'sarah' };
+  // CLU 2: the three characters' art: CLU his particle head (clu-avatar.js; drawn still where WebGL2 isn't available),
+  // MALVEX the chrome machine, ISHA the hologram woman (their placeholders). Looks saved before the characters keep working.
+  R.ART = { clu: 'cluhead', malvex: 'ultren', isha: 'sarah' };
   R.artOf = (look) => R.ART[look] ?? look;
   R.rtlFont = (s, font) => (R.rtl(s) ? String(font).replace(/"(Martian Mono|Exo 2)"/, '"Roamies Arabic RTL", "$1"') : font);
   R.hitRects = (test, box, cell = 12, pad = 8) => {

@@ -31,9 +31,61 @@ for (const [, id, label] of looks) assert.ok(guide.includes(`['${id}', '${label}
   assert.match(side, /Personality: \$\{LOOK_STYLE\[persona\(\)\]\}/);
   assert.match(side, /style: LOOK_STYLE\[persona\(\)\]/);
   assert.match(side, /your name and your voice: \$\{LOOKS\.slice\(0, -1\)/);
-  // Their art (core.js R.ART): CLU the globe, MALVEX Ultren's, ISHA Sarah's (placeholders).
+  // Their art (core.js R.ART): CLU his particle head (clu-avatar.js), MALVEX Ultren's, ISHA Sarah's (placeholders).
   const core = src('../../../roamies/core.js');
-  assert.match(core, /R\.ART = \{ clu: 'jarvis', malvex: 'ultren', isha: 'sarah' \};/);
+  assert.match(core, /R\.ART = \{ clu: 'cluhead', malvex: 'ultren', isha: 'sarah' \};/);
+  // The head is a structure of plates (generated from the references by tools/clu-head-from-reference.py, 10 bytes a
+  // particle: position, depth, normal, region, rim, colour): every region of the mask is there, with depth and normals
+  // that vary (facets, not a flat picture), and it's symmetric: each particle has a mirror image in the same region,
+  // at the same depth, with the mirrored normal. The eyes aren't in it: the renderer builds them.
+  globalThis.window = { Roamie: {} };
+  new Function(src('../../../roamies/clu-head-data.js'))();
+  const H = window.Roamie.CLU_HEAD, bin = Buffer.from(H.data, 'base64'), at = new Map(), mid = (H.grid - 1) / 2;
+  assert.equal(H.stride, 10); assert.equal(bin.length % H.stride, 0);
+  assert.deepEqual(H.regions, ['crown', 'forehead', 'ridge', 'brow', 'temple', 'socket', 'cheek', 'cheekout', 'muzzle', 'jaw', 'chin']);
+  const per = new Map(), depths = new Set(), normals = new Set(); let face = 0, grin = 0, rims = 0;
+  for (let i = 0; i < bin.length; i += H.stride) {
+    const [x, y, z, nx, ny, reg, rim] = bin.subarray(i, i + 7);
+    assert.ok(x < H.grid && y < H.grid);
+    if (reg === 20) { grin++; continue; }
+    assert.ok(reg < H.regions.length); face++; rims += rim; per.set(reg, (per.get(reg) ?? 0) + 1); depths.add(z); normals.add(`${nx},${ny}`);
+    at.set(`${x},${y}`, `${z},${nx},${ny},${reg}`);
+  }
+  assert.ok(face > 10000 && grin > 200 && rims > 1000, `thousands of particles: face ${face} (${rims} on plate edges), grin ${grin}`);
+  for (let r = 0; r < H.regions.length; r++) assert.ok(per.get(r) > 100, `${H.regions[r]} is built: ${per.get(r)}`);
+  assert.ok(depths.size > 40 && normals.size > 20, 'facets at many depths and angles');
+  let unmatched = 0;
+  for (const [k, v] of at) {
+    const [x, y] = k.split(',').map(Number), [z, nx, ny, reg] = v.split(',').map(Number), m = at.get(`${2 * mid - x},${y}`);
+    if (!m) { unmatched++; continue; }
+    const [mz, mnx, mny, mreg] = m.split(',').map(Number);
+    if (mz !== z || mreg !== reg || mny !== ny || Math.abs(mnx - (256 - nx)) > 1) unmatched++;
+  }
+  assert.equal(unmatched, 0, 'symmetric: every particle has its mirror image (region, depth, mirrored normal)');
+  // Expressions (Ashtro's chart): in the eyes; the grin only as the scare ('menace'), never from a mood.
+  globalThis.document = { createElement: () => ({}) };
+  window.matchMedia = () => ({ matches: false });
+  new Function(src('../../../roamies/clu-avatar.js'))();
+  const C = window.Roamie.cluHead;
+  for (const e of ['neutral', 'happy', 'squintglee', 'worried', 'focused', 'annoyed', 'sleepy', 'suspicious', 'skeptic', 'sad_down', 'sad_up', 'surprised', 'scared', 'awe', 'frustrated', 'unimpressed', 'angry', 'furious', 'menace']) assert.ok(C.EXPRESSIONS.includes(e), e);
+  for (const e of ['blink_high', 'blink_low']) assert.ok(C.EXPRESSIONS.includes(e), e);
+  const head = src('../../../roamies/clu-avatar.js'), kit = src('../../../roamies/10-dither.js');
+  assert.equal((head.match(/grin: true/g) ?? []).length, 1, 'only menace has the grin');
+  assert.match(head, /menace: X\(eye\([^)]*\), \{[^}]*grin: true/);
+  // Expressions are the face's own geometry: every one but neutral moves plates (not only the eyes), and the eyes are
+  // shapes with a top and bottom edge, never two lines drawn on the face.
+  const exprBlock = head.slice(head.indexOf('const EXPR = {'), head.indexOf('const NO_BLINK'));
+  for (const e of C.EXPRESSIONS.filter((e) => e !== 'neutral')) assert.match(exprBlock, new RegExp(`\\b${e}: X\\(eye\\([^]*?reg: \\{`), `${e} moves the plates`);
+  assert.match(head, /uRF\[22\], uRT\[22\]/, 'a move per region and side'); assert.match(head, /leaveSecs: LEAVE_SECS/);
+  assert.match(kit, /presVariant = \(variant\) => \(drawn\(look\)\?\.overlay \? 'self'/, 'the kit leaves the head\'s entrance and exit to it');
+  const states = [{}, { act: 'upset' }, { act: 'hype' }, { act: 'motivate' }, { act: 'remind' }, { act: 'wave' }, { happy: 1 }, { wide: 1 }, { sleepy: 1 }, { brow: 'raised' }, { brow: 'sad' },
+    ...['happy', 'angry', 'furious', 'sad', 'scared', 'awe', 'surprised', 'excited', 'sarcastic', 'bored', 'worried', 'menacing', 'evil'].map((feel) => ({ feel }))];
+  for (const st of states) assert.notEqual(C.wanted(st), 'menace', `no mood grins: ${JSON.stringify(st)}`);
+  assert.equal(C.wanted({}), 'neutral'); assert.equal(C.wanted({ act: 'upset' }), 'angry'); assert.equal(C.wanted({ feel: 'furious' }), 'furious');
+  assert.equal(C.wanted({ feel: 'sad' }), 'sad_down'); assert.equal(C.wanted({ act: 'hype' }), 'squintglee'); assert.equal(C.wanted({ feel: 'scared' }), 'scared');
+  assert.match(head, /prefers-reduced-motion: reduce/); assert.match(head, /getContext\('webgl2'/); assert.match(head, /function flat\(/, 'a still 2D fallback');
+  assert.match(kit, /l === 'cluhead' \? Roamie\.cluHead/); assert.match(kit, /if \(drawn\(look\)\?\.overlay\) sig = NaN;/);
+  for (const page of ['../../../desktop.html', '../../../panel/index.html', '../../../onboarding/index.html']) assert.ok(/clu-head-data\.js[\s\S]*clu-avatar\.js/.test(src(page)), `${page} loads the head`);
   for (const old of ['Anime Girl', 'GlayOS', 'Rita X', "'adrian'", "'anime'", "'glayos'", "'rita'"]) {
     for (const [f, t] of [['sidekick', side], ['setup guide', guide], ['panel', src('../../../panel/panel.js')], ['people.js', src('../../../roamies/people.js')], ['host.js', src('../../../roamies/host.js')]]) {
       assert.ok(!t.includes(old), `${old} is gone from ${f}`);

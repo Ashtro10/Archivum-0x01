@@ -58,7 +58,7 @@
     m.anchor = { x: HOME.x, y, r: 6 };
     if (!sidekick.hidden && !reduced.matches) {
       sidekick.vanish(OUT[variant]);
-      await wait(620);
+      await wait((state?.look ?? 'clu') === 'clu' ? 1350 : 620); // CLU 2: CLU's head breaks apart before it re-forms
       if (my !== entering) return;
     } else if (!sidekick.hidden) sidekick.vanish(null, true);
     sidekick.appear(reduced.matches ? 'crt' : variant, HOME.x, y);

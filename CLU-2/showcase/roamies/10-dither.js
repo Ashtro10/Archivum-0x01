@@ -49,12 +49,12 @@
       // Size: 'default', 'small' (half the body) or 'cursor' (a pixel arrow pointer). Text keeps its size either way.
       let form = (typeof location !== 'undefined' && new URLSearchParams(location.search).get('form')) || 'default', lastEnv = null;
       let userForm = form;
-      // Look: 'classic' (the goo blob, and the arrow at cursor size), 'jarvis' (roamies/jarvis.js: a globe of
+      // Look (CLU 2: the characters map to art in core.js, R.artOf): 'classic' (the goo blob, and the arrow at cursor size), 'jarvis' (roamies/jarvis.js: a globe of
       // points with a lit heart, and a HUD reticle at cursor size) or a character from roamies/people.js
-      // ('anime', 'sarah', 'adrian', 'rita', 'ultren', 'glayos'). Moves, sizes and everything else are shared.
-      const drawn = (l) => (l === 'jarvis' ? Roamie.jarvis : Roamie.people?.[l]);
+      // ('sarah', 'ultren'). Moves, sizes and everything else are shared.
+      const drawn = (l) => (l === 'jarvis' ? Roamie.jarvis : l === 'cluhead' ? Roamie.cluHead : Roamie.people?.[l]);
       const pickLook = (l) => (drawn(l) ? l : 'classic');
-      let look = pickLook(typeof location !== 'undefined' ? new URLSearchParams(location.search).get('look') : null);
+      let look = pickLook(Roamie.artOf?.(typeof location !== 'undefined' ? new URLSearchParams(location.search).get('look') : null) ?? null);
       const jst = { spin: 0, dt: 0.016 };
       // Each hand springs to its pose in the body's own space (o: its offset from the body), so it moves with the body
       // however fast that goes, and only eases between poses. x, y: where that puts it now.
@@ -226,7 +226,7 @@
         rows.forEach((r, j) => { for (let i = 0; i < r.length; i++) if (r[i] === '#') for (let a = 0; a < sc; a++) for (let b = 0; b < sc; b++) put(x0 + 2 + i * sc + b, y0 + 2 + j * sc + a, ink); });
       };
       const drawHands = (bx, by) => {
-        if (arms < 0.12 || form === 'cursor' || look === 'jarvis') return;
+        if (arms < 0.12 || form === 'cursor' || look === 'jarvis' || drawn(look)?.overlay) return; // no hands: the globe, CLU's head
         // Floating mitts, no arms: they pop out of the body edge and stay readable over it.
         const hr = Math.max(2, Math.round(((R * 0.25) / P) * Math.min(1, arms * 1.25)));
         for (const h of hands) {
@@ -299,7 +299,10 @@
         materialize: { in: 0.72, out: 0.8, sIn: 'materialize', sOut: 'dematerialize' },
         crt: { in: 0.56, out: 0.55, sIn: 'crt_on', sOut: 'crt_off' },
         drop: { in: 0.62, out: 0.66, sIn: 'drop', sOut: null },
+        // CLU 2: CLU's head assembles and breaks apart by itself (clu-avatar.js): none of the kit's own effects over it.
+        self: { in: 0.5, out: 0.8, sIn: 'materialize', sOut: 'dematerialize' },
       };
+      const presVariant = (variant) => (drawn(look)?.overlay ? 'self' : PRES[variant] ? variant : 'materialize');
       const smooth = (x) => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x));
       const teleport = (x, y) => {
         m.x = x; m.y = y; m.vx = m.vy = 0; m.tx = x; m.ty = y; m.mode = 'rest'; m.rest = 1.5; m.flung = false; m.dragging = false;
@@ -317,7 +320,7 @@
       };
       const appear = (variant, x = m.x, y = m.y) => {
         if (pres.state === 'shown' || pres.state === 'in') return false;
-        const v = PRES[variant] ? variant : 'materialize';
+        const v = presVariant(variant);
         x = clamp(x, R * 1.5, EW - R * 1.5); y = clamp(y, R * 1.6, EH - R * 1.5);
         Object.assign(pres, { state: 'in', u: 0, v, tx: x, ty: y, landed: false, launched: false, crouched: false });
         act = null;
@@ -329,7 +332,7 @@
       const vanish = (variant, instant = false) => {
         if (instant) { Object.assign(pres, { state: 'hidden', u: 1 }); act = null; pending = null; parts.length = 0; m.dragging = false; return true; }
         if (pres.state === 'hidden' || pres.state === 'out') return false;
-        const v = PRES[variant] ? variant : 'materialize';
+        const v = presVariant(variant);
         Object.assign(pres, { state: 'out', u: 0, v, tx: m.x, ty: m.y, landed: false, launched: false, crouched: false });
         act = null; pending = null; m.mode = 'rest'; m.vx = m.vy = 0; m.dragging = false; m.flung = false;
         if (PRES[v].sOut) S(PRES[v].sOut);
@@ -341,7 +344,8 @@
       // Keep the goo tail in a tight streak behind a fast vertical move instead of lagging into lobes.
       const streak = (dir) => tail.forEach((q, i) => { q.x = m.x; q.y = m.y + dir * (i + 1) * R * 0.16; q.vx = 0; q.vy = 0; });
       const presStep = (dt) => {
-        const p = pres, D = PRES[p.v], u = (p.u = Math.min(1, p.u + dt / (p.state === 'in' ? D.in : D.out)));
+        const p = pres, D = PRES[p.v], H = drawn(look)?.overlay ? drawn(look) : null; // CLU 2: CLU's head takes its time to break apart
+        const u = (p.u = Math.min(1, p.u + dt / (p.state === 'in' ? D.in : Math.max(D.out, H?.leaveSecs ?? 0))));
         if (p.v === 'drop' && p.state === 'in') {
           const fall = 0.58;
           if (u < fall) {
@@ -493,8 +497,16 @@
           wide: face.wide, dizzy: face.dizzy, happy: face.happy, sleepy: Math.max(env.sleepy ?? 0, face.sleepy ?? 0),
           mouth: pose?.mouth ?? (act && { wave: null, hype: 'shout', remind: 'o', upset: 'frown', motivate: 'grin' }[A]),
           brow: pose ? pose.brow : A === 'upset' ? 'angry' : A === 'motivate' ? 'determined' : A === 'remind' ? 'raised' : null,
-          rest: pose?.rest ?? null, feel: pose?.feel ?? null, // the voice's feeling: the mouth between words, and JARVIS's heart
+          rest: pose?.rest ?? null, feel: pose?.feel ?? null, pres: pres.state, presU: pres.u, // the voice's feeling: the mouth between words, and JARVIS's heart
         });
+        // CLU 2: CLU's particle head (clu-avatar.js) isn't drawn in the LED grid: draw() puts it over the grid. Here its
+        // area is only kept as part of what's drawn, so the overlay window and the redraws cover it.
+        if (J.overlay) {
+          const r = (form === 'cursor' ? 26 : R) * 1.4;
+          const x0 = Math.floor((bx - r) / P), x1 = Math.ceil((bx + r) / P), y0 = Math.floor((by - r * 1.05) / P), y1 = Math.ceil((by + r) / P);
+          dx0 = Math.max(0, Math.min(dx0, x0)); dy0 = Math.max(0, Math.min(dy0, y0)); dx1 = Math.min(gw - 1, Math.max(dx1, x1)); dy1 = Math.min(gh - 1, Math.max(dy1, y1));
+          return;
+        }
         // The globe's points overlap (the brightest wins); a character is drawn in layers (the last one wins).
         if (look !== 'jarvis') {
           const k = { put, L, th };
@@ -595,7 +607,7 @@
         ghost: () => !!plug?.ghost?.(),
         morph,
         get look() { return look; },
-        setLook(l) { look = pickLook(l); jst.spin = 0; jst.tail = null; },
+        setLook(l) { look = pickLook(Roamie.artOf?.(l) ?? l); jst.spin = 0; jst.tail = null; },
         resize(env) {
           lastEnv = env;
           const S = Roamie.unit(env);
@@ -839,7 +851,7 @@
             else if (q.size === 2 && q.life > 0.45) { put(gx, gy, q.lvl); put(gx - 1, gy, q.lvl - 1); put(gx + 1, gy, q.lvl - 1); put(gx, gy - 1, q.lvl - 1); put(gx, gy + 1, q.lvl - 1); }
             else put(gx, gy, q.lvl);
           }
-          if (act && act.a > 0.18 && act.a < act.dur - 0.15 && !plug?.calm?.()) {
+          if (act && act.a > 0.18 && act.a < act.dur - 0.15 && !plug?.calm?.() && !drawn(look)?.overlay) { // CLU's head shows acts on its face, not as an LED icon
             const icon = { wave: 'heart', hype: 'bolt', remind: act.a % 1.2 < 0.6 ? 'excl' : 'clock', upset: 'anger', motivate: 'flame' }[A];
             const side = A === 'remind' && hands[0].x > hands[1].x - R ? -1 : 1;
             const sf = env.safe ?? {}, top = Math.ceil(((sf.top ?? 0) + R * 0.9) / P);
@@ -878,6 +890,7 @@
             const glide = !!m.drive && pres.state === 'shown';
             const gx = glide ? Math.round((bx - Math.round(bx / P) * P) * 20) : 0, gy = glide ? Math.round((by - Math.round(by / P) * P) * 20) : 0;
             sig = Math.imul(h ^ (gx * 31 + gy * 1009), 16777619);
+            if (drawn(look)?.overlay) sig = NaN; // CLU 2: the particle head is always moving: never skipped as unchanged
           }
           // One cell extra each way: following slides the layer by up to half a cell.
           return { x0: rect[0] * P - P, y0: rect[1] * P - P, x1: rect[2] * P + P, y1: rect[3] * P + P, sig };
@@ -927,6 +940,8 @@
             ctx.drawImage(bloom, 0, 0, bw, bh, X, Y, DW, DH);
             ctx.restore();
           }
+          // CLU 2: CLU's particle head, over the grid where the body is (it moves and turns with it).
+          { const J = drawn(look); if (J?.overlay && (!crt || crt.sx > 0.01)) J.draw(ctx, bx, by, form === 'cursor' ? 26 : R, jst, env); }
           if (mx) ctx.restore();
           if (crt) {
             ctx.restore();

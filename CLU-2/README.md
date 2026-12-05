@@ -12,6 +12,7 @@ your screen to show you things, and, when you allow it, works with your files an
 LM Studio), or GLM online, chosen automatically at each request.
 
 - How to build it: [BUILD.md](BUILD.md)
+- Its voice (Supertonic 3, offline, on your computer): [VOICE.md](VOICE.md)
 - What was tested, and what still isn't right: [TEST-REPORT.md](TEST-REPORT.md)
 - What changed, file by file: [CHANGES.md](CHANGES.md)
 - Privacy: [PRIVACY.md](PRIVACY.md) · Security: [SECURITY.md](SECURITY.md)
@@ -45,7 +46,8 @@ repository's GitHub Actions.
 1. Turn off **Open at login** (panel > Behavior), then uninstall CLU 2 from Settings > Apps.
 2. Delete the `%USERPROFILE%\CLU 2` folder (settings, memory, chats, skills and what agents made). Keep
    `%USERPROFILE%\.gg\auth.json` if you use GG Coder.
-3. Delete the voice model folder, `%LOCALAPPDATA%\CLU 2\models`.
+3. Delete the speech and voice model folder, `%LOCALAPPDATA%\CLU 2\models` (Supertonic 3 is in `supertonic-3`, or
+   in the folder you picked under Speaking → Voice files).
 
 ## Contributing
 

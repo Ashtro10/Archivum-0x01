@@ -1,6 +1,6 @@
 # CLU 2 test report
 
-**Status: not ready.** Newest first. **GLM online / Ollama offline routing** works against stand-in GLM and local
+**Status: not ready.** Newest first. **Newest, not pushed:** a single offline voice (Supertonic 3, CPU, tested here with the network removed) in place of Fish Audio, Gemini TTS and VoiceStudio, and the grid-world redesign; both tested locally only so far. **GLM online / Ollama offline routing** works against stand-in GLM and local
 servers in every state tested (working, unreachable, rate-limited, out of quota, key refused, dropping mid-answer,
 manual override), but has **not been tried against the real GLM API** (no key configured; GLM is paid). The **agent
 reliability** fixes hold with real local models: a repeated refused edit ends with an explanation, no guessed paths,
@@ -19,10 +19,100 @@ Results are kept apart by how they were obtained:
 - **Live web tests**: the research pipeline against the live web, no model.
 - **Untested**: not run at all.
 
-## Correctness hardening, creator identity, avatar (commits `c49a405`, `a34120d`; not yet pushed)
+## Redesign and offline voice (commits `e975c24`, `c24d427`, plus the docs commit; not yet pushed)
 
-**Status:** committed locally, not pushed. CI (live web, real model, Windows installer) runs only after a push, so
-every result in this section is **mocked or local** until then.
+**Status:** committed locally, **not pushed** (waiting for approval). Everything below marked *local* ran in this
+development container (Linux, 4-core cloud CPU, no display). Nothing here has run on CI or in an installed copy yet:
+those run only after a push.
+
+### What changed
+
+- **One voice: Supertonic 3, on this computer** (`VOICE.md`). Fish Audio, Gemini TTS and VoiceStudio removed with
+  their adapters (`fish.mjs`, `gemini.mjs`, `voicestudio.mjs`, `msgpack.mjs`), their 20 MB of recorded beats, keys,
+  settings, panel rows, setup-guide choices, docs, What's-new items and tests. Saved settings and keychain entries
+  for them are deleted once on update. Speech recognition, microphone, volume and input devices untouched.
+- **Model:** `supertone-oss-archive/supertonic-3` at revision `aafc6e32416a…` (archived upstream; weights under
+  OpenRAIL-M with use restrictions; example code MIT). 17 files, 401,291,751 bytes, each pinned by size and SHA-256.
+  Downloaded on first use (the option chosen), into `%LOCALAPPDATA%\CLU 2\models\supertonic-3` or a folder the user
+  picks; resumable; checked; repairable.
+- **Runtime:** `onnxruntime-node` 1.31.1, CPU execution provider only, in one worker thread that loads the model once.
+- **Pipeline:** reply → sentences (`speech.mjs`, as before) → each sentence cleaned of cues and markup → made whole in
+  the worker → played while the next is made. Not streaming within a sentence. 0.24 s pause after . ? !, 0.16 s after
+  a colon, 0.1 s otherwise; nothing added at commas. A new reply or Stop cancels queued sentences (no overlap).
+  Reasoning and routing untouched.
+- **Look:** chamfered glass plates with thin cyan outlines; black/navy/cyan/turquoise; Oxanium and Exo 2 in place of
+  the Doto dot-matrix font (Martian Mono kept for code); scan-line opening, wipe-in rows with a brief flicker, a light
+  along the header edge, the ask bar's glitch-in; companions drawn as scan-line holograms instead of LED dots.
+
+### Implemented, and how far each part is verified
+
+| Part | Implemented | Tested locally | Tested in CI | Tested in the installed app |
+| ---- | :-: | :-: | :-: | :-: |
+| Model manager: pinned files, check, install with resume, repair, corrupt/incomplete detection, folder change | yes | yes (stand-in files and fetch; and the real 401 MB download) | after push (Windows job installs the model) | not yet |
+| Synthesis: all 10 voices, English, Hindi, mixed, 44.1 kHz 16-bit, cancellation | yes | yes (real model) | after push (real-model test on Windows) | after push (`voice-check.mjs` runs the installed sidecar's own worker and ONNX Runtime) |
+| Offline synthesis | yes | **yes, with the network removed** (`unshare -n`; fetch fails `EAI_AGAIN`) after installing | no | not yet |
+| Spoken replies through the real sidecar (V1/V2) | yes | yes (real voice, stand-in model server) | not added to CI (needs the model on the Linux runner) | not yet |
+| Voice settings live, validated, kept across a restart | yes | yes (`e2e/voice-settings.mjs`, real sidecar) | after push (added to the Windows job) | not yet |
+| Panel and setup guide (pages, voice picker, preview, no old services, sizes, reduced motion, ask bar) | yes | yes (`e2e/ui-check.cjs`, browser preview with sample data) | no | not yet |
+| Bundling (worker, ONNX Runtime pruned to the platform) | yes | yes (Linux `dist`, run with the dev copy hidden) | after push (Windows installer files check) | after push |
+
+### Results (local)
+
+- **Unit tests** (`npm test`): all 85 test files pass (exit 0), including the new `supertonic` and `speaker` tests.
+  Changed assertions: `agenthome` (the icon colours are the new palette's five, same strictness), `arabic` (the
+  Arabic face must follow the Latin font, now Exo 2 for text and Martian Mono for code, and right-to-left text is
+  now checked by running `rtlFont`, not by matching its source), `about` and `looks` (assert Supertonic and the
+  absence of the old services instead of the old services). Nothing was loosened to pass.
+- **Real model** (`SUPERTONIC_TEST_DIR=… node test/supertonic.test.mjs`): every file matches its checksum; all ten
+  voices speak; English, Hindi and mixed; cancellation. Load 1.1 s (3.1 s on a cold disk cache), 0.42–0.59 s a
+  sentence, real-time factor 0.21–0.32, 577–598 MB RSS. Same result with the network removed.
+- **Through the real sidecar** (V1, a long reply with commas, a question, an exclamation, a list and Hindi): 14 audio
+  chunks under one reply id, 44.1 kHz, 19.8 s of speech; first sound 1.17 s cold / 0.61 s warm; done in 4.7 s
+  (RTF 0.18). The list's lines are shown, not spoken (existing behaviour).
+- **Voice settings** (`e2e/voice-settings.mjs`): voice, language, speed and quality apply without a restart, an unknown
+  voice or language is refused, nothing of the old services is in the panel state, and all four (and the folder)
+  are still set after the sidecar restarts.
+- **UI** (`CHROME_PATH=… node e2e/ui-check.cjs`): all 11 pages open at 560×560 and 420×520 with no page errors; text
+  in Exo 2, names in Oxanium, no Doto; ten voice tiles, picking one marks only it, ▶ sends a preview with the same
+  sentence for every voice; no Fish/Gemini TTS/VoiceStudio or key field on the voice pages or the setup guide's
+  voice step; reduced motion stops the new animations; the ask bar takes typing during its glitch-in and settles
+  with no leftover filter.
+- **Layout before/after** (element boxes measured in both trees): same elements on every page; the frame, header,
+  sidebar, nav and page boxes are where they were. Differences are text reflowing in the new fonts (tabs narrower,
+  some groups a few pixels shorter or taller, the look chips in the setup guide wrap one later). One regression
+  found and fixed: the setup guide's step bar row had shrunk 12 px.
+- **Screenshots:** before and after, every panel page at 560×560 (home, speaking and model also at 420×520), the setup
+  guide, the four companion looks and the ask bar's glitch frames.
+
+### Not yet verified
+
+- Anything on CI or in an installed Windows copy for these two commits (runs after a push).
+- Audio quality by a listener: output was checked by format, length and timing, not by ear.
+- Languages other than English and Hindi.
+- DirectML/GPU (not used), macOS packaging, a real desktop PC (all timings are cloud CPUs).
+- The companions and animations on a real screen at the app's real scale (only the browser preview was seen).
+- Pre-existing at 420×520 and unchanged in kind: the header is wider than the window (434 px in 418; was 449) and the
+  Model page's five tabs don't fit in a row (61 px over; was 99).
+
+### CI results for `b97528f` (the previous push)
+
+- **Windows installer** (run 46930751674): success; all **31** installed-app checks pass (install, files, shortcuts,
+  helpers, bundled FCC, sidecar start, streaming chat, tool call, restart keeps settings, the nine installed
+  file-tool and refusal checks, uninstall keeps user data), and the creator-identity test passes on Windows.
+- **End-to-end, local models** (run 46930751685): all four jobs succeed. What the tests found:
+  - Live web research: W1 right answer shown, both wrong ones (Lion, Khan) held back as insufficient; W3 all 18 rows in the excerpts, the
+    swapped table held back. **W2 is still wrong:** the right answer *and* the "not a Primarch" claim were both
+    shown, because the page read didn't pair Khan with the White Scars (`khanWithWhiteScars: false`).
+  - Lite (`qwen3-vl:4b-instruct`): W1 says Leman Russ; W2 keeps Leman Russ and says Jaghatai leads the White Scars;
+    W3 names **0 of 18** Primarchs (the app's note on II and XI is there; the answer itself didn't list them).
+  - Full: W1 says Leman Russ. W2 keeps Leman Russ and doesn't accept Jaghatai as the answer, **but wrongly says
+    Jaghatai Khan is not a Primarch** (`deniesKhanIsPrimarch: true`) and doesn't name his Legion. W3 names **0 of
+    18** and took 3231 s.
+
+## Correctness hardening, creator identity, avatar (commits `c49a405`, `a34120d`, `b97528f`; pushed)
+
+**Status:** pushed as `b97528f`. CI results: see "CI results for `b97528f`" in the section above. The text below was
+written before the push and is kept as it was.
 
 ### Creator identity: Ashtro
 

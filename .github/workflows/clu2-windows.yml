@@ -47,6 +47,12 @@ jobs:
         working-directory: CLU-2/showcase/tauri/sidecar
         run: npm test
 
+      # The voice settings through the real sidecar (no model needed): applied live, refused when invalid, kept across
+      # a restart, and nothing of the removed voice services in the panel state.
+      - name: Voice settings (real sidecar)
+        working-directory: CLU-2/showcase/tauri/sidecar
+        run: node e2e/voice-settings.mjs
+
       # CLU 2's voice, Supertonic 3: the pinned model, downloaded through the app's own installer (supertonic.mjs:
       # checksums, resume) and kept in the cache by its revision, then the real-model tests on Windows.
       - name: Cache the Supertonic 3 model

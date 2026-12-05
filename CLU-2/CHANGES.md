@@ -85,3 +85,34 @@ See `TEST-REPORT.md`, "Agent file tools".
 | `showcase/tauri/sidecar/e2e/*`, `.github/workflows/*` | Real-model file-tool, refusal and watchdog tests; research probe diagnostics; the Windows job drives the installed sidecar; Windows-only security tests (`test/edittools-win.test.mjs`). |
 
 See `TEST-REPORT.md`, "Validation round".
+
+## 6. One local voice: Supertonic 3 (commit `e975c24`)
+
+| File | Change |
+| --- | --- |
+| `showcase/tauri/sidecar/supertonic.mjs` (new) | The pinned model (Hugging Face revision, 17 files with sizes and SHA-256), its folder (check, install with resume, repair), the ten voices, 32 language codes, speed and quality limits, and the engine handle (one worker, one model load). |
+| `showcase/tauri/sidecar/supertonic-worker.mjs`, `supertonic/engine.mjs` (new) | ONNX Runtime (CPU) in a worker thread: loads once, makes one sentence at a time in order, cancels between denoising steps. The engine is a port of the archived upstream MIT example (licence beside it). |
+| `showcase/tauri/sidecar/speaker.mjs` | Rewritten for Supertonic: whole sentences in order, a pause after each by how it ends, no overlap between replies, no fallback. |
+| `showcase/tauri/sidecar/sidekick.mjs` | Voice settings (voice, language, speed, quality, folder), install/repair/cancel/check, preview, old voice keys and settings removed (once) from saved settings and the keychain. |
+| `showcase/panel/*`, `showcase/onboarding/*` | Speaking page and the setup guide's voice step: model status with Install/Repair and progress, the voice grid with ▶ preview, language, speed and quality; the old services' rows, keys and recordings removed. |
+| `showcase/tauri/sidecar/fish.mjs`, `gemini.mjs`, `voicestudio.mjs`, `msgpack.mjs`, `beats/` (removed) | Fish Audio, Gemini TTS and VoiceStudio, and Fish's recorded beats (20 MB). |
+| `showcase/tauri/sidecar/bundle.sh`, `package.json` | `onnxruntime-node` 1.31.1, shipped beside the sidecar and pruned to the target platform. |
+| `.github/workflows/clu2-windows.yml` | Installs the model on the Windows runner, runs the real-model test, and checks the installed app's own voice worker. |
+
+Not changed: speech recognition (listening, microphone, wake word), volume, model providers and routing. See
+`VOICE.md`.
+
+## 7. Grid-world redesign (commit `c24d427`)
+
+| File | Change |
+| --- | --- |
+| `showcase/onboarding/onboarding.css` | The shared look: Oxanium and Exo 2 in place of the Doto dot-matrix font (Martian Mono kept for code and commands), a black/navy/cyan/turquoise palette, chamfered glass plates with 1 px lit outlines in place of stepped pixel frames, a grid floor, smooth motion in place of stepped. |
+| `showcase/panel/panel.css` | The panel's frame and motion: a scan line when it opens, rows that wipe in with a short flicker, a light running along the header's edge; all off with reduced motion. |
+| `showcase/roamies/10-dither.js` | The companions: LED dots and ordered dither become horizontal scan lines and clean shade bands, drawn smoothed under the existing glow. Sprites, sizes and moves unchanged. |
+| `showcase/roamies/ask-bar.js` | The ask bar glitches in (jumps, splits, flickers) for 320 ms, then holds still; it takes typing from the first moment. |
+| `showcase/roamies/*.js`, `desktop.html` | The overlay's cards, capsule and tickets in the same palette, chamfered shapes and fonts. |
+| `showcase/onboarding/fonts/` | Oxanium and Exo 2 (SIL OFL 1.1, licences beside them); Doto removed. |
+| `showcase/tauri/sidecar/e2e/ui-check.cjs`, `voice-settings.mjs` (new) | Browser check of every page, the fonts, the voice picker, sizes, reduced motion and the ask bar; real-sidecar check of the voice settings and that they survive a restart. |
+
+Not changed: layout, page structure, navigation, features and workflows (the panel's boxes measure the same before
+and after; text reflows with the new fonts). See `TEST-REPORT.md`.

@@ -116,3 +116,15 @@ Not changed: speech recognition (listening, microphone, wake word), volume, mode
 
 Not changed: layout, page structure, navigation, features and workflows (the panel's boxes measure the same before
 and after; text reflows with the new fonts). See `TEST-REPORT.md`.
+
+## 8. CLU 2.0: latency, Hermes, three characters, CLU's face
+
+Details, measurements and screenshots: `REPORT-CLU-2.0.md` (audit and baseline: `AUDIT-PHASE-A-B.md`).
+
+| Area | Files | Change |
+| --- | --- | --- |
+| Conversation Mode | `sidecar/convo.mjs` (new), `sidekick.mjs`, `local.mjs` | Plain chat goes out with a short, tool-free prompt (about 450 tokens instead of 11,300); anything that needs tools hands off to the full agent (`[[THINK]]`). Recall of earlier turns without a model call; the local chat model kept loaded; first-text time and mode in the request log. |
+| Hermes Agent (optional, off by default) | `sidecar/hermes.mjs`, `hermesrun.mjs`, `hermesbridge.mjs` (new), `agents.mjs` | Background agents can run on Hermes when it's installed and switched on. Hermes gets only CLU's file tools over MCP, through `safety.mjs`; Hermes's memory, terminal, code and web tools are off; the key is passed only by environment variable. |
+| Characters | `sidecar/companions.mjs` (new), `sidekick.mjs`, `store.mjs`, `roamies/*`, `panel/*`, `onboarding/*` | CLU, MALVEX (Ultren's art) and ISHA (Sarah's art). MALVEX and ISHA only talk: no tools, and every tool refuses while they're active. Each has its own sessions and memory; ISHA hears about the user only from CLU's careful notes (listed and deletable); CLU talks with one of them privately while the user is away. |
+| CLU's face | `tools/clu-head-from-reference.py`, `roamies/clu-head-data.js`, `roamies/clu-avatar.js` (new), `roamies/10-dither.js`, `onboarding/onboarding.js` | A symmetric mask of armour plates in particles (WebGL2), lit, with procedural eye apertures; the chart's 20 expressions move the plates and reshape the eyes; it assembles by region and breaks apart outward; the grin only as the scare. The kit leaves the head's entrance and exit to it. References in `CLU-2/art/` (repository only); screenshots in `CLU-2/docs/avatar/`. |
+| Tests | `sidecar/test/convo`, `hermes`, `companions` (new), `looks`, `prompt`, `factcheck`; `e2e/latency.mjs` (new), `e2e/run.mjs`, `e2e/mocks/mock_openai.py` | Unit tests for each part; end-to-end latency (LAT01-LAT11), Conversation Mode (CM1-CM4) and character permissions (P1-P4). |

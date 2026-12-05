@@ -1,0 +1,281 @@
+# CLU 2.0: Hermes, latency, the three characters and CLU's face
+
+Report for the CLU 2.0 directive (5 December 2026). Nothing here is committed or pushed yet: the changes are in the
+working tree of `ccr-03679762-4giegx`, waiting for your approval. The audit and the baseline are in
+`AUDIT-PHASE-A-B.md`.
+
+How each result was obtained is said every time:
+- **unit**: `npm test` (85+ test files, no model, no network);
+- **stand-in**: the real sidecar driven as the app drives it, against the scripted model server (`e2e/mocks/mock_openai.py`);
+- **real model, here**: the real sidecar against Qwen3-4B-Instruct-2507 (Q4_K_M) on llama.cpp, on this 4-core cloud CPU
+  (no GPU);
+- **browser**: the panel, setup guide and overlay pages in headless Chromium (software WebGL);
+- **CI / installed**: GitHub's runners and the Windows installer (only for what's already pushed);
+- **your laptop**: nothing; it isn't connected to this session.
+
+## 1. Existing architecture (audit)
+
+See `AUDIT-PHASE-A-B.md` §1. In short: Tauri shell, Node sidecar on GG's agent framework, Full and Lite agents with 38
+and 9 tools, Free Claude Code / local servers / GLM with automatic routing, one memory (facts and commitments) plus
+per-session conversations, research with claim checks, skills (SKILL.md), background agents, scheduled jobs, a
+specialist crew, MCP, Supertonic 3 voice, Parakeet listening. "Clue" appears nowhere. There were eight looks sharing
+one set of permissions; ULTRON and ISHA didn't exist.
+
+## 2. Hermes: what was adopted and how
+
+Assessed against Hermes Agent's own code (`hermes-agent` 0.19.0 from PyPI, Nous Research, MIT) and its repository docs
+(GitHub v0.23.6).
+
+| Hermes capability | CLU already has it | Adopted? |
+| --- | --- | --- |
+| Agent tool loop with planning (todo), error classification, retries, context compression | Partly (CLU's loop, retry budget, stall watch; no todo planner, no mid-task compression) | **Yes**, as an optional runner for background agents |
+| Its own file, terminal, code-execution and browser tools | CLU's tools with `safety.mjs` | **No**: its own docs say its read rules are "NOT a security boundary"; it gets CLU's file tools instead (below) |
+| Web search | CLU's research (owns research, as you asked) | No |
+| Memory (MEMORY.md, USER.md, FTS5 sessions) | CLU's memory | No (switched off in the Hermes profile): one memory |
+| Skills and skill hub | CLU's skills (same SKILL.md format) | No: one skill registry |
+| Cron, delegation, messaging gateway | CLU's jobs, agents; no gateway | No for now (the gateway is the candidate for later remote access) |
+
+**The integration** (`hermes.mjs`, `hermesrun.mjs`, `hermesbridge.mjs`, a hook in `agents.mjs`):
+- Off by default (`hermes` setting). When on and the `hermes` program is found, a **background agent** runs on Hermes
+  instead of CLU's own runner; the chat never does. If it's off, missing, or the model doesn't suit it, CLU's runner
+  runs as before (`hermes_skip` is logged).
+- Hermes gets only its `todo` planner and **CLU's file tools served over MCP** (`hermesbridge.mjs`): every read goes
+  through CLU's `checkRead`/`checkFind`, writes only into the agent's own folder (`checkWrite`, links can't lead out),
+  and anything that would need your yes is refused. No terminal, code, web, memory or skills of Hermes's.
+- Hermes's memory, user profile and background review are off; its home folder is inside the agent's folder; the model
+  is the agent's (a server on this computer or GLM) as an OpenAI-compatible endpoint; a key goes by environment
+  variable, never into a file.
+- **The 64K context.** Hermes refuses to start below a *declared* 64K window, but that's a check on what it's told, not
+  on what it uses. Measured: about **1,965 tokens per request** with this tool set (15,550 with Hermes's default 28
+  tools). CLU declares 64K and sets Hermes's compression threshold to 40%, so its history is compressed before about
+  26K: a 32K local server is enough. Isolated in the Hermes runner; nothing else in CLU changed its context.
+- **Cost**: about 3 s to start a Hermes run (Python and the MCP bridge), only for background agents.
+
+**Tested**: unit (bridge rules, config, prompt, file list, when it's used); **stand-in**: Hermes → bridge → CLU's
+checks → a real file (`tips.md`, 54 bytes) written in the agent's folder; an attempt to write `../../escaped.txt`
+refused ("outside your working folder"), nothing written; reading `~/.ssh/id_rsa` refused ("holds passwords or keys").
+**Real model, here**: Hermes reached the model and planned, but the llama.cpp server used here doesn't turn Qwen's
+tool calls into structured calls, so it wrote the call as text: **tool use by a real model through Hermes is not yet
+verified** (Ollama and LM Studio parse Qwen's tool calls; to be tried on your laptop). Not installed by CLU: Hermes has
+to be installed separately (`pip install hermes-agent==0.19.0 mcp==1.26.0`, Python 3.11–3.13) and its path set or on
+PATH. **CLU without Hermes**: the whole suite and the end-to-end checks run with it off.
+
+## 3. Latency
+
+### What was slow, and what changed
+
+On a model on this computer, nearly all the time is the model reading the prompt, and every request, even "hi",
+carried about **11,300 tokens** (38 tool definitions and the full instructions).
+
+1. **Conversation Mode** (`convo.mjs`). Greetings, chat, diary lines, memory questions, recall and simple researched
+   lookups go to a tool-free prompt of about **350–550 tokens** (the same character, the few relevant facts, recent
+   turns as plain text). Anything that needs a tool, a file, the screen, the web, an agent, a setting, a drawing or
+   several steps goes to **Thinking Mode**, the full agent, unchanged. Chosen from the request, without a model call; if
+   the chat model finds it needs a tool after all, it answers `[[THINK]]` and the request goes to the full agent at once.
+   Both write to the same conversation.
+2. **Recall without a model**: "what did you tell me…" / "what did we talk about last time" finds the turns by shared
+   words in this conversation and earlier ones (each character's own), in milliseconds, and hands them to the model.
+3. **Keeping the model loaded**: Ollama's chat model is kept loaded for 30 minutes after use (Ollama unloads it after 5;
+   loading took 5.7 s on CI).
+4. **Timings in one log line** per request (`request_done`: first words, total, mode, handoff, model calls, tokens);
+   research (`fact_check`), tools and the voice's first audio have their own.
+
+### Before and after (real model here: Qwen3-4B on llama.cpp, 4-core cloud CPU, 1 run each)
+
+| Case | Path after | First words before → after | Reply done before → after |
+| --- | --- | ---: | ---: |
+| LAT01 greeting (new conversation) | Conversation | 92.3 s → **6.1 s** | 100.4 s → **8.2 s** |
+| LAT03 follow-up ("how many people live there?") | Conversation | 10.8 s → **1.2 s** | 30.1 s → **5.9 s** |
+| LAT04 recall a recent answer | Conversation | 9.7 s → **1.2 s** | 26.6 s → **2.2 s** |
+| LAT05 recall the previous conversation | Conversation (+ recall) | 92.9 s → **15.8 s** | 101.5 s → **21.6 s** |
+| LAT06 diary entry (new conversation) | Conversation | 99.2 s → **8.8 s** | 108.9 s → **18.8 s** |
+| LAT07 memory question (new conversation) | Conversation | 84.3 s → **7.6 s** | 88.5 s → **16.1 s** |
+| LAT10 reasoning problem | Thinking (full agent) | 89.5 s → 69.2 s | 251 s → 110 s |
+
+Within a conversation (the model has the start of the prompt cached), the first words now come in about **1.2 s even
+on this CPU**. The first message of a new conversation takes 6–16 s here, almost all of it the model reading its
+short prompt from scratch at ~40 tokens/s. One run each: no medians or 95th percentiles yet (the harness gives them
+with `--runs 20`). A request that goes from Conversation to Thinking Mode re-reads the full agent's prompt (seen once in
+an earlier run: 89 s), the cost of switching modes on a single-slot local server.
+
+### Targets
+
+| Target | Here (4-core cloud CPU) | Your laptop |
+| --- | --- | --- |
+| Greeting, chat, diary, memory: 1–3 s to the first words | **Met within a conversation (1.2 s); not for a new conversation's first message (6–16 s)** | **Not measured** |
+| Thoughtful 2–5 s, reflective 3–8 s, complex 5–15 s | Not met here for the full agent (minutes on this CPU) | Not measured |
+| Research 2–15 min | Not measured (no web search in this sandbox) | Not measured |
+
+Why not here: this CPU reads a prompt at about 40 tokens a second and writes about 5 a second. A Ryzen AI 7 350 (8
+Zen 5 cores) with the Radeon 860M should be several times faster, but that is a guess until it's measured: run
+`node e2e/latency.mjs --runs 5` there with `E2E_PRIMARY` set to your Ollama or LM Studio model.
+
+## 4. The three characters
+
+- **CLU** (the assistant): every tool, skill, connection and agent; your memory.
+- **MALVEX** (was ULTRON, renamed as you asked) and **ISHA**: companions, chat only.
+- **Enforced in code**: their turns get a tool-free agent with no handoff, no web research, no agents, no morning
+  brief; and **every one of CLU's tools refuses to run** while either is active (wrapped where tools execute, after the
+  last tool is added).
+- **Their own memory**: conversations are kept per character; their memory pass writes to their own notes
+  (`companions.json`), never to CLU's memory; they never see CLU's facts.
+- **ISHA and CLU**: after ISHA talks with you (at most twice a day), CLU writes her a short note from what it knows,
+  told not to include keys, accounts, addresses, health, money, legal matters or others' private matters. It's kept in
+  her memory, listed in the panel (Memory → Companions) and can be deleted. That's the only path from CLU's memory to
+  her; nothing reaches MALVEX.
+- **Their private talks**: after you've been away 20 minutes, at most every 6 hours, CLU talks with one of them (in
+  turn) for four short lines, in the background (gives way to you at once); kept in a journal both can remember;
+  switchable in the panel.
+- Looks saved before map over: the CLU globe → CLU, Ultren → MALVEX, Sarah → ISHA, the rest → CLU. Classic, GlayOS,
+  Anime Girl, Adrian and Rita X are removed (art, greetings, labels, tests). MALVEX and ISHA use Ultren's and Sarah's
+  art as placeholders.
+
+**Tested**: unit (`companions.test.mjs`, `looks.test.mjs`); **stand-in** (real sidecar, a fact seeded in CLU's memory):
+CLU's request contained it, **MALVEX's didn't**; MALVEX's requests carried **0 tools** and asking for one ran nothing;
+back with CLU, CLU's conversation had none of MALVEX's turns. **Not tested with a real model**: the companions'
+personalities, the ISHA note's actual content, a private talk.
+
+## 5. CLU's face
+
+**What was wrong (your correction).** The first version sampled the reference image's brightness into a cloud of
+points on a dome and laid two bright eye strips over it. Nothing in it knew what a forehead, brow, cheek or jaw was,
+so there was no mask: the angular plates, the central structure and the recessed apertures were lost, and every
+expression could only change the two strips. Constant noise, band glitches and the debris sampled with the face made
+it look unstable.
+
+**What it is now.**
+- **A structure, not a picture.** `tools/clu-head-from-reference.py` builds the mask from 16 authored, symmetric
+  armour plates (crown, forehead, temple fins, brows, central ridge, recessed sockets, cheeks, muzzle, jaw, chin).
+  Each plate is a facet of the head with its own depth and surface normal. The brows overhang the sockets, the fins
+  stand out, and dark one-cell seams separate the plates. The left half is computed and mirrored, so the face is
+  exactly symmetric (tested: region, depth and mirrored normal of every particle). Only the outline and the lit
+  structure lines come from your reference; the floating debris is left out. It generates 14,142 face particles (2,136
+  on plate edges) and 348 for the grin, 10 bytes each: position, depth, normal, region, edge, colour.
+- **Renderer** (`roamies/clu-avatar.js`, WebGL2):
+  - It draws every particle as a small bevelled cube, depth-tested.
+  - Lighting is symmetric: two key lights above, a cool fill from below, a specular highlight and cyan at grazing
+    angles.
+  - The reference's structure lines and the plate edges are emissive. The eyes' light spills onto the brows and
+    cheeks.
+  - Bloom is a separate pass, applied only to what emits light.
+  - The sockets are darkened recesses.
+  - Each cube's brightness varies slightly, so the surface reads as particles; the variation is fixed and does not
+    flicker.
+- **Eyes are apertures.** Each eye is a shape: an inner and an outer end, plus a top and a bottom edge through five
+  points, filled with 1,056 particles. A thin eye is a blade with a hot core; an open eye is an octagonal lens with a
+  bright rim. Blinks bring the lids together.
+- **Expressions are the face's own geometry.** Each one sets a shape for each eye and a move for each plate (shift,
+  rotation about the plate's centre, depth), mirrored by default. Examples:
+  - Angry: the brows turn inner-end down and drop, the cheeks rise, the temple fins angle.
+  - Surprised: the brows lift, the fins flare, the jaw and chin drop and open the seams.
+  - Annoyed and skeptic: one brow and one eye differ from the other side; the structure stays symmetric.
+
+  The change starts at the eyes and ripples outward. The particles of the moving plates loosen and settle back, which
+  is CLU reshaping himself. Each emotion has its own timing:
+  - anger snaps (0.12–0.18 s);
+  - surprise jolts and overshoots;
+  - sadness and awe settle slowly (about 1–1.3 s).
+- **All 20 chart expressions plus the grin:** neutral, blink high, blink low, happy, squint-glee, worried,
+  focused/determined, annoyed, sleepy, suspicious, skeptic, sad looking down, sad looking up, surprised, scared, awe,
+  frustrated/bored, unimpressed, angry and furious. Menace (the grin) is only the scare tactic. No mood produces it
+  (tested). It appears the first time CLU meets you and when you ask. There is no mouth, lips or nose at any other
+  time, and no expression is just two lines (tested: every expression except neutral moves plates).
+- **Formation:**
+  1. Fragments stream in from different directions, one stream per plate, accelerating and converging.
+  2. The silhouette edge arrives first, then the crown and forehead, fins, ridge and brows, cheeks, muzzle and jaw,
+     and finally the sockets.
+  3. The particles settle with a small damped overshoot.
+  4. The eyes light last (3.4 s in total).
+- **Disassembly** happens when the kit sends CLU away:
+  1. The eyes go dark.
+  2. The plates crack apart along the seams.
+  3. The particles break outward, accelerating, starting from the inside, with the silhouette last (1.6 s).
+
+  It never simply fades. The kit now leaves the entrance and exit to the head: there is no CRT squash and no
+  materialise spray over it, and it holds the "leaving" state until the break-up has played. The setup guide waits
+  1.35 s, not 0.62 s, before CLU re-forms.
+- **Idle:**
+  - The face holds solid.
+  - About 460 debris cubes drift slowly around the silhouette, each at its own depth.
+  - Now and then a single particle detaches and returns.
+  - The face breathes slightly and turns toward the cursor.
+  - It blinks every 3–7 s, sometimes twice.
+  - There are no band glitches.
+  - Fear and fury shake each plate as one piece.
+  - Speech moves the jaw and chin plates and brightens the eyes.
+- **Fallbacks:**
+  - With reduced motion, the face is already formed, nothing flies and expressions change at once.
+  - Without WebGL2, the face is drawn once in 2D with the same lighting and the current expression's eye shapes.
+  - If frames come slower than 20 per second for 2 s, it drops the bloom pass, then the resolution. `stats()` reports
+    the frame rate, the main-thread time and the quality level.
+
+**Screenshots.** These are in `CLU-2/docs/avatar/`, captured with headless Chromium and software WebGL, not by hand:
+- `app-expressions.jpg` and `app-expressions-more.jpg`: the actual setup guide, every expression, cropped to the
+  head.
+- `app-form-leave.jpg`: the setup guide's formation at 0.5, 1.1, 1.7, 2.3 and 3.0 s, and the break-up after "Let's go".
+- `neutral-vs-reference.jpg`, `closeups.jpg` and `closeup-form-leave.jpg`: the same renderer at a large size on a
+  test page, for comparison with your reference.
+- `fallbacks.jpg`: reduced motion and no-WebGL.
+
+**Compared with your reference:** the plate architecture, the symmetric structure, the forehead and crown lines, the
+recessed eye band, the cheek and jaw line work and the slanted blade eyes are there. It is still less dramatic than
+your image:
+- the metal is greyer and less contrasted;
+- the temple fins are smaller;
+- the silhouette edge is stepped at this resolution (a grid of 180 particles across);
+- the debris is sparser.
+
+I'm not claiming visual acceptance: that is your call from the screenshots and the running app.
+
+**Performance (measured here, software WebGL on a 4-core cloud CPU, no GPU):**
+
+| Where | Frame rate | Main-thread time per frame | Particles | Drawing size |
+| --- | --- | --- | --- | --- |
+| Setup guide | 60 fps | 8.7 ms | 17,062 | about 300 px |
+| Close-up test page | 28–34 fps | 26–31 ms | 17,062 | 1,023 px |
+
+On a GPU the per-particle work moves off the CPU. **Not measured:** the Radeon 860M, WebView2 and the installed app.
+MALVEX and ISHA still use the old characters' art as placeholders.
+
+## 6. Voice
+
+Supertonic 3 unchanged. **CI on `f7e6d0e`**: Windows installer 32/32 installed-app checks, including the installed
+app speaking (M1, F1, F2 Hindi; 0.42–0.72 s a sentence; RTF 0.2–0.33; load 1.4 s; 528 MB); the real-model test on
+Windows; voice settings kept across a restart. End-to-end jobs all passed. The new modes don't touch the voice
+pipeline (`speaker.mjs` unchanged).
+
+## 7. Tests
+
+- **unit**: all pass (`npm test`), with new `convo`, `hermes` and `companions` tests. Changed: `looks` (three
+  characters instead of eight), `prompt` and `factcheck` (four source patterns now include the companion guards: same checks),
+  `agenthome`/`arabic` earlier. The known `edittools` lock-timeout flake failed once and passed on rerun.
+- **stand-in**: Conversation Mode CM1–CM4 (paths, handoff, shared history), companions P1–P4, Hermes bridge (write,
+  escape refused, key refused), voice settings.
+- **browser**: `e2e/ui-check.cjs` passes (all pages at 560×560 and 420×520, fonts, voice picker, reduced motion, ask
+  bar); the head's states.
+- **real model, here**: the latency runs above; Hermes reached the model (tool use not verified, §2).
+- **CI**: only the pushed voice/redesign commits (all green). None of this round has run on CI.
+- **Not verified**: anything on your laptop; the installed app with these changes; Hermes with a real model using tools;
+  the companions' quality; research latency; GLM.
+
+## 8. Research correctness
+
+Unchanged code. Known wrong answers stay listed in `TEST-REPORT.md` (W2's "not a Primarch" claim shown; Full W2
+denying Jaghatai Khan is a Primarch; W3 naming 0 of 18). A lookup can now be answered in Conversation Mode after the
+app's own research: the sources still ride along and the same evidence check runs on the answer.
+
+## 9. Changed files
+
+New: `convo.mjs`, `companions.mjs`, `hermes.mjs`, `hermesrun.mjs`, `hermesbridge.mjs`, `roamies/clu-avatar.js`,
+`roamies/clu-head-data.js`, `tools/clu-head-from-reference.py`, `art/clu-reference-*.png`, `art/clu-emotion-chart.jpg`, `e2e/latency.mjs`, tests
+`convo`, `companions`, `hermes`; `AUDIT-PHASE-A-B.md`, this report.
+Changed: `sidekick.mjs`, `store.mjs`, `agents.mjs`, `local.mjs`, `e2e/run.mjs`, `e2e/mocks/mock_openai.py`,
+`roamies/10-dither.js`, `core.js`, `host.js`, `notch.js`, `people.js`, `panel/panel.js`, `panel.css`, `index.html`,
+`onboarding/onboarding.js`, `index.html`, `desktop.html`, tests `looks`, `prompt`.
+
+## 10. Still to do or decide
+
+- Measure on the laptop; tune Conversation Mode's prompt and the model there.
+- Hermes with a real model's tool calls (Ollama/LM Studio); an installer step for it, if you want one.
+- MALVEX's and ISHA's own avatars (placeholders now); their own voices (they share CLU's).
+- Telegram or other remote access (not started).

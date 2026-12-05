@@ -806,8 +806,8 @@
     get style() { return drop() ? 'drop' : 'spread'; },
     // The name on the capsule: the look's own (JARVIS, Roamie, …).
     set name(v) { $('.nc-mark').textContent = String(v || 'CLU'); if (st.open) apply(shape); },
-    // The look in the lens: 'jarvis', a person ('anime', 'sarah', 'adrian', 'rita', 'ultren', 'glayos'), or 'classic' (the Roamie blob).
-    set look(v) { st.look = String(v || 'jarvis'); jst.swing = null; },
+    // The look in the lens: a character (CLU, MALVEX, ISHA: their art by R.artOf), 'jarvis', a person, or 'classic'.
+    set look(v) { st.look = String(R.artOf?.(v || 'clu') ?? v ?? 'jarvis'); jst.swing = null; },
     set style(v) {
       const d = v === 'drop';
       if (d === drop()) return;

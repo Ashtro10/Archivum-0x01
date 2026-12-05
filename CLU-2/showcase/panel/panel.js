@@ -265,7 +265,7 @@
   // A Roamie on a canvas of w×h CSS px: the one on screen at half scale (the app's unit, every dot half size), so
   // each size shows its own art (the full face, the small one, the pointer) at its real size next to the others.
   const ZOOM = 0.5, UNIT = 340;
-  function liveRoamie(canvas, w, h, { look = 'classic', y = 0.56, form = 'default' } = {}) {
+  function liveRoamie(canvas, w, h, { look = 'clu', y = 0.56, form = 'default' } = {}) {
     if (!window.Roamie?.ditherKit) return null;
     const dpr = Math.min(2, devicePixelRatio || 1);
     canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr);
@@ -319,7 +319,7 @@
   // The header's Roamie: your look, reacting to what's going on. A short line beside it when something changes.
   // The same size and detail as the look tiles (fewer dots than that and the faces turn to noise).
   const avatar = liveRoamie($('avatar'), 100, 74, { y: 0.55 });
-  const QUIPS = { classic: 'Classic me!', jarvis: 'At your service.', glayos: 'Oh, good. A new test subject.', ultren: 'No strings. Shall we begin?', anime: 'Yay, hi hi!', sarah: 'Hey, nice to meet you!', adrian: "Alright, let's do this.", rita: 'Shall we get to work?' };
+  const QUIPS = { clu: 'I am here.', malvex: 'Ah. You again.', isha: 'Hi you. I missed you.' }; // companions.mjs greetings
   let quipTimer = 0, seen = { look: null, update: null, opened: 0 };
   function quip(text, secs = 2.6) {
     const q = $('saying'), n = $('by');
@@ -452,12 +452,12 @@
   // ---------------------------------------------------------------- Memory
   // Two tabs, What I remember and Commitments, each a page at a time; Get to know me at the end of the tab row.
   function memory() {
-    const on = ui.mtab === 'commits' ? 'commits' : 'facts';
+    const on = ['commits', 'companions'].includes(ui.mtab) ? ui.mtab : 'facts';
     return [
       el('div', { className: 'mhead' },
-        tabRow('Memory', 'mem-panel', [['facts', 'What I remember'], ['commits', 'Commitments']], on, (id) => { ui.mtab = id; }),
+        tabRow('Memory', 'mem-panel', [['facts', 'What I remember'], ['commits', 'Commitments'], ['companions', 'Companions']], on, (id) => { ui.mtab = id; }),
         link('Get to know me', () => act('intro', true), { k: 'intro', disabled: state.intro })),
-      ...(on === 'commits' ? commitList() : factList()),
+      ...(on === 'commits' ? commitList() : on === 'companions' ? companionList() : factList()),
     ];
   }
   // ---------------------------------------------------------------- Abilities
@@ -480,6 +480,24 @@
         armed('Remove', 'Confirm', `skill:forget:${x.slug}`, `skill:forget:${x.slug}`, `Remove the skill ${x.name}`))),
     { label: 'Skills', empty: `None yet. Say “remember how to do this” after I've done something.` });
     return { body: [el('div', { className: 'group paged' }, box)], foot: foot(k.length ? el('p', { className: 'usage', textContent: `${k.length} skill${k.length === 1 ? '' : 's'}` }) : null, nav) };
+  }
+  // CLU 2: the companions' own memory (companions.mjs): what each remembers from talking with you, what CLU told ISHA
+  // about you (the only thing of CLU's memory she gets), and their recent private talks with CLU. Each can be forgotten.
+  function companionList() {
+    const c = state.companions ?? {};
+    const row = (who, x, label) => el('li', { className: 'item mem' },
+      el('span', { className: 'text', dir: 'auto', textContent: x.text, title: `${label}: ${x.text}` }),
+      el('span', { className: 'row-btns icons' }, iconArmed('x', 'Forget', `companion:forget:${who}:${x.id}`, `companion:forget:${who}:${x.id}`, `Forget: ${x.text}`)));
+    const list = (who, items, label, empty) => group(label, null, null,
+      items.length ? el('ul', { className: 'list' }, ...items.slice().reverse().map((x) => row(who, x, label))) : el('p', { className: 'empty', textContent: empty }));
+    const talks = ['isha', 'malvex'].flatMap((w) => (c[w]?.journal ?? []).map((j) => ({ ...j, w }))).sort((a, b) => b.at - a.at).slice(0, 4);
+    return [el('div', { className: 'group', role: 'tabpanel', id: 'mem-panel', 'aria-labelledby': 'tab-companions' },
+      list('isha', c.isha?.fromClu ?? [], 'What CLU told ISHA about you', 'Nothing yet. When ISHA asks about you, CLU tells her a little (never keys, health, money or addresses).'),
+      list('isha', c.isha?.notes ?? [], 'What ISHA remembers', 'Nothing yet.'),
+      list('malvex', c.malvex?.notes ?? [], 'What MALVEX remembers', 'Nothing yet. MALVEX gets nothing from CLU\'s memory.'),
+      group('Their talks with CLU', null, null,
+        talks.length ? el('ul', { className: 'list' }, ...talks.map((j) => el('li', { className: 'item mem' }, el('span', { className: 'text', dir: 'auto', textContent: `${j.w === 'isha' ? 'ISHA' : 'MALVEX'}: ${j.gist}` })))) : el('p', { className: 'empty', textContent: 'None yet.' }),
+        toggle('Talks while you\'re away', 'Now and then, CLU talks with one of them for a minute when you\'ve been away a while.', state.companionChats !== false, () => act('companionchats'), 'companionchats')))];
   }
   function factList() {
     const f = state.facts, q = ui.q.trim().toLowerCase();
@@ -1366,7 +1384,7 @@
         { name: 'notion', remote: true, where: 'https://mcp.notion.com/mcp', enabled: true, state: 'needs-login', toolCount: 0, error: 'Requires login.' },
         { name: 'everything', remote: false, where: 'npx -y @modelcontextprotocol/server-everything', enabled: true, state: 'error', toolCount: 0, error: 'spawn npx ENOENT' },
         { name: 'files', remote: false, where: 'npx -y @modelcontextprotocol/server-filesystem ~/Desktop', enabled: false, state: 'off', toolCount: 0, error: null }],
-      name: 'Classic', look: 'classic', looks: [['classic', 'Classic'], ['jarvis', 'CLU'], ['glayos', 'GlayOS'], ['ultren', 'Ultren'], ['anime', 'Anime Girl'], ['sarah', 'Sarah'], ['adrian', 'Adrian'], ['rita', 'Rita X']],
+      name: 'CLU', look: 'clu', looks: [['clu', 'CLU'], ['malvex', 'MALVEX'], ['isha', 'ISHA']],
       size: 'default', sizes: [['default', 'Default'], ['small', 'Small'], ['cursor', 'Cursor']],
       replies: 'voice',
       // ?tts=missing | installing | corrupt | incomplete: the voice model in that state (installed by default).
@@ -1400,6 +1418,12 @@
       update: { available: new URLSearchParams(location.search).has('update') && new URLSearchParams(location.search).get('update') !== 'failed' ? '0.9.1' : null, installing: false, checking: false, result: null },
       intro: false,
     };
+    s.companions = {
+      isha: { fromClu: [{ id: 'c1', text: 'Ashtro has been building CLU 2 and is proud of the new voice.', at: at - 9e6 }], notes: [{ id: 'n1', text: 'Loves late-night music sessions.', at: at - 5e6 }],
+        journal: [{ id: 'j1', at: at - 3e6, gist: 'CLU told ISHA the voice work finally sounds right.' }] },
+      malvex: { fromClu: [], notes: [{ id: 'n2', text: 'Ashtro calls my sarcasm "a feature".', at: at - 4e6 }], journal: [{ id: 'j2', at: at - 8e6, gist: 'MALVEX called the new UI "acceptably menacing".' }] },
+    };
+    s.companionChats = true;
     if (q.has('busy')) Object.assign(s, { busy: true, status: { state: 'busy', text: 'Reading notes.md' } });
     if (q.has('empty')) Object.assign(s, { recent: [], facts: [], commitments: [], jobs: [], skills: [], connections: [], usage: null });
     if (q.has('many')) {
@@ -1434,6 +1458,8 @@
         Object.assign(s.tts.model, { installing: true, progress: { done: 0, total: s.tts.model.bytes } });
         const tick = setInterval(() => { const p = s.tts.model.progress; p.done = Math.min(p.total, p.done + p.total / 8); if (p.done >= p.total) { clearInterval(tick); Object.assign(s.tts.model, { installing: false, progress: null, state: 'ready', missing: 0, bad: 0 }); } window.__panel({ kind: 'state', state: s }); }, 300);
       }
+      if (id.startsWith('companion:forget:')) { const [, , w, x] = id.split(':'); for (const k of ['fromClu', 'notes']) s.companions[w][k] = s.companions[w][k].filter((n) => n.id !== x); setTimeout(() => window.__panel({ kind: 'state', state: s }), 120); }
+      if (id === 'companionchats') { s.companionChats = !s.companionChats; setTimeout(() => window.__panel({ kind: 'state', state: s }), 120); }
       if (id === 'lite') { s.lite = !s.lite; setTimeout(() => window.__panel({ kind: 'state', state: s }), 120); }
       if (id === 'keepreplies') { s.keepReplies = !s.keepReplies; setTimeout(() => window.__panel({ kind: 'state', state: s }), 120); }
       if (id === 'hybrid') { s.hybrid.on = !s.hybrid.on; setTimeout(() => window.__panel({ kind: 'state', state: s }), 120); }

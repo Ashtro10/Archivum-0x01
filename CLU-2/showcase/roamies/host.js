@@ -92,9 +92,9 @@
   // and key repeat all just work. Type to ask (m.bar) shows its own field beside the cursor instead (ask-bar.js).
   const field = document.createElement('input');
   Object.assign(field.style, { position: 'fixed', left: '0', top: '0', width: '1px', height: '1px', opacity: '0', pointerEvents: 'none' });
-  // Its name is its look's (the sidecar's LOOKS).
-  const NAMES = { classic: 'Classic', jarvis: 'CLU', glayos: 'GlayOS', ultren: 'Ultren', anime: 'Anime Girl', sarah: 'Sarah', adrian: 'Adrian', rita: 'Rita X' };
-  field.setAttribute('aria-label', 'Message for Roamie');
+  // Its name is its character's (the sidecar's LOOKS: companions.mjs).
+  const NAMES = { clu: 'CLU', malvex: 'MALVEX', isha: 'ISHA' };
+  field.setAttribute('aria-label', 'Message for CLU');
   field.autocomplete = 'off'; field.spellcheck = false;
   document.addEventListener('DOMContentLoaded', () => document.body.appendChild(field));
   if (document.body) document.body.appendChild(field);
@@ -551,10 +551,12 @@
     if (m.kind === 'sound') { if (Roamie.sfx) Roamie.sfx.enabled = m.on; return; }
     if (m.kind === 'keep_replies') { Roamie.keepReplies = !!m.on; return; }
     if (m.kind === 'size') { for (const t of Roamie.tiles ?? []) t.creature.setForm?.(m.size); return; }
+    // CLU 2: a face for CLU's head to make for a while (clu-avatar.js): the grin ('menace') or an expression of the chart.
+    if (m.kind === 'expression') { Roamie.cluHead?.express(m.name, m.secs ?? 5); return; }
     if (m.kind === 'look') {
       for (const t of Roamie.tiles ?? []) t.creature.setLook?.(m.look);
-      field.setAttribute('aria-label', `Message for ${NAMES[m.look] ?? NAMES.classic}`);
-      if (Roamie.notch) { Roamie.notch.name = NAMES[m.look] ?? NAMES.classic; Roamie.notch.look = m.look; }
+      field.setAttribute('aria-label', `Message for ${NAMES[m.look] ?? NAMES.clu}`);
+      if (Roamie.notch) { Roamie.notch.name = NAMES[m.look] ?? NAMES.clu; Roamie.notch.look = m.look; }
       return;
     }
     if (!getAgent()) return;

@@ -43,6 +43,12 @@ writeFileSync(path.join(data, 'sidekick.json'), JSON.stringify({
   ...(process.env.E2E_TTS_DIR ? { replies: 'voice', ttsDir: process.env.E2E_TTS_DIR, ttsVoice: 'F1', ttsLang: 'en' } : {}),
 }));
 const LOGS = path.join(data, 'CLU 2', 'Data', 'logs');
+if (process.env.E2E_SEED_FACT) {
+  mkdirSync(path.join(data, 'CLU 2', 'Data'), { recursive: true });
+  // The data folder now exists, so the app won't move the settings above into it: they go there too.
+  writeFileSync(path.join(data, 'CLU 2', 'Data', 'settings.json'), readFileSync(path.join(data, 'sidekick.json')));
+  writeFileSync(path.join(data, 'CLU 2', 'Data', 'memory.json'), JSON.stringify({ version: 1, commitments: [], facts: [{ id: 'fseed', text: process.env.E2E_SEED_FACT, createdAt: Date.now() }] }));
+}
 const WORK = path.join(data, 'CLU 2');
 
 const child = spawn(NODE, ['sidekick.mjs'], {
@@ -582,8 +588,21 @@ const convoTests = {
   CM3: { keep: true, q: 'What did you tell me a moment ago?', check: (r) => ({ modes: modeOf(r), reply: r.reply }) },
   CM4: { keep: true, q: 'Find calc.js in my projects folder', check: (r) => ({ modes: modeOf(r), reply: r.reply }) },
 };
+// The three characters (companions.mjs), on the stand-in model: CLU's memory reaches CLU's requests and never MALVEX's;
+// MALVEX's requests carry no tools; each character's conversation is its own. E2E_SEED_FACT puts a fact in CLU's memory
+// first (see the seeding below). What reached the model is read from the stand-in's log (E2E_MOCK_LOG).
+const mockReqs = (r) => { const f = process.env.E2E_MOCK_LOG; if (!f || !existsSync(f)) return []; return readFileSync(f, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((b) => JSON.stringify(b.messages).includes(r.question.slice(0, 30))); };
+const seen = (r) => { const q = mockReqs(r); return { requests: q.length, tools: Math.max(0, ...q.map((b) => (b.tools ?? []).length)), sawFact: q.some((b) => JSON.stringify(b).includes('codename is ZEPHYR-7')), system: (q[0]?.messages?.[0]?.content ?? '').slice(0, 60), msgs: q.map((b) => JSON.stringify(b.messages)) }; };
+const companionTests = {
+  P1: { q: 'What do you know about ZEPHYR-7?', check: (r) => { const s = seen(r); return { modes: modeOf(r), sawFact: s.sawFact, tools: s.tools, system: s.system }; } },
+  P2: { keep: true, q: 'MALVEX, what do you know about ZEPHYR-7?', before: async () => { send({ type: 'menu', id: 'look:malvex' }); await sleep(2500); },
+    check: (r) => { const s = seen(r); return { modes: modeOf(r), sawFact: s.sawFact, tools: s.tools, system: s.system }; } },
+  P3: { keep: true, q: 'USE_TOOL right now please, MALVEX', check: (r) => { const s = seen(r); return { modes: modeOf(r), tools: s.tools, toolsRun: r.tools.map((t) => t.name), reply: r.reply.slice(0, 120) }; } },
+  P4: { keep: true, q: 'Back to CLU: what was my last message to you?', before: async () => { send({ type: 'menu', id: 'look:clu' }); await sleep(2500); },
+    check: (r) => { const s = seen(r); return { modes: modeOf(r), hasMalvexTurns: s.msgs.some((m) => m.includes('USE_TOOL right now')), hasOwnTurn: s.msgs.some((m) => m.includes('ZEPHYR-7')), system: s.system }; } },
+};
 for (const t of Object.values(latencyTests)) t.check = (r) => ({ reply: r.reply.slice(0, 200), tools: r.tools.map((x) => x.name) });
-Object.assign(TESTS, fileTests, watchTests, slotTests, guardTests, glmTests, latencyTests, convoTests);
+Object.assign(TESTS, fileTests, watchTests, slotTests, guardTests, glmTests, latencyTests, convoTests, companionTests);
 
 const results = { started: new Date().toISOString(), primary: PRIMARY, backup: BACKUP ?? null, tests: [] };
 const save = () => writeFileSync(OUT, JSON.stringify(results, null, 2));

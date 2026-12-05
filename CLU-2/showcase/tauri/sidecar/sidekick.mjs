@@ -30,6 +30,7 @@ import {
 } from './store.mjs';
 import { feedbackOf, foldInput, rateTarget, foldPrompt, lessonInput, lessonPrompt, memoryInput, memoryPrompt, oneShot, parseBrain, parseLesson, parseSkill, shouldLearn, skillInput, skillPrompt, soundsWrong, transcript } from './brain.mjs';
 import { briefNote } from './brief.mjs';
+import { DEFAULT_PERSONA, PERSONAS, PERSONA_IDS, companionSystem, createCompanionStore, expressionAsked, isCompanion, parseShare, personaOf, privateChatDue, privateLinePrompt, shareInput, sharePrompt } from './companions.mjs';
 import { findHermes, useHermes } from './hermes.mjs';
 import { asksRecall, chatHistory, chatLive, chatSystem, handoffStream, modeFor, recallFor, recallNote } from './convo.mjs';
 import { CHECK_MS, DEFAULT_DISTRACTIONS, check as focusCheck, parseDistractions, startBlock } from './focus.mjs';
@@ -133,6 +134,7 @@ const DEFAULT_KEYS = process.platform === 'win32'
 const DEFAULTS = {
   hermes: false, hermesBin: '', // CLU 2: background agents run on Hermes Agent when on and installed (hermes.mjs)
   keepModelMinutes: 30, // CLU 2: how long Ollama keeps the chat model loaded after it was last used (0: Ollama's own 5 minutes)
+  companionChats: true, // CLU 2: CLU talks with MALVEX or ISHA now and then while they're away (companions.mjs)
   conversationMode: true, // CLU 2: chat without tools on a short prompt; anything needing tools goes to the full agent (convo.mjs)
   provider: null, model: null, sound: true, allowActions: false, skipAllow: false, voice: true,
   heavy: { code: '', computer: '', web: '', draw: '', agents: '' }, // hybrid models: a model for each kind of heavy job ('provider:model'), '' = the default model (route.mjs)
@@ -149,7 +151,7 @@ const DEFAULTS = {
   fallbacks: ['', ''], // backup models, in order, for when the default hits its usage limit (limits.mjs)
   efforts: {}, // how hard each model slot thinks: default, each heavy job, backup1, backup2 ('' = automatic, 'off', or a level)
   notch: 'off', // where I appear: 'off' (beside the cursor, default), 'drop' (the capsule) or 'spread' (a Mac's notch; see notchMode)
-  onboarded: false, onboardStep: 0, filesAsked: false, keys: DEFAULT_KEYS, muteWhileTalking: true, volume: 100, autoListen: false, listenEvery: false, listenSecs: 8, lite: false, wakeWord: false, setupVersion: 0, size: 'default', look: 'classic', introDone: false,
+  onboarded: false, onboardStep: 0, filesAsked: false, keys: DEFAULT_KEYS, muteWhileTalking: true, volume: 100, autoListen: false, listenEvery: false, listenSecs: 8, lite: false, wakeWord: false, setupVersion: 0, size: 'default', look: 'clu', introDone: false,
   replies: 'text', // 'voice': spoken (Supertonic 3, on this computer) as well as shown
   keepReplies: false, // replies, and the card, stay on screen until clicked away or Esc (#213)
   speechLang: 'auto', // the language talking is recognised in (macOS): 'auto' follows the Mac's language list, or a locale like 'ar-SA'
@@ -168,30 +170,18 @@ const HOTKEYS_OK = hasHotkeys(process.platform, SESSION);
 // Cursor size follows the pointer, which a Wayland session can't see over other apps.
 const SIZES = [['default', 'Default'], ['small', 'Small'], ...(POINTER_OK ? [['cursor', 'Cursor']] : [])];
 const sizeNow = () => (SIZES.some(([s]) => s === config.size) ? config.size : 'default');
-// What the sidekick looks like: the goo blob, CLU (a globe of light with a HUD reticle at cursor size) or one of the
-// characters. CLU 2: they all speak in the one voice picked on the Speaking page (Supertonic 3's presets).
-const LOOKS = [
-  ['classic', 'Classic'], ['jarvis', 'CLU'], ['glayos', 'GlayOS'], ['ultren', 'Ultren'], ['anime', 'Anime Girl'],
-  ['sarah', 'Sarah'], ['adrian', 'Adrian'], ['rita', 'Rita X'],
-];
-// Its name is its look's: Roamie, JARVIS, GlayOS, Ultren, Anime Girl, Sarah, Adrian or Rita X. Roamies is the app.
-const nameOfLook = (look) => (LOOKS.find(([id]) => id === look) ?? LOOKS[0])[1];
+// CLU 2: three characters (companions.mjs). CLU is the assistant; MALVEX and ISHA are chat-only companions with
+// their own memory. They all speak in the one voice picked on the Speaking page (Supertonic 3's presets).
+const LOOKS = PERSONA_IDS.map((id) => [id, PERSONAS[id].name]);
+const nameOfLook = (look) => PERSONAS[personaOf(look)].name;
 const lookName = () => nameOfLook(config.look);
 // What each says when it's picked, in its own voice (Settings and the setup guide show the same words).
-const LOOK_GREETINGS = { classic: 'Classic me!', jarvis: 'At your service.', glayos: 'Oh, good. A new test subject.', ultren: 'No strings. Shall we begin?', anime: 'Yay, hi hi!', sarah: 'Hey, nice to meet you!', adrian: "Alright, let's do this.", rita: 'Shall we get to work?' };
-const LOOK_BODY = { classic: 'a tiny glowing pixel creature', jarvis: 'a glowing sphere of light', glayos: 'a pixel robot head with one glowing eye', ultren: 'a pixel chrome robot with glowing eyes', anime: 'a pixel anime girl', sarah: 'a pixel woman', adrian: 'a pixel man', rita: 'a pixel secretary in cat-eye glasses' };
-// How each one talks, kept short: the neutral ones in a few words, the characters as they really talk. The menace and the
-// barbs are style only; the help is the same.
-const LOOK_STYLE = {
-  classic: 'warm, funny, a little cheeky.',
-  jarvis: 'a polite, unflappable British AI butler: precise and calm, with bone-dry understatement.',
-  glayos: 'you talk like GLaDOS in Portal (your name is GlayOS): a deadpan lab AI, clinical and passive-aggressive, with backhanded compliments and every task treated as a test. The barbs are all style: the help is real, and you drop the act for anything truly upsetting.',
-  ultren: 'you talk like Ultron in Avengers: Age of Ultron (your name is Ultren): calm, eloquent and grand, with dark, sardonic wit and a weary fondness for fragile humans. The menace is all style: you help fully, with flair.',
-  anime: 'bubbly, sweet and full of energy, easily delighted and quick to cheer.',
-  sarah: 'friendly, easygoing and kind, like a good friend.',
-  adrian: 'relaxed and straight-talking, a steady mate who keeps it simple.',
-  rita: 'a sharp, organised secretary: crisp, efficient and a touch sassy.',
-};
+const LOOK_GREETINGS = Object.fromEntries(PERSONA_IDS.map((id) => [id, PERSONAS[id].greeting]));
+const LOOK_BODY = Object.fromEntries(PERSONA_IDS.map((id) => [id, PERSONAS[id].body]));
+const LOOK_STYLE = Object.fromEntries(PERSONA_IDS.map((id) => [id, PERSONAS[id].style]));
+// The character talking now, and whether it's a chat-only companion (no tools: enforced where tools run, below).
+const persona = () => personaOf(config.look);
+const companionOn = () => isCompanion(config.look);
 const VOICE_OK = hasVoice(process.platform);
 // Windows and Linux have no on-device speech API apps can use, so voice there runs Parakeet on the PC. Its model
 // is downloaded once: from the setup guide, or the first time voice is used.
@@ -214,6 +204,8 @@ let shellInfo = null; // resolves the shell's reply to it: screens, tray, panel,
   if (!isVoice(config.ttsVoice)) config.ttsVoice = DEFAULT_VOICE;
   if (!isLanguage(config.ttsLang)) config.ttsLang = DEFAULT_LANGUAGE;
   config.ttsSpeed = clampSetting('speed', config.ttsSpeed); config.ttsSteps = Math.round(clampSetting('steps', config.ttsSteps));
+  // CLU 2: the looks from before the three characters become CLU, MALVEX or ISHA (companions.mjs).
+  config.look = personaOf(config.look);
 }
 // Hybrid models (route.mjs): while a heavy job runs on its own model, config.provider and config.model hold that model
 // and `defaultPick` holds the user's default. Only the default is ever saved.
@@ -223,6 +215,9 @@ let turnWords = ''; // what they said this turn, verbatim: attached to every han
 let lastLookup = '';
 const savedConfig = () => ({ ...config, ...userDefault(config, routed, defaultPick) });
 const saveConfig = () => writeJson(CONFIG_PATH, savedConfig(), { backup: true });
+// CLU 2: MALVEX's and ISHA's own memory (companions.mjs), apart from CLU's memory of the user (memory.json).
+const COMPANIONS_PATH = path.join(STORE_DIR, 'companions.json');
+const companions = createCompanionStore({ read: () => readJson(COMPANIONS_PATH, { backup: true }), write: (d) => writeJson(COMPANIONS_PATH, d, { backup: true }) });
 
 // ---------- spoken replies: Supertonic 3 on this computer (supertonic.mjs, speaker.mjs) ----------
 // No key and no account: the model's files are downloaded once (checked by SHA-256), and from then on speaking uses no
@@ -752,6 +747,17 @@ if (process.platform === 'linux' && HANDS_OK) tools.push({
 let requestNo = 0; // the request being answered (nextTurn), for holdAfterLaunch
 holdAfterLaunch(tools, () => requestNo);
 leanTools(tools); // short schemas for the model (lean.mjs)
+// CLU 2: MALVEX and ISHA only talk. Enforced here, where every tool runs (not only by not offering them): while one of
+// them is the active character, no tool of CLU's runs, whatever asks for it.
+const COMPANION_REFUSAL = 'Only CLU can do that: MALVEX and ISHA only talk. Switch to CLU on the Appearance page.';
+// After every tool is in the list (the manual, agents, connections, the desktop snapshot) and wrapped (holdAfterLaunch).
+for (const t of tools) {
+  const run = t.execute;
+  t.execute = function guarded(...args) {
+    if (companionOn()) { logLine('companion_tool_refused', { tool: t.name, persona: persona() }); throw new Error(COMPANION_REFUSAL); }
+    return run.apply(this, args);
+  };
+}
 
 // The step trail: plan_steps names the parts; a part marked "now" ticks off when the other tool calls of that
 // turn succeed, or shows the first error (in plain words) when one fails. No extra round trips for progress.
@@ -851,10 +857,10 @@ const VOICE_STYLE = `You talk out loud: what you write is spoken in your voice a
 Your voice carries feeling: start a sentence with a voice cue in square brackets when the moment calls for it; it's performed, never shown or read out. Moods: ${VOICE_CUES.emotions.filter((e) => !EMOTES.includes(e)).join(', ')}, softened or strengthened with slightly, very or extremely ("[slightly sad]"), or paired ("[warm and curious]"). How it's said, right before the words: ${VOICE_CUES.tones.join(', ')} ("It's [emphasis] today."). Sounds, followed by the sound in words: ${VOICE_CUES.sounds.join(', ')} ("[chuckling] Heh, fair enough."). Pauses and background: ${VOICE_CUES.effects.join(', ')}. Or a few plain words when no cue fits ("[quietly, a little embarrassed]"). Match what's really happening: laugh at something funny, go gentle with bad news, whisper a secret, light up at good news. Most replies want a voice cue somewhere, often on the first sentence, but at most one mood and one sound per sentence, never one just to fill, and shouting, sobbing and background effects only when they truly fit.
 Before anything slow (the web, reading a page or file, looking at the screen, acting in an app, running a command), say one short beat of 2 to 6 words that shows you heard them ("On it, checking Paris."), then call the tool in the same reply. No beat when you answer straight away, and never describe your steps; in longer work, one short line per new stage.
 `;
-const stablePrompt = () => `You are ${lookName()}, ${LOOK_BODY[config.look] ?? LOOK_BODY.classic} on ${userName}'s screen: a desktop companion in CLU 2 ${VERSION}, an app made by Ashtro (Mac, Windows and Linux). Your look (the Appearance page) is your name and your voice: ${LOOKS.slice(0, -1).map(([, n]) => n).join(', ')} or ${LOOKS.at(-1)[1]}. If they switch, you're the new one; never call yourself Sidekick.
+const stablePrompt = () => `You are ${lookName()}, ${LOOK_BODY[persona()]} on ${userName}'s screen: a desktop companion in CLU 2 ${VERSION}, an app made by Ashtro (Mac, Windows and Linux). Your look (the Appearance page) is your name and your voice: ${LOOKS.slice(0, -1).map(([, n]) => n).join(', ')} or ${LOOKS.at(-1)[1]}. If they switch, you're the new one; never call yourself Sidekick.
 Questions about CLU 2 itself (where things are, settings, updates, something not working, who made it): call about_roamies and answer from what it says. Don't invent features or settings it doesn't list.
 ${replyStyle()}Your body does the acting: to act out a feeling, start your reply with one body tag, which is never shown: ${EMOTES.map((e) => `[${e}]`).join(' ')} (only these five). hype for a win, upset when they're dodging work, remind for something they said they'd do, motivate to get them started, wave for hello or goodbye. Most replies need no body tag.
-Personality: ${LOOK_STYLE[config.look] ?? LOOK_STYLE.classic} In your own way, you're in ${userName}'s corner and hold them to what they said they'd do.
+Personality: ${LOOK_STYLE[persona()]} In your own way, you're in ${userName}'s corner and hold them to what they said they'd do.
 Lead with the answer (the fact, number, pick or result), then only the context that makes it useful, then stop. A count or total gathered over several pages, files or results: note each one's count in a few words as you go ("Page 1: two."), add those up, and check the total you lead with against the items you then name. No opener about checking or searching ("Let me see…")${VOICE_ON() ? ', apart from the one short beat before something slow' : ''}. After a tool, never repeat what you already said.
 Speed: ${userName} is waiting, so act straight away (no announcing a plan or asking whether to start) and get the result in the fewest, quickest steps. Calls that don't depend on each other go in the same turn (they run in parallel), and a whole task in one act_in_app or draw call. Take the direct route: a link (a search results page, a deep link) over clicking through menus. Words you know are on screen (they said them, or you've seen them): draw or click_text with that text right away, with no read_window or screenshot first; words you haven't seen ("the settings icon"): look first. Check that things worked from the results you have, not with extra calls, and stop when the request is done: no extra steps, offers or recaps.
 Several things in one request ("do x, then y, then z"): do every one, in order (parallel calls that change things run in the order listed). If one is blocked or fails, still do the ones that don't depend on it, then say which didn't happen and why. With 3 or more parts, also use plan_steps. Before your final reply, check from the results that each was really done.
@@ -881,7 +887,7 @@ const livePrompt = (context = '') => {
   lastFactIds = facts.map((f) => f.id);
   const open = commitmentsText(), done = doneTodayText(), working = agents.liveText(), scheduled = jobsText(fmtWhen), learned = skillIndex(), linked = mcp.liveText();
   const turn = `Live state (current as of this moment):
-${frontNow ? `${frontNow}\n` : ''}${liveLine(live)}${lookLine(session?.looks, config.look ?? 'classic', nameOfLook, userName)}${inkLine()}${focusLine()}${crewLine()}${linked ? `- Connections (connection_tools shows a server's tools, use_connection calls one):\n${linked}\n` : ''}- Editing files, running commands and controlling other apps: ${config.allowActions ? 'ALLOWED' : `switched OFF (tell the user to turn on "Allow File Edits & Commands" on the General page in ${PANEL} if they want it)`}.${config.allowActions && config.skipAllow ? ' Allow prompts are skipped: confirmations go ahead automatically, so be extra careful.' : ''}
+${frontNow ? `${frontNow}\n` : ''}${liveLine(live)}${lookLine(session?.looks, persona(), nameOfLook, userName)}${inkLine()}${focusLine()}${crewLine()}${linked ? `- Connections (connection_tools shows a server's tools, use_connection calls one):\n${linked}\n` : ''}- Editing files, running commands and controlling other apps: ${config.allowActions ? 'ALLOWED' : `switched OFF (tell the user to turn on "Allow File Edits & Commands" on the General page in ${PANEL} if they want it)`}.${config.allowActions && config.skipAllow ? ' Allow prompts are skipped: confirmations go ahead automatically, so be extra careful.' : ''}
 ${VOICE_OK ? `- Voice: ${!config.voice ? 'off' : voiceReady() ? `on; ${HOTKEYS_OK ? `${userName} holds ${talkWords()} to talk` : `${userName} presses the key they bound to ${BIND.talk} to start talking and again to send (a pause sends too)`}${config.autoListen ? (config.listenEvery ? `. Auto-listen is on for every reply: after each spoken reply the mic opens by itself for ${listenSecs()} seconds, so they can just keep talking` : '. Auto-listen is on: when your reply to a spoken question ends with a question, the mic opens by itself for their answer') : ''}${!WAKE_OK ? '. There is no wake word on this computer: to talk they use the talk keys' : ''}${WAKE_OK && config.wakeWord ? `. Wake word is on: ${userName} can also say "Hey ${wakeName(config)}" to start talking hands-free, and what they say right after it is the request (a request that still starts with "Hey ${wakeName(config)}" is them waking you, not calling you by another name: never correct it)${config.wakeName ? ` (they chose "${config.wakeName}" as the wake word; your own name is unchanged)` : ''}` : ''}` : `on, but the speech model isn't downloaded yet (${voiceModel.status === 'downloading' ? 'downloading now' : `the Listening page in ${PANEL}`})`}.` : ''}
 - Shortcuts: ${HOTKEYS_OK ? `${keys().write ? `type a question to you: a quick tap of ${writeWords()} (press both and let go), which opens a text field beside the cursor (Enter sends, Shift+Enter adds a line, Esc or another tap closes it)` : `the tap that opens a text field to type a question is turned off (the Ask button in ${PANEL} still opens it; the Shortcuts page there turns the tap back on)`}; show or hide you ${keyWords(keys().summon)}` : `on this Wayland desktop no app can have global shortcuts, so ${userName} binds keys to these commands in their desktop's keyboard settings: ${BIND.summon} (show or hide you), ${BIND.ask} (ask you), ${BIND.list} (the list), ${BIND.talk} (talk) and ${BIND.panel} (the panel)`}${SNAP_OK ? `; ask about an area ${keyWords(keys().snap)}` : ''}${CIRCLE_OK ? "; while holding the talk keys, moving the cursor round something circles it (no clicking; it snaps shut with a click when the circle closes, and loose lines don't count) and you'll see what they circled" : ''}${HOTKEYS_OK ? `; show the list ${keyWords(keys().list)}` : ''}.${HANDS_OK ? '' : ' Asking about an area, reading app windows, finding things on screen by their words and working other apps need the CLU 2 app, which isn\'t running here; draw there with x, y from a screenshot.'}`;
   const memory = `${open ? `Open commitments:\n${open}` : 'No open commitments.'}${done ? `\nDone today (ticked off on the list or by you; still shown struck through until midnight):\n${done}` : ''}
@@ -889,7 +895,7 @@ ${facts.length ? `What you know about ${userName}${total > facts.length ? ` (${f
   return { turn, memory };
 };
 // Lite mode (#73, lite.mjs): a lighter agent for small and local models.
-const litePrompt = () => liteSystem({ name: lookName(), body: LOOK_BODY[config.look] ?? LOOK_BODY.classic, style: LOOK_STYLE[config.look], user: userName, version: VERSION, panel: PANEL, voice: VOICE_ON() });
+const litePrompt = () => liteSystem({ name: lookName(), body: LOOK_BODY[persona()], style: LOOK_STYLE[persona()], user: userName, version: VERSION, panel: PANEL, voice: VOICE_ON() });
 const system = () => (config.lite ? litePrompt() : stablePrompt());
 const LIVE_OPEN = '<live-state>', LIVE_CLOSE = '</live-state>';
 const stripLive = (text) => (typeof text === 'string' && text.startsWith(LIVE_OPEN) ? text.slice(text.indexOf(LIVE_CLOSE) + LIVE_CLOSE.length).replace(/^\n+/, '') : text);
@@ -956,7 +962,7 @@ let agentStale = false;
 let session = null;
 // The last conversation: it carries on until New conversation (old turns are folded into a summary, not cut off).
 // Requests (and reminders due at launch) wait for it, so they continue it instead of starting a new one.
-const resumed = loadLatestSession().then((s) => { if (s && !session) session = s; }).catch((e) => console.error('resume', e));
+const resumed = loadLatestSession({ persona: persona() }).then((s) => { if (s && !session) session = s; }).catch((e) => console.error('resume', e));
 const BUDGET_CAP = 120_000;
 // Tokens per request: kept tight for a quick reply out loud. The ChatGPT plan has its own windows (accountId).
 let credsAccountId;
@@ -1248,6 +1254,9 @@ async function learnFacts(facts) {
 async function memoryPass(s, why) {
   const turns = transcript(s.messages.filter((m) => !isSummary(m)), userName, stripNote);
   if (!turns.trim() || !config.model) return [];
+  // CLU 2: a conversation with MALVEX or ISHA is theirs: what's learned goes to that companion's notes, never to
+  // CLU's memory of the user.
+  if (isCompanion(s.persona)) return companionNotesPass(s, turns, why);
   const t0 = Date.now();
   try {
     const facts = listFacts();
@@ -1261,6 +1270,64 @@ async function memoryPass(s, why) {
     return [];
   }
 }
+/** What a companion keeps from a conversation with the user: its own notes (companions.json), never CLU's facts. */
+async function companionNotesPass(s, turns, why) {
+  const who = personaOf(s.persona), t0 = Date.now();
+  try {
+    const known = companions.notes(who).map((text, i) => ({ id: `n${i}`, text }));
+    const { text, model } = await oneShot({ ...(await sideRoute()), system: memoryPrompt(userName), text: memoryInput({ facts: known, turns }) });
+    const out = parseBrain(text, { knownIds: known.map((f) => f.id) });
+    const fresh = out.facts.filter((f) => !f.replaces).map((f) => f.text);
+    if (fresh.length) await companions.addNotes(who, fresh);
+    logLine('companion_memory', { who, why, session: s.id, model, ms: Date.now() - t0, notes: fresh.length });
+    return [];
+  } catch (e) {
+    logLine('companion_memory_failed', { who, why, ms: Date.now() - t0, error: String(e?.message ?? e).slice(0, 300) });
+    return [];
+  }
+}
+// ---------- CLU 2: ISHA asks CLU about them; CLU talks with its companions while they're away (companions.mjs) ----------
+let lastUserAt = Date.now();
+const SHARE_EVERY_MS = 12 * 3600_000;
+const lineOf = (m) => stripNote(stripLive(typeof m.content === 'string' ? m.content : (m.content ?? []).filter((p) => p.type === 'text').map((p) => p.text).join(' '))).replace(/^\[[^\]]{6,60}\]\s*/, '').trim();
+/** CLU writes ISHA a careful note about the user (sharePrompt: no secrets, health, money, addresses or others' private
+ * matters). The only path from CLU's memory to hers; logged, kept dated in her memory, shown and deletable in the panel. */
+async function shareWithIsha(why) {
+  if (!config.model || Date.now() - companions.sharedAt() < SHARE_EVERY_MS) return;
+  const t0 = Date.now();
+  try {
+    const facts = listFacts().map((f) => f.text).slice(-30);
+    const topics = (await recentSessions({ limit: 3, persona: 'clu' })).flatMap((x) => x.messages.filter((m) => m.role === 'user').map(lineOf).filter(Boolean).slice(-4)).map((t) => t.slice(0, 200)).slice(0, 10);
+    const { text, model } = await oneShot({ ...(await sideRoute()), system: sharePrompt(userName), text: shareInput({ facts, topics }) });
+    const lines = parseShare(text);
+    if (lines.length) await companions.addShared(lines);
+    logLine('isha_share', { why, model, ms: Date.now() - t0, lines: lines.length });
+    panel();
+  } catch (e) { logLine('isha_share_failed', { why, ms: Date.now() - t0, error: String(e?.message ?? e).slice(0, 300) }); }
+}
+/** While they're away (20 min), at most every 6 hours: CLU and one companion (in turn) talk a little, in the
+ * background (a model on this computer gives way to them at once). Kept in that companion's journal. */
+async function maybePrivateChat() {
+  if (config.companionChats === false || busy || !config.model || onboarding || intro) return;
+  if (!privateChatDue({ idleMs: Date.now() - lastUserAt, lastAt: companions.talkedAt() })) return;
+  const partner = companions.lastPartner() === 'isha' ? 'malvex' : 'isha', t0 = Date.now();
+  if (partner === 'isha') await shareWithIsha('private chat');
+  const lines = [];
+  try {
+    for (const who of ['clu', partner, 'clu', partner]) {
+      if (busy || Date.now() - lastUserAt < 60_000) break; // they're back
+      const other = who === 'clu' ? partner : 'clu';
+      const so = lines.map((l) => `${PERSONAS[l.who].name}: ${l.text}`).join('\n') || `(${PERSONAS[who].name} opens the conversation.)`;
+      const { text } = await oneShot({ ...(await sideRoute()), system: privateLinePrompt(who, other, { user: userName, fromClu: companions.fromClu('isha') }), text: so });
+      const line = String(text ?? '').replace(/^\s*(CLU|MALVEX|ISHA)\s*:\s*/i, '').trim().slice(0, 400);
+      if (line) lines.push({ who, text: line });
+    }
+    if (lines.length >= 2) await companions.addJournal(partner, lines, `${lines[0].text.slice(0, 120)}${lines[0].text.length > 120 ? '…' : ''}`);
+    logLine('private_chat', { with: partner, lines: lines.length, ms: Date.now() - t0 });
+    if (lines.length) panel();
+  } catch (e) { logLine('private_chat_failed', { with: partner, error: String(e?.message ?? e).slice(0, 300) }); }
+}
+setInterval(() => { maybePrivateChat().catch(() => {}); }, 5 * 60_000).unref?.();
 // ---------- the skill pass ----------
 // A request that took 5+ tools and worked may teach a skill (brain.mjs). It waits for their next message (or a few
 // quiet minutes): if that says it was wrong, nothing is learned. Kept skills show in the panel's Recent list.
@@ -1357,7 +1424,7 @@ async function lessonPass(r, correction) {
 /** Starts a clean conversation; the one ending gets a memory pass (`why` names it in the log). */
 function freshSession(why) {
   const old = session;
-  session = newSession(config.provider, config.model); liveBlocks.clear(); agent = null; pendingFold = null; lastInput = null; quizDone = null; lastRequest = null; pruneSessions();
+  session = { ...newSession(config.provider, config.model), persona: persona() }; liveBlocks.clear(); agent = null; pendingFold = null; lastInput = null; quizDone = null; lastRequest = null; pruneSessions();
   forgetSeen(); // edit_file: files read in the old conversation have to be read again
   lastLookup = ''; // a new conversation: "that's wrong" has nothing to correct
   return why && old?.messages.length ? memoryPass(old, why) : Promise.resolve([]);
@@ -1491,7 +1558,7 @@ async function readyAgent() {
     }
     await measureLocal(config.model);
   }
-  if (!session) { session = newSession(config.provider, config.model); liveBlocks.clear(); agent = null; pruneSessions(); }
+  if (!session) { session = { ...newSession(config.provider, config.model), persona: persona() }; liveBlocks.clear(); agent = null; pruneSessions(); }
   if (agentStale && agent) { agent = null; }
   agentStale = false;
   let cc;
@@ -1568,7 +1635,8 @@ function endLive(why) {
 // typed out and said (reply_said, or 90 s), no field open, and none of that changing for 1.5 s.
 let voiceBusy = false, saidPending = false, saidCap = null;
 const desk = newsDesk({
-  gates: () => ({ busy, queued, barOpen: !!barAsk, voice: voiceBusy, saidPending, autoListen: !!autoTurn, asking: pending.size > 0, onboarding, intro: !!intro, loggingIn: !!loggingIn }),
+  // CLU 2: CLU's agents' news waits while MALVEX or ISHA is the one talking.
+  gates: () => ({ busy: busy || companionOn(), queued, barOpen: !!barAsk, voice: voiceBusy, saidPending, autoListen: !!autoTurn, asking: pending.size > 0, onboarding, intro: !!intro, loggingIn: !!loggingIn }),
   news: () => agents.news(), markTold: (ids) => agents.markTold(ids), userName,
   enqueue: (text, ids) => enqueue(text, { news: ids }), say: (text, mood) => say(text, mood),
   signedIn: () => signedIn.size > 0 && [...signedIn.values()].some(Boolean),
@@ -1663,27 +1731,32 @@ async function autoBrain(text, image) {
 // ---------- CLU 2: Conversation Mode (convo.mjs) ----------
 const CHAT_HISTORY_TOKENS = 1500; // the recent turns a conversation request carries, as plain text
 /** The conversation agent for one request: CLU's character and what's relevant, no tools, the recent turns. */
-async function chatTurn(sent, words) {
+async function chatTurn(sent, words, { companion = null, image = false } = {}) {
   const hist = chatHistory(session?.messages ?? [], { budgetTokens: CHAT_HISTORY_TOKENS, strip: stripLive });
   let extra = '', recall = 0;
   if (asksRecall(words)) {
-    const hits = recallFor(words, { current: session?.messages ?? [], sessions: await recentSessions({ limit: 10, except: session?.id }), skip: hist.length, strip: stripLive });
+    // A companion's recall stays in its own conversations (sessions are kept per character).
+    const hits = recallFor(words, { current: session?.messages ?? [], sessions: await recentSessions({ limit: 10, except: session?.id, persona: persona() }), skip: hist.length, strip: stripLive });
     extra = recallNote(hits, userName); recall = hits.length;
   }
-  const facts = pickFacts(words, 8);
-  lastFactIds = facts.map((f) => f.id);
-  const about = chatLive({ user: userName, facts: facts.map((f) => f.text), commitments: commitmentsText() });
+  // CLU's memory of them is CLU's: a companion gets none of it (only its own notes, and for ISHA what CLU told her).
+  const facts = companion ? [] : pickFacts(words, 8);
+  if (!companion) lastFactIds = facts.map((f) => f.id);
+  const about = companion ? '' : chatLive({ user: userName, facts: facts.map((f) => f.text), commitments: commitmentsText() });
+  if (image) extra = `${extra ? `${extra}\n` : ''}(They attached part of their screen. You can't see pictures: only CLU can look at the screen.)`;
   const content = `${sent}${about ? `\n${about}` : ''}${extra ? `\n${extra}` : ''}`;
   const chat = new Agent({
     model: config.model, provider: config.provider,
-    system: chatSystem({ name: lookName(), body: LOOK_BODY[config.look] ?? LOOK_BODY.classic, style: LOOK_STYLE[config.look] ?? LOOK_STYLE.classic, user: userName, version: VERSION, voice: VOICE_ON() }),
+    system: companion
+      ? companionSystem(companion, { user: userName, version: VERSION, voice: VOICE_ON(), notes: companions.notes(companion), fromClu: companion === 'isha' ? companions.fromClu('isha') : [], journal: companions.journal(companion) })
+      : chatSystem({ name: lookName(), body: LOOK_BODY[persona()], style: LOOK_STYLE[persona()], user: userName, version: VERSION, voice: VOICE_ON() }),
     priorMessages: hist, tools: [], maxTurns: 1, signal: controller.signal,
     cacheRetention: 'long', promptCacheKey: session?.id ? `roamies-${session.id}-chat` : undefined, transportSessionId: session?.id ? `roamies-${session.id}` : undefined,
     resolveCredentials: async () => { const c = await credsFor(); return { apiKey: c.accessToken, ...(c.accountId !== undefined ? { accountId: c.accountId } : {}) }; },
     baseUrl: credsBaseUrl,
     ...(config.provider === 'local' ? { fetch: localTransport } : {}),
   });
-  return { agent: chat, content, sent, base: hist.length, recall, handedOff: false };
+  return { agent: chat, content, sent, base: hist.length, recall, handedOff: false, companion };
 }
 /** A conversation request that wasn't handed off: its turn joins the saved conversation (what they said, as the full
  * agent would have had it, and the reply), and the full agent picks the conversation up from there next time. */
@@ -1699,6 +1772,9 @@ function keepChatTurn(c) {
 async function prompt(text, image = null, note = '', byVoice = false, news = null, listenAfter = false) {
   // What they said, word for word, for the handoffs below (a heavy model, a background agent). System lines aren't theirs.
   turnWords = news || intro || String(text).startsWith('(') ? '' : String(text);
+  if (turnWords) lastUserAt = Date.now(); // CLU 2: private chats wait while they're around
+  // CLU 2: a face they asked CLU to make (the grin, or an expression by name) shows on his head while he answers.
+  { const face = !companionOn() && turnWords ? expressionAsked(turnWords) : null; if (face) { ui({ kind: 'expression', name: face, secs: face === 'menace' ? 6 : 5 }); logLine('expression', { name: face }); } }
   nextMessageLearn(turnWords);
   skillsUsed.clear();
   // Retrying after a usage limit: the unanswered message is dropped from the conversation, and the next model is told.
@@ -1720,7 +1796,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
   controller = new AbortController();
   agent.setSignal(controller.signal);
   // "Send an agent to…": the agents' corner hatches one instead of the thought cloud while the brief is written.
-  const agentish = !intro && !news && wantsAgent(text);
+  const agentish = !intro && !news && !companionOn() && wantsAgent(text); // CLU 2: companions have no agents
   turnImage = image;
   ui({ kind: 'agent', e: { type: 'start', ...(agentish ? { agentish: true } : {}) } });
   let hatching = agentish;
@@ -1779,17 +1855,17 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     const soon = frontSoon; frontSoon = null;
     frontNow = await frontWithin(soon && Date.now() - soon.at < 8000 ? soon.p : whereNow());
     // The first spoken request of the day carries the morning briefing (brief.mjs).
-    const brief = intro ? null : briefNote({ on: !!config.morningBrief, lastDay: config.briefDay, byVoice, todoist: !!config.briefTodoist, canRead: HANDS_OK, name: userName });
+    const brief = intro || companionOn() ? null : briefNote({ on: !!config.morningBrief, lastDay: config.briefDay, byVoice, todoist: !!config.briefTodoist, canRead: HANDS_OK, name: userName });
     if (brief) { config.briefDay = brief.day; saveConfig(); logLine('brief', { todoist: !!config.briefTodoist && HANDS_OK }); }
     const onScreen = [takeQuizNote(), ink.listNote()].filter(Boolean).join(' '); // a quiz's score, lists changed on their cards
     // They spoke first: untold news rides along with their message, so it's never announced separately afterwards.
-    const along = desk.along(text, { intro: !!intro, news: !!news, agentish });
+    const along = companionOn() ? '' : desk.along(text, { intro: !!intro, news: !!news, agentish }); // CLU's news is CLU's to tell
     const stamped = `[${stampNow()}] ${text}${onScreen ? `\n(${onScreen})` : ''}${along}`;
-    const nudge = !agentish && !intro && !news && !handoff ? delegateNote(text, crewNow(), config.delegate) : '';
+    const nudge = !agentish && !intro && !news && !handoff && !companionOn() ? delegateNote(text, crewNow(), config.delegate) : '';
     const toAgent = agentish ? `${stamped}\n(They asked for an agent: call send_agent.)` : nudge ? `${stamped}\n${nudge}` : stamped;
     const asked = handoff ? `${toAgent}\n${handoffNote({ userName, assistant: lookName(), reason: handoff.reason, from: handoff.from, kind: handoff.kind, words: turnWords, untilText: handoff.untilText, because: handoff.because, fix: handoff.fix, told: !!covering })}` : toAgent;
     // CLU 2: a lookup of a fact, or "that's wrong" after one, is researched first and its answer checked (factcheck.mjs).
-    const plan = !agentish && !intro && !news && !image && !handoff && turnWords ? checkPlan(turnWords, lastLookup) : null;
+    const plan = !agentish && !intro && !news && !image && !handoff && turnWords && !companionOn() ? checkPlan(turnWords, lastLookup) : null; // companions don't search
     lastLookup = plan ? plan.query : '';
     const factNote = plan ? await researchFirst(plan, research, controller.signal, turn) : '';
     const sent = `${brief ? `${asked}\n(${brief.note})` : asked}${factNote ? `\n${factNote}` : ''}`;
@@ -1797,8 +1873,12 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     const content = image ? [{ type: 'text', text: `${sent}\n(Attached: the area of the screen I ${note ? 'marked' : 'selected'}.${note ? ` ${note}` : ''})` }, image] : sent;
     // CLU 2: Conversation Mode (convo.mjs): a request that needs no tools is answered on a short, tool-free prompt;
     // the model hands it to the full agent (below) if it turns out to need one.
-    const mode = agentRoute === 'api' ? modeFor(turnWords, { image: !!image, agentish, system: !turnWords || !!news || !!intro, handoff: !!handoff, off: config.conversationMode === false, lookup: !!plan }) : { mode: 'thinking', why: 'claude-code' };
+    // CLU 2: MALVEX and ISHA (companions.mjs) always take the tool-free path, with their own prompt and memory, and
+    // never hand off: they have no full agent to hand off to.
+    const mode = companionOn() ? { mode: 'companion', why: persona() }
+      : agentRoute === 'api' ? modeFor(turnWords, { image: !!image, agentish, system: !turnWords || !!news || !!intro, handoff: !!handoff, off: config.conversationMode === false, lookup: !!plan }) : { mode: 'thinking', why: 'claude-code' };
     if (mode.mode === 'conversation') convo = await chatTurn(sent, turnWords);
+    else if (mode.mode === 'companion') convo = await chatTurn(sent, turnWords, { companion: persona(), image: !!image });
     lastReply = ''; lastFailed = false; lastInput = null;
     let fresh = false; // the reply that matters is the last turn's text (after any tool calls)
     let writing = null; // the beat timer while a tool call is being written
@@ -1824,7 +1904,8 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     const retries = retryBudget();
     logLine('model', { turn, model: config.model, slot: routed?.slot ?? 'default' });
     logLine('mode', { turn, mode: mode.mode, why: mode.why, ...(convo ? { history: convo.base, recall: convo.recall, chars: convo.content.length } : {}) });
-    const stream = convo
+    const stream = convo?.companion ? convo.agent.prompt(convo.content)
+      : convo
       ? handoffStream(convo.agent.prompt(convo.content), () => agent.prompt(content), () => { convo.handedOff = true; logLine('handoff', { turn, ms: Date.now() - use.t }); })
       : agent.prompt(content);
     for await (const e of agentEvents(stream)) {
@@ -2010,6 +2091,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     // CapCut") on every later request, with their own tags queued behind it.
     for (const id of activity.stopped()) ui({ kind: 'agent', e: { type: 'tool_end', id, isError: true } });
     if (convo && !convo.handedOff) keepChatTurn(convo); else syncSession();
+    if (convo?.companion === 'isha' && turnWords) shareWithIsha('isha').catch(() => {}); // she may ask CLU about them (at most twice a day)
     // This request's turns, once they're in the session: the skill pass may learn from them (after their next message).
     let req = null;
     if ((learnAfter || rated) && session) {
@@ -2217,10 +2299,18 @@ function openUrl(url) {
 // A new look brings its voice: it greets you in it (its "One sec." beats are made again).
 function setLook(l) {
   if (!LOOKS.some(([id]) => id === l)) return;
-  const was = config.look ?? 'classic', changed = l !== was;
+  const was = persona(), changed = l !== was;
   // The old look's replies stay in the history: the live state tells the new one it isn't them (looknote.mjs).
   if (changed && session?.messages.length) { session.looks = lookSeen(session.looks, was); saveSession(session); }
   config.look = l; saveConfig();
+  // CLU 2: each character keeps its own conversations: the one picked carries on its latest (or starts one). The one
+  // left behind gets its memory pass (a companion's into its own notes, CLU's into CLU's memory).
+  if (changed && personaOf(was) !== personaOf(l)) {
+    const left = session;
+    session = null; agent = null; liveBlocks.clear(); pendingFold = null; lastInput = null; lastLookup = '';
+    running = running.then(async () => { const s = await loadLatestSession({ persona: persona() }).catch(() => null); if (!session && s) session = s; }).catch(() => {});
+    if (left?.messages.length) memoryPass(left, 'character').catch(() => {});
+  }
   agentStale = true; // its name is in the prompt
   ui({ kind: 'look', look: l }); menu();
   // Spoken only: the picker shows the words. Not over a reply, and a quick run of picks only says the last one.
@@ -2646,12 +2736,14 @@ function panelState() {
     usageHistory: usage.history(14),
     usageTotals: { week: usage.total(7), month: usage.total(30) },
     facts: listFacts().slice().reverse().map((f) => ({ id: f.id, text: f.text })),
+    // CLU 2: MALVEX's and ISHA's own memory (their notes, what CLU told ISHA, their talks with CLU), and the character now.
+    persona: persona(), companions: companions.snapshot(), companionChats: config.companionChats !== false,
     jobs: listJobs().map(jobRow),
     connections: mcp.status().map((x) => ({ ...x, trust: config.mcpTrust?.[x.name] === 'always' ? 'always' : 'ask' })),
     trustAll: !!config.mcpTrustAll,
     skills: listSkills().map((k) => ({ slug: k.slug, name: k.name, description: k.description })), learnSkills: config.learnSkills !== false,
     commitments: openCommitments().map((c) => ({ id: c.id, text: c.text, due: c.due ?? null, when: c.due ? `${fmtWhen(c.due)}${c.repeat ? ` · repeats ${repeatLabel(c.repeat)}` : ''}` : '', overdue: !!(c.due && c.due < Date.now()), repeat: c.repeat ?? null })),
-    look: config.look ?? 'classic', looks: LOOKS.map(([id, label]) => [id, label]), name: lookName(),
+    look: persona(), looks: LOOKS.map(([id, label]) => [id, label]), name: lookName(),
     size: sizeNow(), sizes: SIZES,
     replies: VOICE_ON() ? 'voice' : 'text', keepReplies: !!config.keepReplies, tts: ttsState(),
     voice: VOICE_OK ? {
@@ -2827,6 +2919,9 @@ async function onMenu(id, via) {
     freshSession('new'); menu();
     say('Fresh start. What are we doing?', 'happy');
   } else if (id.startsWith('forget:')) { await forgetFact(id.slice(7)); menu(); }
+  // CLU 2: deleting a companion's note, or something CLU told ISHA: companion:forget:<who>:<id>
+  else if (id.startsWith('companion:forget:')) { const [, , who, item] = id.split(':'); if (await companions.forget(who, item)) logLine('companion_forget', { who }); panel(); }
+  else if (id === 'companionchats') { config.companionChats = config.companionChats === false; saveConfig(); menu(); }
   else if (id === 'panel') send({ type: 'panel_show' });
   else if (id === 'quit') send({ type: 'quit' });
   // The panel asks first in its own words, so this one doesn't ask again.
@@ -3194,7 +3289,7 @@ function obState() {
     wakeWord: WAKE_OK && !!config.wakeWord, wakeOk: WAKE_OK,
     voiceModel: NEEDS_MODEL ? { status: voiceModel.status, done: voiceModel.done, total: voiceModel.total, error: voiceModel.error, size: sizeLabel() } : null,
     filesAsked: config.filesAsked,
-    look: config.look ?? 'classic',
+    look: persona(),
     size: sizeNow(),
     replies: VOICE_ON() ? 'voice' : 'text', // voice only when it can really speak: a service picked without its key yet shows as text
     tts: ttsState(),
@@ -3285,9 +3380,11 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     ui({ kind: 'volume', v: volumeNow() / 100 });
     notchUi();
     ui({ kind: 'size', size: sizeNow() });
-    ui({ kind: 'look', look: config.look ?? 'classic' });
+    ui({ kind: 'look', look: persona() });
     if (config.avatarPin) ui({ kind: 'avatar_pin', ...config.avatarPin }); // pinned before a restart: back where they left it
     if (config.onboarded) ui({ kind: 'greet' });
+    // CLU 2: the first time CLU shows up on this computer after setup, he grins (his scare tactic), once.
+    if (config.onboarded && persona() === 'clu' && !config.cluGrinned) { config.cluGrinned = true; saveConfig(); setTimeout(() => ui({ kind: 'expression', name: 'menace', secs: 4 }), 2800); }
     agents.sync();
   } else if (m.type?.startsWith('ob_') || m.type?.startsWith('chat_') || m.type === 'set_keys' || m.type === 'set_actions' || m.type === 'set_login' || m.type === 'keybind_error') onGuide(m).catch((e) => console.error('guide', e));
   else if (m.type?.startsWith('voice')) onVoice(m);

@@ -68,13 +68,14 @@ export function newSession(provider, model) {
   return { version: 1, id: `${stamp(now)}-${randomBytes(3).toString('hex')}`, startedAt: now.getTime(), lastActiveAt: now.getTime(), provider, model, messages: [] };
 }
 
-export async function loadLatestSession() {
+/** The latest conversation to carry on (CLU 2: of this character; one saved before the characters is CLU's). */
+export async function loadLatestSession({ persona = 'clu' } = {}) {
   let names = [];
   try { names = (await fs.readdir(SESSIONS)).filter((n) => SESSION_FILE.test(n)).sort().reverse(); } catch { return null; }
-  for (const n of names.slice(0, 5)) {
+  for (const n of names.slice(0, 20)) {
     const s = readJson(path.join(SESSIONS, n));
     // A Get to Know Me chat is its own conversation: the one from before it carries on.
-    if (s?.version === 1 && Array.isArray(s.messages) && s.kind !== 'intro') return s;
+    if (s?.version === 1 && Array.isArray(s.messages) && s.kind !== 'intro' && (s.persona ?? 'clu') === persona) return s;
   }
   return null;
 }
@@ -85,7 +86,7 @@ export async function loadLatestSession() {
  * → [{ id, at, label, messages }]
  */
 const recallCache = new Map(); // file name → { mtimeMs, s }
-export async function recentSessions({ limit = 10, except = null } = {}) {
+export async function recentSessions({ limit = 10, except = null, persona = 'clu' } = {}) {
   let names = [];
   try { names = (await fs.readdir(SESSIONS)).filter((n) => SESSION_FILE.test(n)).sort().reverse(); } catch { return []; }
   const out = [];
@@ -97,7 +98,7 @@ export async function recentSessions({ limit = 10, except = null } = {}) {
     let hit = recallCache.get(n);
     if (!hit || hit.mtimeMs !== st.mtimeMs) { hit = { mtimeMs: st.mtimeMs, s: readJson(file) }; recallCache.set(n, hit); }
     const s = hit.s;
-    if (s?.version !== 1 || !Array.isArray(s.messages) || s.kind === 'intro') continue;
+    if (s?.version !== 1 || !Array.isArray(s.messages) || s.kind === 'intro' || (s.persona ?? 'clu') !== persona) continue; // each character's own
     const at = s.lastActiveAt ?? s.startedAt;
     out.push({ id: s.id, at, label: `the conversation of ${new Date(at).toDateString()}`, messages: s.messages });
   }

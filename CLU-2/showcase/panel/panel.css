@@ -183,8 +183,8 @@ html, body { height: 100%; background: transparent; }
 .pager { display: flex; align-items: center; gap: 8px; margin-inline-start: auto; }
 .pnum { min-width: 4.5em; text-align: center; font-size: var(--t-small); line-height: 1.25; color: var(--ink-2); font-variant-numeric: tabular-nums; }
 /* Memory: its two lists as tabs, with Get to know me at the end of the same row. */
-.mhead { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.tabs { display: flex; gap: 16px; min-width: 0; }
+.mhead { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; }
+.tabs { display: flex; flex-wrap: wrap; gap: 0 16px; min-width: 0; }
 .mhead .link { flex: none; }
 .tab {
   appearance: none; border: 0; background: none; cursor: pointer; padding: 4px 0 6px; display: flex; align-items: baseline; gap: 8px;

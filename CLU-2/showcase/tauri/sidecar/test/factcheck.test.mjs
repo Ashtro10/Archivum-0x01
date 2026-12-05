@@ -182,7 +182,7 @@ ${order.map(([n, p, l]) => `<tr>${cell(n)}${cell(p)}${cell(l)}</tr>`).join('\n')
 {
   const { readFileSync } = await import('node:fs');
   const side = readFileSync(new URL('../sidekick.mjs', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
-  assert.match(side, /const plan = !agentish && !intro && !news && !image && !handoff && turnWords \? checkPlan\(turnWords, lastLookup\) : null;/);
+  assert.match(side, /const plan = !agentish && !intro && !news && !image && !handoff && turnWords && !companionOn\(\) \? checkPlan\(turnWords, lastLookup\) : null;/);
   assert.match(side, /const factNote = plan \? await researchFirst\(plan, research, controller\.signal, turn\) : '';/);
   assert.match(side, /question: research\.plan\?\.question \?\? text, calls: research\.calls/);
   assert.match(side, /research\.holding = true; research\.plan = plan;/, 'a lookup\'s answer is held until checked');

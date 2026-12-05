@@ -1,21 +1,24 @@
 // The card look shared by the Sidekick's own UI (bubbles, the thinking tag, task tags, the step list): the same
-// stepped corners, dark glass, teal edge, glint and Martian Mono as the drawings' cards (ink.js) and the reminders.
+// chamfered corners (top-left and bottom-right cut deeper), dark glass, thin cyan edge, glint and type as the
+// drawings' cards (ink.js) and the reminders.
 (() => {
   const R = window.Roamie;
   if (!R || typeof document === 'undefined') return;
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
-  const ACC = '#78ffe2', HOT = '#e6fffa', MID = '#28c4b8', DEEP = '#0e5c60', EDGE = 'rgba(3,39,34,0.6)';
-  const GLASS = 'rgba(6,22,24,0.94)', TEXT = '#dcfff6', DIM = '#8ab8b0', CORAL = '#ff8a7a', NOTE = '#e9a196';
-  const MONO = '"Martian Mono", "Roamies Arabic", ui-monospace, monospace';
+  const ACC = '#78e8ff', HOT = '#e6fbff', MID = '#28aac4', DEEP = '#0e3760', EDGE = 'rgba(3,21,39,0.6)';
+  const GLASS = 'rgba(6,15,24,0.94)', TEXT = '#dcf9ff', DIM = '#8ab0b8', CORAL = '#ff8a7a', NOTE = '#e9a196';
+  const MONO = '"Exo 2", "Roamies Arabic", system-ui, sans-serif';
   const hex = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
   const rgba = (h, a) => `rgba(${hex(h).join(',')},${a})`;
 
   // The outline, clockwise from the top-left; tail: { side: 'top'|'right'|'bottom'|'left', at, to: [x, y] } adds a
-  // stepped tail on that side, centred at `at` along it and stepping toward the point `to`.
+  // pointed tail on that side, centred at `at` along it and pointing toward the point `to`. (The name is the old
+  // one: the corners are chamfered now. Twenty points, each side's ends where the tail code expects them.)
   function stepped(x, y, w, h, c = 8, tail = null) {
-    const s = c / 2, b = y + h, r = x + w;
-    const pts = [[x + c, y], [r - c, y], [r - c, y + s], [r - s, y + s], [r - s, y + c], [r, y + c], [r, b - c], [r - s, b - c], [r - s, b - s], [r - c, b - s], [r - c, b],
-      [x + c, b], [x + c, b - s], [x + s, b - s], [x + s, b - c], [x, b - c], [x, y + c], [x + s, y + c], [x + s, y + s], [x + c, y + s]];
+    const k = Math.max(2, c * 0.4), b = y + h, r = x + w;
+    const diag = (ax, ay, bx, by) => [1, 2, 3].map((i) => [ax + ((bx - ax) * i) / 4, ay + ((by - ay) * i) / 4]);
+    const pts = [[x + c, y], [r - k, y], ...diag(r - k, y, r, y + k), [r, y + k], [r, b - c], ...diag(r, b - c, r - c, b), [r - c, b],
+      [x + k, b], ...diag(x + k, b, x, b - k), [x, b - k], [x, y + c], ...diag(x, y + c, x + c, y)];
     if (!tail) return pts;
     // Each side as the path walks it: where it starts, its direction, its outward normal, and the point it follows.
     const SIDE = { top: [[x, y], [1, 0], [0, -1], 0], right: [[r, y], [0, 1], [1, 0], 5], bottom: [[r, b], [-1, 0], [0, 1], 10], left: [[x, b], [0, -1], [-1, 0], 15] }[tail.side];
@@ -26,10 +29,8 @@
     const base = [o[0] + e[0] * along, o[1] + e[1] * along];
     const to = tail.to ?? [base[0] + n[0] * 14, base[1] + n[1] * 14];
     const depth = clamp((to[0] - base[0]) * n[0] + (to[1] - base[1]) * n[1], 6, tail.max ?? 18), shift = (to[0] - base[0]) * e[0] + (to[1] - base[1]) * e[1];
-    const hs = depth / 3, ws = [w0, w0 * 0.66, w0 * 0.33], ds = [0, shift * 0.45, shift * 0.8];
     const P = (a, d) => [base[0] + e[0] * a + n[0] * d, base[1] + e[1] * a + n[1] * d];
-    const t = [P(-ws[0] / 2, 0), P(-ws[0] / 2, hs), P(ds[1] - ws[1] / 2, hs), P(ds[1] - ws[1] / 2, 2 * hs), P(ds[2] - ws[2] / 2, 2 * hs), P(ds[2] - ws[2] / 2, 3 * hs),
-      P(ds[2] + ws[2] / 2, 3 * hs), P(ds[2] + ws[2] / 2, 2 * hs), P(ds[1] + ws[1] / 2, 2 * hs), P(ds[1] + ws[1] / 2, hs), P(ws[0] / 2, hs), P(ws[0] / 2, 0)];
+    const t = [P(-w0 / 2, 0), P(shift * 0.8, depth), P(w0 / 2, 0)];
     pts.splice(after + 1, 0, ...t);
     return pts;
   }
@@ -102,7 +103,7 @@
 
   // A pixel button like the drawings' chips (ink.js): filled is teal with dark ink, otherwise dark glass with a teal
   // edge and light ink. focus adds a bright ring, so the keyboard's choice shows; down presses it into its shadow.
-  const CHIP_F = `700 11px ${MONO}`, INK_DARK = '#032722';
+  const CHIP_F = `700 11px ${MONO}`, INK_DARK = '#031527';
   const mix = (a, b, k) => `rgb(${hex(a).map((v, i) => Math.round(v + (hex(b)[i] - v) * k)).join(',')})`;
   const chipW = (label) => Math.round(textW(label, CHIP_F) + 22);
   function chip(c, x, y, w, h, label, o = {}) {
@@ -113,7 +114,7 @@
     const face = steppedPath(x, y, w, h, 4);
     if (o.filled) {
       c.fillStyle = o.hover ? mix(ACC, '#ffffff', 0.3) : ACC; c.fill(face);
-      c.fillStyle = 'rgba(255,255,255,0.55)'; c.fillRect(x + 4, y + 1, w - 8, 1.5); c.fillStyle = 'rgba(3,39,34,0.25)'; c.fillRect(x + 4, y + h - 2.5, w - 8, 1.5);
+      c.fillStyle = 'rgba(255,255,255,0.55)'; c.fillRect(x + 4, y + 1, w - 8, 1.5); c.fillStyle = 'rgba(3,21,39,0.25)'; c.fillRect(x + 4, y + h - 2.5, w - 8, 1.5);
     } else {
       c.fillStyle = GLASS; c.fill(face);
       if (o.hover) { c.fillStyle = rgba(ACC, 0.16); c.fill(face); }

@@ -4,7 +4,7 @@
       "version": "0.1.54",
       "date": "2026-12-01",
       "items": [
-        { "kind": "new", "title": "My voice, on your computer", "text": "I speak with Supertonic 3 now: ten voices, 31 languages, no key, and it works offline once installed." },
+        { "kind": "new", "title": "My voice, on your computer", "text": "Supertonic 3 on your computer: ten voices, 31 languages, no key, offline once installed." },
         { "kind": "new", "title": "Keep replies up", "text": "Switch it on under Speaking and my replies stay until you close them. Thanks franell0!" },
         { "kind": "new", "title": "Jobs can use your apps", "text": "Scheduled jobs and agents can use your connections like Gmail. Thanks mislolaggaki-lgtm!" },
         { "kind": "fixed", "title": "Panel fits on Windows", "text": "With bigger text on Windows, my panel no longer gets cut off. Thanks Trial1233-source!" }

@@ -199,7 +199,7 @@
   // One place per setting: in notch mode everything (state and replies) is in the capsule.
   const capR = notchOn;
   const N = () => Roamie.notch;
-  // With the capsule on, a Roamie still out by the cursor from before goes, so the two never show together (#165).
+  // With the capsule on, a Roamie still out by the cursor from before goes, so the two never show together (#114a66).
   const sendRoamieAway = () => { const a = getAgent(); if (a?.visible && !responding) a.hide(); };
   if (Roamie.notch) Roamie.notch._busy = () => responding;
   const toolWords = (anim) => {
@@ -455,7 +455,7 @@
       if (ask) finishAsk(null);
       endTalk();
       heard = null;
-      // Kept up (#199): talking again, or Auto-listen opening the mic, leaves the card to read.
+      // Kept up (#116c99): talking again, or Auto-listen opening the mic, leaves the card to read.
       if (!Roamie.keepReplies) panel()?.close();
       listenTake++;
       // Notch mode: the capsule listens (the cursor pill is switched off then, voice/wave.swift).

@@ -255,7 +255,7 @@
   // Realistic eyes: shaded sclera, striated iris, lids made of body material, cheek squint, fixed catchlights.
   R.drawEyesPro = (ctx, f, x, y, size, o = {}) => {
     const gap = o.gap ?? size * 1.2;
-    const lid = o.lid ?? '#2fbf93';
+    const lid = o.lid ?? '#2fa7bf';
     const lash = o.lash ?? 'rgba(0,0,0,0.6)';
     const [iIn, iMid, iOut] = o.iris ?? ['#fff3c4', '#f2a531', '#5a2400'];
     const tilt = o.tilt ?? 0;
@@ -357,7 +357,7 @@
 
   // Refined mouth: nothing at rest, a shaded open smile, a small "o", or a wavy dizzy line.
   R.drawMouthPro = (ctx, f, x, y, w, o = {}) => {
-    const ink = o.ink ?? '#06261f', inner = o.inner ?? '#2a0a12', tongue = o.tongue;
+    const ink = o.ink ?? '#061626', inner = o.inner ?? '#2a0a12', tongue = o.tongue;
     ctx.save();
     ctx.translate(x, y);
     ctx.lineCap = 'round';
@@ -403,7 +403,7 @@
 
   // Glowing visor-style eyes: light shapes that morph per expression.
   R.drawVisorEyes = (ctx, f, x, y, size, o = {}) => {
-    const gap = o.gap ?? size * 1.3, col = o.color ?? '#7ff3ff', core = o.core ?? '#f2feff';
+    const gap = o.gap ?? size * 1.3, col = o.color ?? '#7feaff', core = o.core ?? '#f2fdff';
     ctx.save();
     ctx.translate(x, y);
     if (o.angle) ctx.rotate(o.angle);
@@ -483,8 +483,8 @@
   const RTL = /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]/;
   R.rtl = (s) => RTL.test(String(s ?? ''));
   // A canvas font for right-to-left text: the Arabic font first, so its own narrow space is used between Arabic words
-  // (Martian Mono's space is a whole monospace cell). Other text keeps the font it was given.
-  R.rtlFont = (s, font) => (R.rtl(s) ? String(font).replace('"Martian Mono"', '"Roamies Arabic RTL", "Martian Mono"') : font);
+  // (Martian Mono's space is a whole monospace cell, and Exo 2's is wider than Arabic wants). Other text keeps the font it was given.
+  R.rtlFont = (s, font) => (R.rtl(s) ? String(font).replace(/"(Martian Mono|Exo 2)"/, '"Roamies Arabic RTL", "$1"') : font);
   R.hitRects = (test, box, cell = 12, pad = 8) => {
     const out = [];
     const x0 = Math.floor(box[0]), y0 = Math.floor(box[1]), cols = Math.ceil(box[2] / cell), rows = Math.ceil(box[3] / cell);

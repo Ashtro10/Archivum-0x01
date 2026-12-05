@@ -1,7 +1,8 @@
 // Type to ask: a slim text field beside the cursor, opened by a tap of the typing shortcut, the Ask button, the tray
 // or `roamies --ask`. It rides with the cursor like the listening pill does (voice/wave.swift), so it's always where
 // you're looking and never in the way, and it's a real textarea: caret, selection, paste and IME just work.
-// The research card's look (agent-panel.js): the stepped pixel frame, dark glass, Martian Mono.
+// The research card's look (agent-panel.js): a chamfered glass plate with a thin lit outline, Exo 2. It flickers in
+// (a brief glitch, then it settles); the field takes the keys at once, so typing never waits for it.
 // Click away and it closes; anything typed comes back, selected, the next time it opens (Esc or sending drops it).
 // The overlay is click-through, so the host asks Roamie.askBarHit(x, y) whether the cursor is over it.
 // API: Roamie.askBar.open({ placeholder, value, label, cursor, onKey, onPress, onLeft }) .ptr(x, y) .focus() .close() .value .isOpen
@@ -21,32 +22,41 @@
 
   const LINE = 18, LINES = 5;
   const css = `
-.ab { --ink: #e8fffa; --ink-2: #b4d8d1; --ink-3: #8ab8b0; --accent: #78ffe2; --line-hi: #2f7c74; --line-hot: #4fbfa9; --s: 2px;
-  --notch: polygon(
-    calc(var(--s) * 2) 0, calc(100% - var(--s) * 2) 0, calc(100% - var(--s) * 2) var(--s), calc(100% - var(--s)) var(--s),
-    calc(100% - var(--s)) calc(var(--s) * 2), 100% calc(var(--s) * 2), 100% calc(100% - var(--s) * 2),
-    calc(100% - var(--s)) calc(100% - var(--s) * 2), calc(100% - var(--s)) calc(100% - var(--s)),
-    calc(100% - var(--s) * 2) calc(100% - var(--s)), calc(100% - var(--s) * 2) 100%, calc(var(--s) * 2) 100%,
-    calc(var(--s) * 2) calc(100% - var(--s)), var(--s) calc(100% - var(--s)), var(--s) calc(100% - var(--s) * 2),
-    0 calc(100% - var(--s) * 2), 0 calc(var(--s) * 2), var(--s) calc(var(--s) * 2), var(--s) var(--s), calc(var(--s) * 2) var(--s));
-  position: fixed; left: 0; top: 0; z-index: 6; width: 320px; max-width: calc(100vw - 16px); box-sizing: border-box; padding: 2px;
-  background: var(--line-hot); color: #051214; clip-path: var(--notch); cursor: text; will-change: transform;
+.ab { --ink: #e6f8ff; --ink-2: #a9c6d6; --ink-3: #7c9db1; --accent: #5ce8ff; --line-hi: #22587a; --line-hot: #3cb3dc; --s: 3px; --cut: 8px;
+  --notch: polygon(var(--cut) 0, calc(100% - var(--s)) 0, 100% var(--s), 100% calc(100% - var(--cut)),
+    calc(100% - var(--cut)) 100%, var(--s) 100%, 0 calc(100% - var(--s)), 0 var(--cut));
+  position: fixed; left: 0; top: 0; z-index: 6; width: 320px; max-width: calc(100vw - 16px); box-sizing: border-box; padding: 1px;
+  background: var(--line-hot); color: #050c14; clip-path: var(--notch); cursor: text; will-change: transform;
   opacity: 0; visibility: hidden; pointer-events: none; transition: opacity .14s cubic-bezier(.2, .8, .2, 1), visibility 0s .14s; }
 .ab.on { opacity: 1; visibility: visible; pointer-events: auto; transition: opacity .14s cubic-bezier(.2, .8, .2, 1); }
-.ab-in { display: flex; align-items: flex-start; gap: 8px; padding: 8px 12px; background: rgba(5, 18, 20, .97); color: var(--ink); clip-path: var(--notch); }
-.ab-mark { flex: none; width: 6px; height: 6px; margin-top: 6px; background: var(--accent); box-shadow: 0 0 6px var(--accent); }
+/* Appearing: a short glitch (it jumps, splits and flickers, the outline flashes), then it holds still. Only its look
+   moves: where it sits and the field's focus are set before this starts. */
+.ab.on { animation: ab-flash 320ms ease-out backwards; }
+.ab.on .ab-in { animation: ab-glitch 320ms steps(1, end) backwards; }
+@keyframes ab-flash { 0%, 40% { background: #a4f3ff; } 100% { background: var(--line-hot); } }
+@keyframes ab-glitch {
+  0% { transform: translateX(-5px); opacity: 0.2; filter: brightness(2); }
+  12% { transform: translateX(4px) skewX(-10deg); opacity: 1; clip-path: polygon(0 0, 100% 0, 100% 45%, 0 45%); }
+  24% { transform: translateX(-2px); opacity: 0.55; clip-path: polygon(0 40%, 100% 40%, 100% 100%, 0 100%); }
+  36% { transform: translateX(2px); opacity: 1; filter: brightness(1.6); clip-path: var(--notch); }
+  52% { transform: none; opacity: 0.7; }
+  66% { opacity: 1; filter: brightness(1.25); }
+  100% { transform: none; opacity: 1; filter: none; clip-path: var(--notch); }
+}
+.ab-in { display: flex; align-items: flex-start; gap: 8px; padding: 8px 12px; background: linear-gradient(180deg, rgba(140, 220, 255, 0.07), rgba(140, 220, 255, 0) 60%), rgba(3, 8, 16, .97); color: var(--ink); clip-path: var(--notch); }
+.ab-mark { flex: none; width: 6px; height: 6px; margin-top: 6px; background: var(--accent); box-shadow: 0 0 6px var(--accent); transform: rotate(45deg); }
 .ab-in .ab-text { display: block; flex: 1; min-width: 0; height: 18px; box-sizing: border-box; margin: 0; padding: 0; border: 0; border-radius: 0;
   resize: none; overflow-x: hidden; overflow-y: hidden; overflow-wrap: anywhere; overscroll-behavior: contain;
   scrollbar-width: thin; scrollbar-color: var(--line-hi) transparent; appearance: none; -webkit-appearance: none;
   background-color: transparent; color: var(--ink); caret-color: var(--accent);
-  font: 500 13.5px/18px "Martian Mono", "Roamies Arabic", ui-monospace, Menlo, monospace; cursor: text; }
+  font: 500 14px/18px "Exo 2", "Roamies Arabic", system-ui, sans-serif; letter-spacing: 0.01em; cursor: text; }
 /* Focus shows as the caret. The see-through outline is the ring forced-colours modes draw instead. */
 .ab-in .ab-text:focus-visible { outline: 2px solid transparent; outline-offset: 0; }
 .ab-in .ab-text::placeholder { color: var(--ink-3); opacity: 1; }
 /* 12.5px, as in the capsule: at 13.5px the dots under a final ي fall outside the 18px line and are cut off. */
-.ab-in .ab-text:dir(rtl) { font-size: 12.5px; font-family: "Roamies Arabic RTL", "Martian Mono", "Roamies Arabic", ui-monospace, Menlo, monospace; }
-.ab-in .ab-text::selection { background: #1f5f58; color: #e8fffa; }
-@media (prefers-reduced-motion: reduce) { .ab, .ab.on { transition: none; } }
+.ab-in .ab-text:dir(rtl) { font-size: 12.5px; font-family: "Roamies Arabic RTL", "Exo 2", "Roamies Arabic", system-ui, sans-serif; }
+.ab-in .ab-text::selection { background: #1f4a5f; color: #e8fbff; }
+@media (prefers-reduced-motion: reduce) { .ab, .ab.on { transition: none; } .ab.on, .ab.on .ab-in { animation: none; } }
 @media (forced-colors: active) { .ab { clip-path: none; padding: 0; border: 2px solid CanvasText; } .ab-in { clip-path: none; } .ab-mark { background: CanvasText; box-shadow: none; } }
 `;
   const style = document.createElement('style');

@@ -16,6 +16,8 @@
     bayer8: bayer(8),
     dots: fixed(4, [[12, 5, 6, 13], [4, 0, 1, 7], [11, 3, 2, 8], [15, 10, 9, 14]]),
     lines: fixed(4, [[0, 0, 0, 0], [8, 8, 8, 8], [4, 4, 4, 4], [12, 12, 12, 12]].map((r, i) => r.map((v) => v + i))),
+    // No dither: each shade is a clean band (the scan-line hologram, where a dot pattern would read as pixels).
+    flat: fixed(1, [[0]]),
   };
 
   Roamie.ditherKit = (o) => ({
@@ -26,7 +28,7 @@
       const { clamp, rand } = Roamie;
       const S = (n) => Roamie.sfx?.play(n);
       const PAL = o.pal, L = PAL.length - 1;
-      const { n: PN, t: PT } = PATTERNS[o.pattern ?? 'bayer4'], PM = PN - 1;
+      const { n: PN, t: PT } = PATTERNS[o.pattern ?? (o.matrix ? 'flat' : 'bayer4')], PM = PN - 1;
       // The dither pattern is pinned to the screen, or to the body while it follows the cursor (tox, toy: its cell),
       // so the shading doesn't crawl across it as it moves.
       let tox = 0, toy = 0;
@@ -83,7 +85,9 @@
       let dx0 = 0, dy0 = 0, dx1 = -1, dy1 = -1, pd = null, rect = null, ready = false;
       const spring = (p, tx, ty, k, c, dt) => { p.vx += ((tx - p.x) * k - p.vx * c) * dt; p.vy += ((ty - p.y) * k - p.vy * c) * dt; p.x += p.vx * dt; p.y += p.vy * dt; };
 
-      // Writes one logical pixel; in matrix mode it becomes a 3x3 dot with a one-subpixel gap.
+      // Writes one logical pixel. In matrix mode (the companions) it becomes a band of light three subpixels tall with
+      // a one-subpixel dark line under it, and bands in a row join up: the body reads as a hologram drawn in
+      // horizontal scan lines (CLU 2's look) rather than a grid of LED dots.
       const setPx = (gx, gy, c, a = 255, solid = false) => {
         if (gx < 0 || gy < 0 || gx >= gw || gy >= gh) return;
         if (mask) { const r = mask(gx, gy); if (!r) return; if (r === 2) c = PAL[L]; }
@@ -93,7 +97,7 @@
         if (K === 1) { const i = (gy * IW + gx) * 4; d[i] = r; d[i + 1] = g; d[i + 2] = b; d[i + 3] = a; return; }
         for (let j = 0; j < K; j++) for (let k = 0; k < K; k++) {
           const i = ((gy * K + j) * IW + gx * K + k) * 4;
-          const on = j < 3 && k < 3 && !((j !== 1) && (k !== 1) && o.round);
+          const on = j < 3;
           if (on) { d[i] = r; d[i + 1] = g; d[i + 2] = b; d[i + 3] = a; }
           else if (!clear || solid) { d[i] = GAP[0]; d[i + 1] = GAP[1]; d[i + 2] = GAP[2]; d[i + 3] = solid ? a : 255; }
         }
@@ -888,7 +892,8 @@
           const sx = cx0 * K, sy = cy0 * K, sw = (cx1 - cx0) * K, sh = (cy1 - cy0) * K;
           const X = cx0 * P, Y = cy0 * P, DW = (cx1 - cx0) * P, DH = (cy1 - cy0) * P;
           octx.putImageData(img, 0, 0, sx, sy, sw, sh);
-          ctx.imageSmoothingEnabled = false;
+          // Scan-line bodies are drawn smoothed, so their edges are soft light rather than hard pixel steps.
+          ctx.imageSmoothingEnabled = K > 1;
           // Following the cursor: the whole LED layer (and the text drawn over it) slides by the part of a cell
           // the body is past its grid cell, so it glides with the cursor instead of hopping a cell at a time.
           const glide = !!m.drive && (pres.state === 'shown' || pres.state === 'in');

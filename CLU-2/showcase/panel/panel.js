@@ -252,7 +252,7 @@
   // The same LED renderer as on the desktop and in the setup guide, drawn small: one in the header (the Roamie
   // you have, reacting to what's going on) and one per look on the Appearance page. One loop draws them all,
   // only while the panel is up and each canvas is on screen.
-  const LED = [[4, 16, 18], [14, 92, 96], [40, 196, 184], [120, 255, 226], [230, 255, 250]];
+  const LED = [[2, 8, 16], [12, 62, 98], [26, 168, 214], [96, 234, 255], [228, 251, 255]];
   const live = new Set();
   let pointer = null; // the cursor in page px, for their eyes
   addEventListener('pointermove', (e) => { pointer = [e.clientX, e.clientY]; }, { passive: true });
@@ -835,7 +835,7 @@
             : m.state === 'missing' ? btn('Install', () => act('tts:install'), { k: 'tts:install', aria: `Download the voice (${mb(m.bytes)})` })
             : m.state === 'checking' ? null
             : btn('Repair', () => act('tts:repair'), { k: 'tts:repair', aria: 'Repair the voice files' }))),
-      m.installing ? el('div', { className: 'progress', role: 'progressbar', 'aria-label': 'Voice download', 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-valuenow': pct },
+      m.installing ? el('div', { className: 'loadbar', role: 'progressbar', 'aria-label': 'Voice download', 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-valuenow': pct },
         el('span', { style: `--p: ${pct / 100}` })) : null,
     ];
   }

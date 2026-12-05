@@ -397,7 +397,7 @@
     // Bubble text: Martian Mono (0.7 em per letter), sized to the bubble's line grid.
     const fontPx = (t) => Math.round(CH * t * 0.64 * 2) / 2;
     const colW = (t) => fontPx(t) * 0.7 + 0.35;
-    const TEXT_INK = '#dcfff6', TEXT_ACCENT = '#78ffe2';
+    const TEXT_INK = '#dcf9ff', TEXT_ACCENT = '#78e8ff';
     const T = () => clamp(k.P * 0.42, 1.4, 2.4);
     const G = R.glass;
     // Padding inside a bubble. The thinking tag is slim, one line, with its three dots before the words.
@@ -597,7 +597,7 @@
       if (bb.closing) { bb.closing += dt; return; }
       if (done) {
         if (!bb.hover && !bb.expanded && !R.voiceOut?.playing()) bb.dwell += dt;
-        // Long enough to read, about 200 words a minute (#143: capped at 4.5 s, long replies closed mid-read).
+        // Long enough to read, about 200 words a minute (#112a44: capped at 4.5 s, long replies closed mid-read).
         const linger = clamp(1.1 + bb.text.split(/\s+/).filter(Boolean).length / 3.3, 1.3, 30);
         if (bb.kind === 'speech' && bb.dwell > linger && !R.keepReplies) close(bb);
         if (bb.kind === 'thought' && bb.dwell > 0.4) close(bb);

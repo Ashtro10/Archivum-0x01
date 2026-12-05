@@ -1,5 +1,5 @@
 /* The panel that opens from the menu bar or tray icon. Built on the setup guide's stylesheet (fonts, colours,
-   pixel frames, buttons, switches, fields), so it's the same LED-panel world; this file only lays it out.
+   chamfered plates, buttons, switches, fields), so it's the same grid world; this file only lays it out.
    One accent fill per view: the header's update button when there is one, otherwise Ask. */
 :root {
   --gut: 16px;      /* the one inline gutter: header, pages and note */
@@ -7,88 +7,95 @@
   --group: 22px;    /* gap between groups */
   /* Type scale, four steps: the title, section heads, everything you read (descriptions, rows, empty
      states), and the small print (dates, hints, timestamps, labels, buttons). */
-  --t-head: 13px; --t-body: 12px; --t-small: 11px;
-  /* Motion: the CRT switch-on when it opens, and the switch-off when it closes (main.rs waits --shut). */
-  --open: 240ms; --shut: 150ms;
+  --t-head: 13.5px; --t-body: 12.5px; --t-small: 11.5px;
+  /* Motion: the scan that lights it when it opens, and the fold when it closes (main.rs waits --shut). */
+  --open: 260ms; --shut: 150ms;
 }
 /* The window is transparent and so is the page; the frame is its own box (a body background would be
-   painted across the whole window), so the panel can switch on and off as its own shape. */
+   painted across the whole window), so the panel can light up and go dark as its own shape. */
 html, body { height: 100%; background: transparent; }
 .frame {
-  height: 100%; display: flex; flex-direction: column; overflow: hidden;
+  height: 100%; display: flex; flex-direction: column; overflow: hidden; position: relative;
   background:
-    radial-gradient(circle at 50% 50%, rgba(80, 210, 190, 0.07) 0.9px, transparent 1.3px) 0 0 / 8px 8px,
+    linear-gradient(180deg, rgba(92, 232, 255, 0.05), transparent 120px),
+    linear-gradient(rgba(60, 160, 220, 0.05) 1px, transparent 1px) 0 0 / 24px 24px,
+    linear-gradient(90deg, rgba(60, 160, 220, 0.05) 1px, transparent 1px) 0 0 / 24px 24px,
     var(--bg);
   color: var(--ink);
   border: 1px solid var(--line-hi);
+  box-shadow: inset 0 1px 0 rgba(92, 232, 255, 0.35);
   transform-origin: 50% 0;
 }
 /* Above the icon (a taskbar at the bottom): it opens from its bottom edge. */
 .frame.from-bottom { transform-origin: 50% 100%; }
 
-/* Opening: a bright line at the icon's edge that opens out into the panel, like a CRT switching on. */
-.frame.opening { animation: crt-on var(--open) steps(8, end) both; }
+/* Opening: a lit line at the icon's edge sweeps open into the panel, then settles. */
+.frame.opening { animation: crt-on var(--open) cubic-bezier(.2, .8, .2, 1) both; }
 @keyframes crt-on {
-  0% { transform: scaleY(0.012); filter: brightness(2.6); opacity: 0.4; }
-  40% { transform: scaleY(1.01); filter: brightness(1.5); opacity: 1; }
+  0% { transform: scaleY(0.012); filter: brightness(2.2); opacity: 0.5; }
+  45% { transform: scaleY(1); filter: brightness(1.5); opacity: 1; }
+  60% { filter: brightness(0.85); }
+  70% { filter: brightness(1.25); }
   100% { transform: none; filter: none; opacity: 1; }
 }
 /* Closing: it folds back into the line and goes dark. */
-.frame.shutting { animation: crt-off var(--shut) steps(5, end) both; pointer-events: none; }
+.frame.shutting { animation: crt-off var(--shut) cubic-bezier(.4, 0, .8, .2) both; pointer-events: none; }
 @keyframes crt-off {
   0% { transform: none; filter: none; opacity: 1; }
-  60% { transform: scaleY(0.012); filter: brightness(2.6); opacity: 1; }
+  60% { transform: scaleY(0.012); filter: brightness(2.2); opacity: 1; }
   100% { transform: scaleY(0.012) scaleX(0); opacity: 0; }
 }
 .frame.shut { opacity: 0; }
 
-/* Rows dissolve in through an LED dither, one after another from top to bottom, and nothing slides: a
-   quarter of the dots, then half (a checkerboard), then three quarters, then the whole row. --i: the row's
-   place, set by panel.js (capped, so a long list doesn't wait). */
-:root {
-  --d1: conic-gradient(#000 0 25%, transparent 0);
-  --d2: conic-gradient(#000 0 25%, transparent 0 50%, #000 0 75%, transparent 0);
-  --d3: conic-gradient(transparent 0 25%, #000 0);
-}
-.pane.enter > *, .pane.enter .list > li { animation: dissolve-in 200ms step-end both; animation-delay: calc(var(--i, 0) * 26ms); }
+/* Rows light up one after another from top to bottom: each is revealed by a bright scan edge moving across it, with
+   a brief flicker as it settles, and nothing slides. --i: the row's place, set by panel.js (capped, so a long list
+   doesn't wait). */
+.pane.enter > *, .pane.enter .list > li { animation: dissolve-in 240ms ease-out backwards; animation-delay: calc(var(--i, 0) * 26ms); }
 @keyframes dissolve-in {
-  0% { opacity: 0; }
-  25% { opacity: 1; -webkit-mask: var(--d1) 0 0 / 2px 2px; mask: var(--d1) 0 0 / 2px 2px; }
-  50% { opacity: 1; -webkit-mask: var(--d2) 0 0 / 2px 2px; mask: var(--d2) 0 0 / 2px 2px; }
-  75% { opacity: 1; -webkit-mask: var(--d3) 0 0 / 2px 2px; mask: var(--d3) 0 0 / 2px 2px; }
-  100% { opacity: 1; -webkit-mask: none; mask: none; }
+  0% { opacity: 0; clip-path: inset(0 100% 0 0); filter: brightness(1.8); }
+  55% { opacity: 1; clip-path: inset(0 0 0 0); filter: brightness(1.5); }
+  70% { opacity: 0.7; }
+  82% { opacity: 1; filter: brightness(1.15); }
+  100% { opacity: 1; clip-path: inset(0 0 0 0); filter: none; }
 }
-/* A row being taken away (removed, forgotten, done, dropped) dissolves out the same way, then the list closes up. */
-.list > li.leaving { animation: dissolve-out 200ms step-end both; pointer-events: none; }
+/* A row being taken away (removed, forgotten, done, dropped) is wiped out the same way, then the list closes up. */
+.list > li.leaving { animation: dissolve-out 200ms ease-in both; pointer-events: none; }
 .list > li.gone { display: none; }
 @keyframes dissolve-out {
-  0% { -webkit-mask: var(--d3) 0 0 / 2px 2px; mask: var(--d3) 0 0 / 2px 2px; }
-  33% { -webkit-mask: var(--d2) 0 0 / 2px 2px; mask: var(--d2) 0 0 / 2px 2px; }
-  67% { -webkit-mask: var(--d1) 0 0 / 2px 2px; mask: var(--d1) 0 0 / 2px 2px; }
-  100% { opacity: 0; }
+  0% { opacity: 1; clip-path: inset(0 0 0 0); }
+  30% { opacity: 0.6; filter: brightness(1.6); }
+  100% { opacity: 0; clip-path: inset(0 0 0 100%); filter: brightness(1.6); }
 }
+/* The header's lower edge: a thin light running along it now and then (data moving). */
+.head { position: relative; }
+.head::after {
+  content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 1px; pointer-events: none;
+  background: linear-gradient(90deg, transparent, var(--accent) 50%, transparent) no-repeat -30% 0 / 30% 100%;
+  opacity: 0.8; animation: flow 6s linear 1.2s infinite;
+}
+@keyframes flow { 0% { background-position: -30% 0; } 35%, 100% { background-position: 140% 0; } }
 
 /* ---------- header: who, and what it's doing right now ---------- */
 .head { display: flex; align-items: center; gap: 8px; padding: 6px var(--gut) 6px 4px; }
 .head-text { min-width: 0; flex: 1; display: grid; }
 /* The Roamie stands on a small LED pad, like the setup guide's. */
-.avatar { flex: none; width: 100px; height: 74px; margin-inline-end: -10px; background: radial-gradient(closest-side, rgba(120, 255, 226, 0.10), transparent) 50% 92% / 70% 22% no-repeat; }
+.avatar { flex: none; width: 100px; height: 74px; margin-inline-end: -10px; background: radial-gradient(closest-side, rgba(120, 232, 255, 0.10), transparent) 50% 92% / 70% 22% no-repeat; }
 /* Something it says (a new look, an update; not the setup guide's .quip bubble): in the status line's place for a moment, typed in its own font. */
 .head-text .by, .head-text .saying { grid-area: 2 / 1; }
 .saying {
-  margin: 4px 0 0; font: 700 var(--t-body)/1.4 var(--display); letter-spacing: 0.03em; color: var(--accent);
+  margin: 4px 0 0; font: 600 var(--t-body)/1.4 var(--display); letter-spacing: 0.05em; color: var(--accent);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; visibility: hidden;
 }
-.saying.on { visibility: visible; animation: dissolve-in 200ms step-end both; }
+.saying.on { visibility: visible; animation: dissolve-in 240ms ease-out backwards; }
 .by.quiet { visibility: hidden; }
 .who { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .who h1 {
-  margin: 0; font: 900 22px/1.1 var(--display); letter-spacing: 0.02em; color: var(--ink);
+  margin: 0; font: 700 22px/1.1 var(--display); letter-spacing: 0.06em; color: var(--ink);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 /* The version and the one update button beside the name: Check for updates, then Update to x (the one accent
    fill while it's there), then Done. */
-.ver { flex: none; font: 500 var(--t-small)/1.25 var(--mono); color: var(--ink-3); }
+.ver { flex: none; font: 500 var(--t-small)/1.25 var(--display); color: var(--ink-3); }
 #head-update { flex: none; margin-inline-start: 2px; }
 #head-update[hidden] { display: none; }
 .by { margin: 2px 0 0; font-size: var(--t-small); line-height: 1.35; color: var(--ink-3); }
@@ -106,7 +113,7 @@ html, body { height: 100%; background: transparent; }
 .looktile canvas { display: block; width: 104px; height: 76px; }
 .looktile .name { font: 700 var(--t-small)/1.25 var(--mono); font-stretch: 87.5%; letter-spacing: 0.06em; text-transform: uppercase; white-space: nowrap; }
 .looktile:hover { --bc: var(--line-hi); color: var(--ink); }
-.looktile[aria-checked="true"] { --bc: var(--accent); --fill: #0a2a28; color: var(--accent); }
+.looktile[aria-checked="true"] { --bc: var(--accent); --fill: #0a1a2a; color: var(--accent); }
 
 /* ---------- About: who made it ---------- */
 .maker { display: flex; align-items: center; gap: 4px; min-width: 0; }
@@ -115,15 +122,15 @@ html, body { height: 100%; background: transparent; }
 .creator-avatar { flex: none; box-sizing: border-box; object-fit: contain; image-rendering: pixelated; border-radius: 6px; }
 .creator-avatar.card { width: 74px; height: 74px; }
 .creator-avatar.small { width: 24px; height: 24px; border-radius: 4px; }
-.creator-avatar.placeholder { display: grid; place-items: center; background: rgba(120, 255, 226, 0.10); border: 1px solid rgba(120, 255, 226, 0.35); color: var(--ink); font: 700 var(--t-head)/1 var(--mono); }
+.creator-avatar.placeholder { display: grid; place-items: center; background: rgba(120, 232, 255, 0.10); border: 1px solid rgba(120, 232, 255, 0.35); color: var(--ink); font: 700 var(--t-head)/1 var(--mono); }
 .creator-avatar.placeholder.small { font-size: var(--t-small); }
 .maker > span { min-width: 0; font: 700 var(--t-head)/1.35 var(--mono); color: var(--ink); white-space: nowrap; }
 .maker > span small { display: block; font: 400 var(--t-small)/1.35 var(--mono); color: var(--ink-3); }
 
 /* ---------- sidebar: one page per concern ---------- */
-.split { flex: 1; min-height: 0; display: grid; grid-template-columns: var(--side) minmax(0, 1fr); border-top: 1px dashed var(--line); }
+.split { flex: 1; min-height: 0; display: grid; grid-template-columns: var(--side) minmax(0, 1fr); border-top: 1px solid var(--line); }
 :root { --side: 148px; }
-.side { display: flex; flex-direction: column; gap: 4px; padding: 12px 10px var(--gut); border-right: 1px dashed var(--line); overflow-y: auto; }
+.side { display: flex; flex-direction: column; gap: 4px; padding: 12px 10px var(--gut); border-right: 1px solid var(--line); overflow-y: auto; }
 .nav { margin: 0; padding: 0; list-style: none; display: grid; gap: 2px; }
 /* A page link: quiet text until it's hovered or current; the current one sits in the accent LED frame. */
 .navi {
@@ -131,14 +138,15 @@ html, body { height: 100%; background: transparent; }
   display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 7px 8px; text-align: start;
   font: 500 var(--t-body)/1.25 var(--mono); color: var(--ink-2); white-space: nowrap;
   --bc: transparent; --fill: transparent;
-  transition: color 120ms steps(2, end);
+  transition: color 160ms var(--ease);
 }
-.navi:hover { color: var(--ink); --fill: rgba(120, 255, 226, 0.05); }
-.navi[aria-current="page"] { color: var(--accent); font-weight: 700; --fill: #0a2a28; --bc: var(--accent); }
+.navi:hover { color: var(--ink); --fill: rgba(92, 232, 255, 0.06); }
+.navi:not([aria-current="page"])::before { background: var(--fill); }
+.navi[aria-current="page"] { color: var(--accent); font-weight: 700; --fill: #0a1a2a; --bc: var(--accent); }
 /* Needs you (an update, no account): one small LED at the end, nothing more. */
 .navi .dot { display: none; width: 6px; height: 6px; margin-inline-start: auto; background: var(--accent); }
 .navi.flag .dot { display: block; }
-.navi.ping { animation: navi-ping 240ms steps(3, end); }
+.navi.ping { animation: navi-ping 260ms var(--ease); }
 @keyframes navi-ping { 0% { filter: brightness(1.9); } 100% { filter: none; } }
 
 /* ---------- panes ---------- */
@@ -169,7 +177,7 @@ html, body { height: 100%; background: transparent; }
 /* The page's footer: what's about the whole list on the left, the page arrows on the right. */
 .pfoot {
   flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px;
-  min-height: 44px; margin-top: calc(var(--step) - var(--group)); border-top: 1px dashed var(--line);
+  min-height: 44px; margin-top: calc(var(--step) - var(--group)); border-top: 1px solid var(--line);
 }
 .pfoot-l { min-width: 0; display: flex; align-items: center; }
 .pager { display: flex; align-items: center; gap: 8px; margin-inline-start: auto; }
@@ -181,7 +189,7 @@ html, body { height: 100%; background: transparent; }
 .tab {
   appearance: none; border: 0; background: none; cursor: pointer; padding: 4px 0 6px; display: flex; align-items: baseline; gap: 8px;
   font: 700 var(--t-body)/1.3 var(--mono); font-stretch: 87.5%; color: var(--ink-3); white-space: nowrap;
-  box-shadow: inset 0 -2px 0 transparent; transition: color 120ms steps(2, end), box-shadow 120ms steps(2, end);
+  box-shadow: inset 0 -2px 0 transparent; transition: color 160ms var(--ease), box-shadow 160ms var(--ease);
 }
 .tab:hover { color: var(--ink-2); }
 .tab[aria-selected="true"] { color: var(--ink); box-shadow: inset 0 -2px 0 var(--accent); }
@@ -208,7 +216,7 @@ html, body { height: 100%; background: transparent; }
 .list { margin: 0; padding: 0; list-style: none; display: grid; }
 .item {
   display: grid; grid-template-columns: 12px minmax(0, 1fr) auto; align-items: center; gap: 8px;
-  min-height: 32px; padding: 6px 0; border-bottom: 1px dashed var(--line);
+  min-height: 32px; padding: 6px 0; border-bottom: 1px solid var(--line);
 }
 .item:last-child { border-bottom: 0; }
 .item .text { min-width: 0; font-size: var(--t-body); line-height: 1.35; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -216,7 +224,7 @@ html, body { height: 100%; background: transparent; }
 .item .text small { display: block; font-size: var(--t-small); line-height: 1.3; color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; }
 .item.ask .text { color: var(--ink-2); }
 .item.bad .text, .item .text small.late { color: var(--danger); }
-.mark { width: 8px; height: 8px; justify-self: center; background: #1e3f3d; }
+.mark { width: 8px; height: 8px; justify-self: center; background: #1e2e3f; }
 
 /* ---------- What's new: one change per row, the title and its kind on one line, the date, then a line or two ---------- */
 .item.wn { grid-template-columns: minmax(0, 1fr); align-items: start; gap: 3px; padding: 8px 0; }
@@ -227,11 +235,11 @@ html, body { height: 100%; background: transparent; }
 .wn-kind.k-new { background: var(--accent); color: var(--accent-ink); }
 .wn-kind.k-improved { background: var(--line-hi); color: var(--ink); }
 .wn-kind.k-fixed { background: var(--line); color: var(--ink); }
-.wn-kind.k-removed { background: #12302e; color: var(--ink-2); }
+.wn-kind.k-removed { background: #122130; color: var(--ink-2); }
 .wn-date { font-size: var(--t-small); line-height: 1.3; color: var(--ink-3); font-variant-numeric: tabular-nums; }
 .wn-text { margin: 0; min-height: 2.8em; font-size: var(--t-small); line-height: 1.4; color: var(--ink-2); } /* two lines kept, so every row is one height */
 /* This update's changes: lit like the current page in the sidebar, the rest as they were. */
-.item.wn.fresh { padding-inline: 10px; background: #0a2a28; color: var(--ink); border-bottom-color: var(--bg); }
+.item.wn.fresh { padding-inline: 10px; background: #0a1a2a; color: var(--ink); border-bottom-color: var(--bg); }
 .item.did .mark { background: var(--accent-lo); }
 .item.bad .mark { background: var(--danger); }
 /* A question: two stacked bars, like a quote, instead of a dot. */
@@ -249,10 +257,10 @@ html, body { height: 100%; background: transparent; }
 /* A row action that asks first: Forget turns into Confirm in the same spot, then goes back if left alone.
    Both words sit in the same cell so the row never shifts or wraps. */
 .arm { display: inline-grid; justify-items: end; }
-.arm > span { grid-area: 1 / 1; padding: 1px 6px; transition: opacity 90ms steps(2, end); }
+.arm > span { grid-area: 1 / 1; padding: 1px 6px; transition: opacity 90ms var(--ease); }
 .arm > .yes { opacity: 0; }
 .arm[aria-pressed="true"] > .no { opacity: 0; }
-.arm[aria-pressed="true"] > .yes { opacity: 1; color: var(--accent-ink); background: var(--danger); animation: arm-blink 600ms steps(2, end) 2; }
+.arm[aria-pressed="true"] > .yes { opacity: 1; color: var(--accent-ink); background: var(--danger); animation: arm-blink 600ms ease-in-out 2; }
 @keyframes arm-blink { 50% { background: #ff8a78; } }
 
 /* Memory and commitment rows: no marker, just the text and its tick (done) and X (forget, drop). Pressed, a tick or
@@ -296,7 +304,7 @@ html, body { height: 100%; background: transparent; }
 .body select {
   appearance: none; min-width: 0; flex: 1; border: 0; color: var(--ink); padding-inline-end: 30px;
   font-family: var(--mono); font-weight: 500; font-stretch: 87.5%; cursor: pointer;
-  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' shape-rendering='crispEdges'%3E%3Cpath d='M0 0h2v2H0zM2 2h2v2H2zM4 4h2v2H4zM6 2h2v2H6zM8 0h2v2H8z' fill='%23b4d8d1'/%3E%3C/svg%3E") no-repeat right 12px center;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' shape-rendering='crispEdges'%3E%3Cpath d='M0 0h2v2H0zM2 2h2v2H2zM4 4h2v2H4zM6 2h2v2H6zM8 0h2v2H8z' fill='%23b4d2d8'/%3E%3C/svg%3E") no-repeat right 12px center;
 }
 .body select option { background: var(--panel); color: var(--ink); }
 .body select:focus-visible { outline: none; }
@@ -308,7 +316,7 @@ html, body { height: 100%; background: transparent; }
 .setting > span small.late { color: var(--danger); white-space: normal; }
 /* Changing a shortcut: the row says it's waiting for keys, in the accent like the setup guide's. */
 .setting.recording > span small { color: var(--accent); }
-.setting > span small.cmd { font-family: var(--mono); color: var(--ink-2); white-space: normal; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+.setting > span small.cmd { font-family: var(--code); color: var(--ink-2); white-space: normal; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
 .spread { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .link.danger { color: var(--danger); }
 .links { display: flex; flex-wrap: wrap; gap: 4px 18px; }
@@ -338,11 +346,11 @@ html, body { height: 100%; background: transparent; }
 /* Centred on the 4px track: (4 - 12) / 2. */
 .effort-range::-webkit-slider-thumb {
   -webkit-appearance: none; appearance: none; width: 12px; height: 12px; margin-top: -4px; border: 0; border-radius: 0;
-  background: var(--accent); box-shadow: 0 0 8px rgba(120, 255, 226, 0.6); cursor: pointer;
+  background: var(--accent); box-shadow: 0 0 8px rgba(120, 232, 255, 0.6); cursor: pointer;
 }
 .effort-range::-moz-range-track { height: 4px; background: var(--line); }
 .effort-range::-moz-range-progress { height: 4px; background: var(--accent); }
-.effort-range::-moz-range-thumb { width: 12px; height: 12px; border: 0; border-radius: 0; background: var(--accent); box-shadow: 0 0 8px rgba(120, 255, 226, 0.6); cursor: pointer; }
+.effort-range::-moz-range-thumb { width: 12px; height: 12px; border: 0; border-radius: 0; background: var(--accent); box-shadow: 0 0 8px rgba(120, 232, 255, 0.6); cursor: pointer; }
 .effort-range:focus-visible::-webkit-slider-thumb { background: var(--ink); box-shadow: 0 0 0 2px var(--bg); }
 .effort-range:focus-visible::-moz-range-thumb { background: var(--ink); box-shadow: 0 0 0 2px var(--bg); }
 /* The stops' names under their stops (--i of --n): the first and last flush with the ends of the track, the others
@@ -360,17 +368,17 @@ html, body { height: 100%; background: transparent; }
 
 /* Tooltip: a small LED-framed card against its control, dissolving in like the rows. */
 .tip {
-  position: fixed; z-index: 20; width: max-content; padding: 6px 10px; --bc: var(--line-hi); --fill: #08201f;
+  position: fixed; z-index: 20; width: max-content; padding: 6px 10px; --bc: var(--line-hi); --fill: #081420;
   font-size: var(--t-small); line-height: 1.45; color: var(--ink);
 }
 .tip[hidden] { display: none; }
-.tip.in { animation: dissolve-in 140ms step-end both; }
+.tip.in { animation: dissolve-in 180ms ease-out backwards; }
 @media (prefers-reduced-motion: reduce) { .tip.in { animation: none; } }
 
 /* ---------- note: what just happened after something you did here ---------- */
 .note {
-  margin: 0; padding: 9px var(--gut); border-top: 1px dashed var(--line);
-  font-size: var(--t-body); animation: dissolve-in 160ms step-end both; line-height: 1.4; color: var(--accent); background: var(--panel);
+  margin: 0; padding: 9px var(--gut); border-top: 1px solid var(--line);
+  font-size: var(--t-body); animation: dissolve-in 200ms ease-out backwards; line-height: 1.4; color: var(--accent); background: var(--panel);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 /* With Copy details: the line shortens first, the link stays whole at the end of the row. */
@@ -381,7 +389,8 @@ html, body { height: 100%; background: transparent; }
 .note[hidden] { display: none; }
 
 @media (prefers-reduced-motion: reduce) {
-  .frame.opening, .frame.shutting, .pane.enter > *, .pane.enter .list > li, .navi.ping, .list > li.leaving, .note, .arm[aria-pressed="true"] > .yes { animation: none; }
+  .frame.opening, .frame.shutting, .pane.enter > *, .pane.enter .list > li, .navi.ping, .list > li.leaving, .note, .arm[aria-pressed="true"] > .yes, .head::after, .saying.on { animation: none; }
+  .head::after { display: none; }
   .navi, .arm > span, .tab, .ibtn, .ibtn > span { transition: none; }
 }
 
@@ -403,7 +412,7 @@ html, body { height: 100%; background: transparent; }
 .usage-day .d { font-size: 10px; line-height: 1.2; color: var(--ink-3); }
 
 /* Connections: each one on two lines, its name and switch, then its approval choice and actions. */
-.conn { gap: 6px; padding: 8px 0; border-bottom: 1px dashed var(--line); }
+.conn { gap: 6px; padding: 8px 0; border-bottom: 1px solid var(--line); }
 .conn:last-child { border-bottom: 0; }
 .conn-acts { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .conn-acts .row-btns { margin-inline-start: auto; }
@@ -415,15 +424,15 @@ html, body { height: 100%; background: transparent; }
 /* CLU 2: the voice picker (Speaking page): ten preset voices in two rows, each with Hear; the model's download bar. */
 .vgrid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; margin: 6px 0 4px; }
 .vtile { position: relative; display: flex; flex-direction: column; min-width: 0; }
-.vpick { all: unset; box-sizing: border-box; display: flex; flex-direction: column; gap: 2px; padding: 8px 8px 10px; cursor: pointer; border: 1px solid var(--line, rgba(120, 255, 226, 0.25)); color: var(--ink); min-height: 52px; }
+.vpick { all: unset; box-sizing: border-box; display: flex; flex-direction: column; gap: 2px; padding: 8px 8px 10px; cursor: pointer; border: 1px solid var(--line, rgba(120, 232, 255, 0.25)); color: var(--ink); min-height: 52px; }
 .vpick b { font: 700 var(--t-head)/1.1 var(--mono); }
 .vpick small { font: 400 10px/1.25 var(--mono); color: var(--ink-3); }
-.vpick:hover, .vpick:focus-visible { border-color: var(--accent, #78ffe2); }
-.vpick[aria-pressed="true"] { border-color: var(--accent, #78ffe2); background: rgba(120, 255, 226, 0.12); }
-.vhear { all: unset; position: absolute; top: 6px; right: 6px; width: 18px; height: 18px; display: grid; place-items: center; cursor: pointer; color: var(--accent, #78ffe2); }
-.vhear:focus-visible { outline: 1px solid var(--accent, #78ffe2); }
+.vpick:hover, .vpick:focus-visible { border-color: var(--accent, #78e8ff); }
+.vpick[aria-pressed="true"] { border-color: var(--accent, #78e8ff); background: rgba(120, 232, 255, 0.12); }
+.vhear { all: unset; position: absolute; top: 6px; right: 6px; width: 18px; height: 18px; display: grid; place-items: center; cursor: pointer; color: var(--accent, #78e8ff); }
+.vhear:focus-visible { outline: 1px solid var(--accent, #78e8ff); }
 .vhear .play { width: 0; height: 0; border-left: 8px solid currentColor; border-top: 5px solid transparent; border-bottom: 5px solid transparent; }
-.progress { height: 4px; margin: 2px 0 8px; background: rgba(120, 255, 226, 0.12); overflow: hidden; }
-.progress > span { display: block; height: 100%; width: calc(var(--p, 0) * 100%); background: var(--accent, #78ffe2); transition: width 0.3s ease; }
-small.good { color: var(--accent, #78ffe2); }
+.loadbar { height: 4px; margin: 2px 0 8px; background: rgba(120, 232, 255, 0.12); overflow: hidden; }
+.loadbar > span { display: block; height: 100%; width: calc(var(--p, 0) * 100%); background: var(--accent, #78e8ff); transition: width 0.3s ease; }
+small.good { color: var(--accent, #78e8ff); }
 @media (max-width: 480px) { .vgrid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }

@@ -4,9 +4,18 @@
 <meta charset="utf-8">
 <title>CLU 2 on the desktop</title>
 <style>
-  /* Bubble and research-card text (the setup guide's body font). */
+  /* Bubble text and code (Martian Mono); cards, panels and the ask bar (Exo 2); headings on drawn cards and tickets
+     (Oxanium). Latin and Latin Extended files, as in the setup guide. */
   @font-face { font-family: "Martian Mono"; src: url("onboarding/fonts/martian-mono.woff2") format("woff2"); font-weight: 100 800; font-display: swap; }
-  /* Arabic (Readex Pro): the letters of an Arabic reply, which Martian Mono has none of. */
+  @font-face { font-family: "Exo 2"; src: url("onboarding/fonts/exo2-latin.woff2") format("woff2"); font-weight: 100 900; font-display: swap;
+    unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+  @font-face { font-family: "Exo 2"; src: url("onboarding/fonts/exo2-latin-ext.woff2") format("woff2"); font-weight: 100 900; font-display: swap;
+    unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF; }
+  @font-face { font-family: "Oxanium"; src: url("onboarding/fonts/oxanium-latin.woff2") format("woff2"); font-weight: 200 800; font-display: swap;
+    unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+  @font-face { font-family: "Oxanium"; src: url("onboarding/fonts/oxanium-latin-ext.woff2") format("woff2"); font-weight: 200 800; font-display: swap;
+    unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF; }
+  /* Arabic (Readex Pro): the letters of an Arabic reply, which the Latin fonts have none of. */
   @font-face {
     font-family: "Roamies Arabic";
     src: url("onboarding/fonts/readex-pro-arabic.woff2") format("woff2");
@@ -21,11 +30,9 @@
     font-weight: 160 700;
     font-display: swap;
     /* The same file, also taking the space and common punctuation: first in the stack of right-to-left text only, so Arabic
-       words and their ! . , ? sit a normal distance apart instead of a full monospace cell. */
+       words and their ! . , ? sit a normal distance apart instead of a full Latin space. */
     unicode-range: U+0020-0021, U+0028-0029, U+002C-002E, U+003A-003B, U+003F, U+00A0, U+0600-06FF, U+0750-077F, U+08A0-08FF, U+FB50-FDFF, U+FE70-FEFF, U+200C-200F, U+2010-2011, U+204F;
   }
-/* Headings on drawn cards and tickets. */
-  @font-face { font-family: "Doto"; src: url("onboarding/fonts/doto.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
   html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; }
   /* Sized and moved by core.js to cover just what's drawn. */
   canvas { position: fixed; left: 0; top: 0; display: block; cursor: grab; touch-action: none; transform-origin: 0 0; will-change: transform;
@@ -51,13 +58,13 @@
 <script src="roamies/people.js"></script>
 <script src="roamies/10-dither.js"></script>
 <script src="roamies/12-sidekick.js"></script>
-<script>Roamie.bootDesktop(document.getElementById("stage")); document.fonts.load('500 13px "Martian Mono"'); document.fonts.load('500 13px "Roamies Arabic"', 'م'); document.fonts.load('500 13px "Roamies Arabic RTL"', 'م ');</script>
+<script>Roamie.bootDesktop(document.getElementById("stage")); document.fonts.load('500 13px "Martian Mono"'); document.fonts.load('500 13px "Exo 2"'); document.fonts.load('500 13px "Roamies Arabic"', 'م'); document.fonts.load('500 13px "Roamies Arabic RTL"', 'م ');</script>
 <script src="roamies/ink3d.js"></script>
 <script src="roamies/world.js"></script>
 <script src="roamies/ink.js"></script>
 <script src="roamies/sidebar.js"></script>
 <script src="roamies/pen.js"></script>
-<script>document.fonts.load('800 16px "Doto"');</script>
+<script>document.fonts.load('800 16px "Oxanium"');</script>
 <script src="roamies/ask-bar.js"></script>
 <script src="roamies/notch.js"></script>
 <script src="roamies/host.js"></script>

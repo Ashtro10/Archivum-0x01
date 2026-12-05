@@ -30,6 +30,7 @@ import {
 } from './store.mjs';
 import { feedbackOf, foldInput, rateTarget, foldPrompt, lessonInput, lessonPrompt, memoryInput, memoryPrompt, oneShot, parseBrain, parseLesson, parseSkill, shouldLearn, skillInput, skillPrompt, soundsWrong, transcript } from './brain.mjs';
 import { briefNote } from './brief.mjs';
+import { findHermes, useHermes } from './hermes.mjs';
 import { asksRecall, chatHistory, chatLive, chatSystem, handoffStream, modeFor, recallFor, recallNote } from './convo.mjs';
 import { CHECK_MS, DEFAULT_DISTRACTIONS, check as focusCheck, parseDistractions, startBlock } from './focus.mjs';
 import { saveCardImage } from './cardimage.mjs';
@@ -130,6 +131,7 @@ const DEFAULT_KEYS = process.platform === 'win32'
   ? { talk: ['control', 'option'], summon: 'Control+Shift+KeyS', snap: 'Control+Shift+KeyA', list: 'Control+Shift+KeyL' }
   : { talk: ['control', 'option'], summon: 'Control+Alt+KeyS', snap: 'Control+Alt+KeyA', list: 'Control+Alt+KeyL' };
 const DEFAULTS = {
+  hermes: false, hermesBin: '', // CLU 2: background agents run on Hermes Agent when on and installed (hermes.mjs)
   keepModelMinutes: 30, // CLU 2: how long Ollama keeps the chat model loaded after it was last used (0: Ollama's own 5 minutes)
   conversationMode: true, // CLU 2: chat without tools on a short prompt; anything needing tools goes to the full agent (convo.mjs)
   provider: null, model: null, sound: true, allowActions: false, skipAllow: false, voice: true,
@@ -697,6 +699,13 @@ const agents = createAgents({
   safety: { checkRead, checkWrite, checkOpen, checkLink }, log: (kind, data) => { logLine(kind, data); if (kind === 'agent_end') panel(); }, // a scheduled job's row shows how its run went
   config: {
     slots,
+    // CLU 2: Hermes for this agent's model, when the setting is on and Hermes is found (hermes.mjs).
+    runnerFor: (md) => {
+      if (!config.hermes) return null;
+      const bin = findHermes(config.hermesBin);
+      if (!useHermes({ on: config.hermes, bin, model: md, glm: GLM })) { logLine('hermes_skip', { found: !!bin, provider: md?.provider, route: md?.route }); return null; }
+      return { path: fileURLToPath(new URL('./hermesrun.mjs', import.meta.url)), env: { CLU_HERMES_BIN: bin } };
+    },
     model: agentModel, subagent: (name) => { const s = config.subagents ? findSubagent(name, crewNow()) : null; return s ? { id: s.id, label: s.label, type: s.type, role: s.role, spec: s.spec.spec, slot: s.slot } : null; }, userWords: () => turnWords, openUrl: (u) => openUrl(u), creds: (m) => credsFor(m.provider, m.model), allowActions: () => !!config.allowActions, skipAllow: () => !!config.allowActions && !!config.skipAllow, image: () => turnImage,
     open: (p) => (process.platform === 'win32' ? winOpen(p) : new Promise((r) => execFile(MAC ? 'open' : 'xdg-open', [p], () => r()))),
     reveal: async (p) => reveal(p),

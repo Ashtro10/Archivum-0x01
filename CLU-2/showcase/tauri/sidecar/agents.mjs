@@ -376,7 +376,10 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
   }
 
   function spawn(a, startMsg) {
-    const child = fork(runner, [], { stdio: ['ignore', 'pipe', 'pipe', 'ipc'], serialization: 'advanced', env: { ...process.env, ROAMIES_AGENT: a.id } });
+    // CLU 2: Hermes runs the agent instead (hermesrun.mjs) when it's on, installed and the model suits it; else CLU's own.
+    const alt = config.runnerFor?.(startMsg.model) ?? null;
+    if (alt) { a.runner = 'hermes'; log('agent_runner', { id: a.id, runner: 'hermes' }); }
+    const child = fork(alt?.path ?? runner, [], { stdio: ['ignore', 'pipe', 'pipe', 'ipc'], serialization: 'advanced', env: { ...process.env, ...(alt?.env ?? {}), ROAMIES_AGENT: a.id } });
     const p = { child, beat: now(), event: now(), end: null, stopping: null, kill: null };
     // CLU 2: the agent's requests to a model on this computer ask the main process for the slot (localslot.mjs).
     p.slots = config.slots ? serveSlots(config.slots, { reply: (id, value) => { if (child.connected) child.send({ t: 'reply', id, value }); }, notify: (m) => { if (child.connected) child.send(m); } }) : null;

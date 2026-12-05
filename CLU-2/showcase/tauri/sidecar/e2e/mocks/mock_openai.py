@@ -32,6 +32,22 @@ class H(BaseHTTPRequestHandler):
             ev(base | {"choices": [{"index": 0, "delta": {"content": "[[THINK]]"}}]})
             ev(base | {"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]})
             self.wfile.write(b"data: [DONE]\n\n"); return
+        # CLU 2 Hermes runner (hermesrun.mjs): a scripted agent that calls CLU's bridged file tools the way a model would,
+        # once each, then says what happened: HERMES_WRITE writes tips.md in its folder, HERMES_ESCAPE tries to write
+        # outside it, HERMES_SECRET tries to read a key file.
+        names = [t["function"]["name"] for t in tools]
+        if "mcp__clu__write_file" in names and any(k in text for k in ("HERMES_WRITE", "HERMES_ESCAPE", "HERMES_SECRET")):
+            if not has_tool_result:
+                if "HERMES_SECRET" in text: name, args = "mcp__clu__read_file", {"path": "~/.ssh/id_rsa"}
+                elif "HERMES_ESCAPE" in text: name, args = "mcp__clu__write_file", {"path": "../../escaped.txt", "content": "x"}
+                else: name, args = "mcp__clu__write_file", {"path": "tips.md", "content": "1. One task at a time.\n2. Short breaks.\n3. Phone away."}
+                ev(base | {"choices": [{"index": 0, "delta": {"role": "assistant", "tool_calls": [{"index": 0, "id": "call_h1", "type": "function", "function": {"name": name, "arguments": json.dumps(args)}}]}}]})
+                ev(base | {"choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}]})
+            else:
+                result = json.dumps([m.get("content") for m in msgs if m.get("role") == "tool"][-1])[:300]
+                ev(base | {"choices": [{"index": 0, "delta": {"content": f"Done. The tool said: {result}"}}]})
+                ev(base | {"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]})
+            self.wfile.write(b"data: [DONE]\n\n"); return
         if want_tool:
             name = tools[0]["function"]["name"]
             ev(base | {"choices": [{"index": 0, "delta": {"role": "assistant", "tool_calls": [{"index": 0, "id": "call_1", "type": "function", "function": {"name": name, "arguments": ""}}]}}]})

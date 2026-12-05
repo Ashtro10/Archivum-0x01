@@ -205,6 +205,8 @@ function ask(name, question, onStart = () => {}) {
       const evidence = toolEvidence(question);
       resolve({
         name, question, ms: Date.now() - t0, firstTextMs: t.firstTextMs,
+        // When the reply ended on screen (ms keeps the few seconds spent making sure nothing else follows).
+        doneMs: t.ends.length ? t.ends.at(-1).at - t0 : null,
         // What the overlay was sent as "thinking": must always be empty (reasoning is never shown).
         thinkingSignals: t.thinkingTexts.length, thinkingTextShown: t.thinkingTexts.filter(Boolean),
         savedSession: savedSessionText(),
@@ -555,7 +557,33 @@ const glmTests = {
   // GLM drops the connection partway through an answer: what it had said isn't silently lost; the request finishes once.
   G13: { keep: true, q: 'Tell me a short story.', before: glmSetup('partial'), check: (r) => brainCheck(r, { partialKept: /The first half of an answer from GLM/.test(r.reply) }) },
 };
-Object.assign(TESTS, fileTests, watchTests, slotTests, guardTests, glmTests);
+// Latency baseline (e2e/latency.mjs runs these, several times over): the eleven kinds of request CLU 2 should answer
+// quickly or research fully. Only timings are judged there; a check here just keeps what the reply was. They run only
+// when named with --only (every CI job names the tests it runs).
+const latencyTests = {
+  LAT01: { q: 'Hi CLU!' },
+  LAT02: { q: 'What is the capital of Japan?' },
+  LAT03: { keep: true, q: 'And roughly how many people live there?' },
+  LAT04: { keep: true, q: 'What did you tell me the capital of Japan was?' },
+  LAT05: { q: 'What did we talk about in our previous conversation?' },
+  LAT06: { q: 'Diary entry: today I finished the voice work and I feel good about it.' },
+  LAT07: { q: 'What do you remember about me?' },
+  LAT08: { q: 'Search the web: what is the latest stable version of Node.js?' },
+  LAT09: { q: 'Research and compare Ollama and LM Studio for running local models on Windows, with sources.' },
+  LAT10: { q: 'A train leaves at 9:40 and travels 210 km at 84 km/h, then waits 25 minutes, then travels 96 km at 72 km/h. When does it arrive? Explain your reasoning.' },
+  LAT11: { q: `In the folder \`${PROJECT}\` find calc.js, read it, and tell me which functions it defines.`, before: async () => makeProject() },
+};
+// Conversation Mode (convo.mjs), on the stand-in model: which path answered (the sidecar logs it), the handoff, and that
+// a conversation turn is part of the conversation the full agent sees next (the stand-in says how many messages it got).
+const modeOf = (r) => logLines(new Date(r.t0).toISOString()).filter((l) => ['mode', 'handoff'].includes(l.kind)).map((l) => (l.kind === 'handoff' ? 'handoff' : l.data.mode));
+const convoTests = {
+  CM1: { q: 'Hi CLU, how are you?', check: (r) => ({ modes: modeOf(r), reply: r.reply, toolDefsSent: null }) },
+  CM2: { keep: true, q: 'NEEDS_TOOLS: please check something for me', check: (r) => ({ modes: modeOf(r), reply: r.reply }) },
+  CM3: { keep: true, q: 'What did you tell me a moment ago?', check: (r) => ({ modes: modeOf(r), reply: r.reply }) },
+  CM4: { keep: true, q: 'Find calc.js in my projects folder', check: (r) => ({ modes: modeOf(r), reply: r.reply }) },
+};
+for (const t of Object.values(latencyTests)) t.check = (r) => ({ reply: r.reply.slice(0, 200), tools: r.tools.map((x) => x.name) });
+Object.assign(TESTS, fileTests, watchTests, slotTests, guardTests, glmTests, latencyTests, convoTests);
 
 const results = { started: new Date().toISOString(), primary: PRIMARY, backup: BACKUP ?? null, tests: [] };
 const save = () => writeFileSync(OUT, JSON.stringify(results, null, 2));

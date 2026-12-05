@@ -186,3 +186,22 @@ export const modelBillions = (id) => {
   return m ? Number(m[1]) : null;
 };
 export const isSmallModel = (id) => { const b = modelBillions(id); return b != null && b <= 9; };
+
+/**
+ * CLU 2: keeps an Ollama model loaded (Ollama unloads one after 5 idle minutes, and loading it again took 5.7 s on CI's
+ * CPU before the first word). A request with no prompt loads the model if it isn't, and sets how long it stays.
+ * Quiet on any failure: it's an optimisation, never a reason for a request to fail. → true when Ollama answered.
+ */
+export async function ollamaKeepWarm(endpoint, rawId, minutes = 30, { fetchImpl = fetch, timeoutMs = 120_000 } = {}) {
+  if (!endpoint?.baseUrl || !rawId) return false;
+  const root = endpoint.baseUrl.replace(/\/v1\/?$/, '');
+  try {
+    const r = await fetchImpl(`${root}/api/generate`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model: rawId, keep_alive: `${Math.max(1, Math.round(minutes))}m` }),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    await r.text().catch(() => '');
+    return r.ok;
+  } catch { return false; }
+}

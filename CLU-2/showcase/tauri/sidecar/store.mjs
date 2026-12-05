@@ -79,6 +79,31 @@ export async function loadLatestSession() {
   return null;
 }
 
+/**
+ * CLU 2: earlier conversations for recall ("what did we talk about last time?"), newest first, without the one in use.
+ * Read from the session files (and kept in memory by file time, so a recall never re-reads an unchanged file).
+ * → [{ id, at, label, messages }]
+ */
+const recallCache = new Map(); // file name → { mtimeMs, s }
+export async function recentSessions({ limit = 10, except = null } = {}) {
+  let names = [];
+  try { names = (await fs.readdir(SESSIONS)).filter((n) => SESSION_FILE.test(n)).sort().reverse(); } catch { return []; }
+  const out = [];
+  for (const n of names) {
+    if (out.length >= limit) break;
+    if (except && n === `${except}.json`) continue;
+    const file = path.join(SESSIONS, n);
+    let st; try { st = await fs.stat(file); } catch { continue; }
+    let hit = recallCache.get(n);
+    if (!hit || hit.mtimeMs !== st.mtimeMs) { hit = { mtimeMs: st.mtimeMs, s: readJson(file) }; recallCache.set(n, hit); }
+    const s = hit.s;
+    if (s?.version !== 1 || !Array.isArray(s.messages) || s.kind === 'intro') continue;
+    const at = s.lastActiveAt ?? s.startedAt;
+    out.push({ id: s.id, at, label: `the conversation of ${new Date(at).toDateString()}`, messages: s.messages });
+  }
+  return out;
+}
+
 export const saveSession = (s) => (s?.messages.length ? writeJson(path.join(SESSIONS, `${s.id}.json`), s) : Promise.resolve());
 
 /** Keeps the newest sessions. Only touches files this module names, in this folder. */

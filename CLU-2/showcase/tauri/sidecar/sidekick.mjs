@@ -26,10 +26,11 @@ import path from 'node:path';
 import { createInterface } from 'node:readline';
 import {
   addFact, applySynced, syncSnapshot, DIR as STORE_DIR, repeatLabel, startOfDay, applyFold, approxTokens, archiveFolded, clearFacts, clearFinished, compactTrigger, fitContext, flushWrites, forgetFact, isSummary, listItems, listFacts, nextDue, pickFacts, planFold,
-  touchFacts, forDisk, forProvider, loadLatestSession, newSession, openCommitments, pruneSessions, readJson, saveSession, takeDueReminders, updateCommitment, writeJson,
+  touchFacts, forDisk, forProvider, loadLatestSession, newSession, openCommitments, pruneSessions, readJson, recentSessions, saveSession, takeDueReminders, updateCommitment, writeJson,
 } from './store.mjs';
 import { feedbackOf, foldInput, rateTarget, foldPrompt, lessonInput, lessonPrompt, memoryInput, memoryPrompt, oneShot, parseBrain, parseLesson, parseSkill, shouldLearn, skillInput, skillPrompt, soundsWrong, transcript } from './brain.mjs';
 import { briefNote } from './brief.mjs';
+import { asksRecall, chatHistory, chatLive, chatSystem, handoffStream, modeFor, recallFor, recallNote } from './convo.mjs';
 import { CHECK_MS, DEFAULT_DISTRACTIONS, check as focusCheck, parseDistractions, startBlock } from './focus.mjs';
 import { saveCardImage } from './cardimage.mjs';
 import { cleanWakeName, wakeName } from './wakename.mjs';
@@ -56,7 +57,7 @@ import { showTrayIcon } from './wintray.mjs';
 import { createActivity } from './activity.mjs';
 import { canCircle, canSnap, cleanMics, talkChords, hasHands, hasHotkeys, hasVoice, hasWakeWord, linuxSession, micTrouble, needsVoiceModel, platformLine, samePair, seesPointer, writeChord, writeChords } from './platform.mjs';
 import { openAuth, accountKeys, fallbackModel, keyCards, keyKinds, seesImages, signInCards } from './providers.mjs';
-import { FCC, FCC_ADMIN_URL, OLLAMA, connectLocal, fccDefaultModel, isFccShortcut, contextNote, downNote, forgetLocal, isSmallModel, newServer, noModelsNote, serverFor, serverList, syncLocal as syncServers, withWindow } from './local.mjs';
+import { FCC, FCC_ADMIN_URL, OLLAMA, connectLocal, fccDefaultModel, isFccShortcut, contextNote, downNote, forgetLocal, isSmallModel, newServer, noModelsNote, ollamaKeepWarm, serverFor, serverList, syncLocal as syncServers, withWindow } from './local.mjs';
 import { activityLogs, buildReport, redact, reportDir, reportName, reveal, run, scrubConfig, tail } from './diagnostics.mjs';
 import { detailsText, explain } from './errors.mjs';
 import { aboutRoamies } from './about.mjs';
@@ -129,6 +130,8 @@ const DEFAULT_KEYS = process.platform === 'win32'
   ? { talk: ['control', 'option'], summon: 'Control+Shift+KeyS', snap: 'Control+Shift+KeyA', list: 'Control+Shift+KeyL' }
   : { talk: ['control', 'option'], summon: 'Control+Alt+KeyS', snap: 'Control+Alt+KeyA', list: 'Control+Alt+KeyL' };
 const DEFAULTS = {
+  keepModelMinutes: 30, // CLU 2: how long Ollama keeps the chat model loaded after it was last used (0: Ollama's own 5 minutes)
+  conversationMode: true, // CLU 2: chat without tools on a short prompt; anything needing tools goes to the full agent (convo.mjs)
   provider: null, model: null, sound: true, allowActions: false, skipAllow: false, voice: true,
   heavy: { code: '', computer: '', web: '', draw: '', agents: '' }, // hybrid models: a model for each kind of heavy job ('provider:model'), '' = the default model (route.mjs)
   hybrid: false, // the master switch for hybrid models (a model per kind of job, or named in a request)
@@ -1495,6 +1498,18 @@ async function readyAgent() {
 // arrive. Queued like a request, so it never swaps the agent under one that's running.
 function warmUp() {
   running = running.then(async () => { if (!busy && !(await readyAgent())) agent?.warm?.(); }).catch(() => {});
+  keepModelWarm();
+}
+// CLU 2: Ollama's chat model stays loaded while CLU is in use (local.mjs ollamaKeepWarm): asked when they start talking
+// or typing, and after each reply. One request at a time, and never in the way of a request (it holds no slot).
+let warming = null;
+function keepModelWarm() {
+  const minutes = Number(config.keepModelMinutes ?? 30);
+  if (!minutes || config.provider !== 'local' || warming) return;
+  const { endpointId, rawId } = parseLocalModelId(config.model ?? '') ?? {};
+  if (endpointId !== OLLAMA.id || !rawId) return;
+  const t0 = Date.now();
+  warming = ollamaKeepWarm(OLLAMA, rawId, minutes).then((ok) => logLine('keep_warm', { model: rawId, minutes, ok, ms: Date.now() - t0 })).finally(() => { warming = null; });
 }
 // The front window, looked up when the talk keys are let go: the words take a moment more to arrive.
 let frontSoon = null;
@@ -1636,6 +1651,42 @@ async function autoBrain(text, image) {
   return null;
 }
 
+// ---------- CLU 2: Conversation Mode (convo.mjs) ----------
+const CHAT_HISTORY_TOKENS = 1500; // the recent turns a conversation request carries, as plain text
+/** The conversation agent for one request: CLU's character and what's relevant, no tools, the recent turns. */
+async function chatTurn(sent, words) {
+  const hist = chatHistory(session?.messages ?? [], { budgetTokens: CHAT_HISTORY_TOKENS, strip: stripLive });
+  let extra = '', recall = 0;
+  if (asksRecall(words)) {
+    const hits = recallFor(words, { current: session?.messages ?? [], sessions: await recentSessions({ limit: 10, except: session?.id }), skip: hist.length, strip: stripLive });
+    extra = recallNote(hits, userName); recall = hits.length;
+  }
+  const facts = pickFacts(words, 8);
+  lastFactIds = facts.map((f) => f.id);
+  const about = chatLive({ user: userName, facts: facts.map((f) => f.text), commitments: commitmentsText() });
+  const content = `${sent}${about ? `\n${about}` : ''}${extra ? `\n${extra}` : ''}`;
+  const chat = new Agent({
+    model: config.model, provider: config.provider,
+    system: chatSystem({ name: lookName(), body: LOOK_BODY[config.look] ?? LOOK_BODY.classic, style: LOOK_STYLE[config.look] ?? LOOK_STYLE.classic, user: userName, version: VERSION, voice: VOICE_ON() }),
+    priorMessages: hist, tools: [], maxTurns: 1, signal: controller.signal,
+    cacheRetention: 'long', promptCacheKey: session?.id ? `roamies-${session.id}-chat` : undefined, transportSessionId: session?.id ? `roamies-${session.id}` : undefined,
+    resolveCredentials: async () => { const c = await credsFor(); return { apiKey: c.accessToken, ...(c.accountId !== undefined ? { accountId: c.accountId } : {}) }; },
+    baseUrl: credsBaseUrl,
+    ...(config.provider === 'local' ? { fetch: localTransport } : {}),
+  });
+  return { agent: chat, content, sent, base: hist.length, recall, handedOff: false };
+}
+/** A conversation request that wasn't handed off: its turn joins the saved conversation (what they said, as the full
+ * agent would have had it, and the reply), and the full agent picks the conversation up from there next time. */
+function keepChatTurn(c) {
+  if (!session) return;
+  const reply = c.agent.getMessages().slice(c.base + 1).filter((m) => m.role === 'assistant');
+  session.messages.push({ role: 'user', content: c.sent }, ...forDisk(reply));
+  session.lastActiveAt = Date.now();
+  if (pendingFold?.session === session) applyPendingFold(); else saveSession(session);
+  agent = null;
+}
+
 async function prompt(text, image = null, note = '', byVoice = false, news = null, listenAfter = false) {
   // What they said, word for word, for the handoffs below (a heavy model, a background agent). System lines aren't theirs.
   turnWords = news || intro || String(text).startsWith('(') ? '' : String(text);
@@ -1673,6 +1724,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
   // This request's own record of what its model put on screen, and where (an answer cut off partway is marked).
   const attempt = { shown: '', reply: null };
   let stalled = false, gaveUp = null, deadlineHit = false, toolStopped = null, deadline = null, watch = null, learnAfter = false, rated = false, learn = null;
+  let convo = null; // CLU 2: this turn in Conversation Mode (convo.mjs), until it hands off
   try {
     // Voice: a short first line before a tool ("On it, checking Paris.") is a beat: it's spoken, but not
     // shown, so the card or bubble starts with the answer. It shows after all if no tool follows.
@@ -1734,6 +1786,10 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     const sent = `${brief ? `${asked}\n(${brief.note})` : asked}${factNote ? `\n${factNote}` : ''}`;
     // An area snap rides along as an image in the same message.
     const content = image ? [{ type: 'text', text: `${sent}\n(Attached: the area of the screen I ${note ? 'marked' : 'selected'}.${note ? ` ${note}` : ''})` }, image] : sent;
+    // CLU 2: Conversation Mode (convo.mjs): a request that needs no tools is answered on a short, tool-free prompt;
+    // the model hands it to the full agent (below) if it turns out to need one.
+    const mode = agentRoute === 'api' ? modeFor(turnWords, { image: !!image, agentish, system: !turnWords || !!news || !!intro, handoff: !!handoff, off: config.conversationMode === false, lookup: !!plan }) : { mode: 'thinking', why: 'claude-code' };
+    if (mode.mode === 'conversation') convo = await chatTurn(sent, turnWords);
     lastReply = ''; lastFailed = false; lastInput = null;
     let fresh = false; // the reply that matters is the last turn's text (after any tool calls)
     let writing = null; // the beat timer while a tool call is being written
@@ -1758,7 +1814,11 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     deadline = setTimeout(() => { stalled = true; deadlineHit = true; logLine('deadline', { turn, ms: Date.now() - use.t }); ctl.abort(); }, deadlineMs(config.requestDeadlineMinutes));
     const retries = retryBudget();
     logLine('model', { turn, model: config.model, slot: routed?.slot ?? 'default' });
-    for await (const e of agentEvents(agent.prompt(content))) {
+    logLine('mode', { turn, mode: mode.mode, why: mode.why, ...(convo ? { history: convo.base, recall: convo.recall, chars: convo.content.length } : {}) });
+    const stream = convo
+      ? handoffStream(convo.agent.prompt(convo.content), () => agent.prompt(content), () => { convo.handedOff = true; logLine('handoff', { turn, ms: Date.now() - use.t }); })
+      : agent.prompt(content);
+    for await (const e of agentEvents(stream)) {
       watch.event(e);
       if (e.type === 'retry') {
         logLine('retry', { turn, reason: e.reason, attempt: e.attempt, ms: e.delayMs });
@@ -1770,6 +1830,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
         continue;
       }
       if (e.type === 'text_delta') {
+        if (use.first == null && (e.text ?? '').trim()) use.first = Date.now() - use.t; // CLU 2: time to the model's first words
         research.said += e.text ?? '';
         const t = echo.push(e.text);
         if (launched) continue;
@@ -1891,7 +1952,8 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     logUsage({ ...use, ms: Date.now() - use.t });
     learnAfter = !config.lite && shouldLearn({ on: config.learnSkills !== false, okTools: learn.ok, errors: learn.bad, aborted: stalled || controller.signal.aborted, system: !turnWords, saved: learn.saved });
     if (config.provider === GLM && !stalled && !controller.signal.aborted) glmHealthOf().noteSuccess();
-    logLine('request_done', { turn, ms: Date.now() - use.t, calls: use.calls, tools: use.tools, in: use.in, cacheRead: use.cacheRead, cacheWrite: use.cacheWrite, out: use.out });
+    // CLU 2: the request's timings in one line: first words, whole request, mode, model calls and prompt tokens.
+    logLine('request_done', { turn, ms: Date.now() - use.t, first: use.first ?? null, mode: mode.mode, handoff: !!convo?.handedOff, calls: use.calls, tools: use.tools, in: use.in, cacheRead: use.cacheRead, cacheWrite: use.cacheWrite, out: use.out });
   } catch (err) {
     lastFailed = true;
     hatchOff();
@@ -1938,7 +2000,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     // A tool cut off by Stop never reports back: end its tag too, or the Sidekick kept showing it ("looking at
     // CapCut") on every later request, with their own tags queued behind it.
     for (const id of activity.stopped()) ui({ kind: 'agent', e: { type: 'tool_end', id, isError: true } });
-    syncSession();
+    if (convo && !convo.handedOff) keepChatTurn(convo); else syncSession();
     // This request's turns, once they're in the session: the skill pass may learn from them (after their next message).
     let req = null;
     if ((learnAfter || rated) && session) {
@@ -1951,6 +2013,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     }
     lastRequest = rateTarget(lastRequest, { req, rated: !!req, theirs: !!turnWords });
     if (stalled || gaveUp) agent = null; // the next request starts on a fresh connection, from the saved conversation
+    keepModelWarm(); // CLU 2: the chat model stays loaded for the next request
     // No usage reported: estimate what the last call sent.
     if (!lastInput && session) lastInput = { session: session.id, tokens: approxTokens(session.messages) + Math.round(system().length / 3.6), measured: false };
     menu();

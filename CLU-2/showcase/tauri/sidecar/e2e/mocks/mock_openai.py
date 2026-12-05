@@ -27,6 +27,11 @@ class H(BaseHTTPRequestHandler):
         self.send_response(200); self.send_header("Content-Type", "text/event-stream"); self.end_headers()
         def ev(d): self.wfile.write(b"data: " + json.dumps(d).encode() + b"\n\n"); self.wfile.flush()
         base = {"id": "c1", "object": "chat.completion.chunk", "created": int(time.time()), "model": body.get("model")}
+        # CLU 2 Conversation Mode (convo.mjs): the short tool-free prompt hands a request off with the marker when asked to.
+        if "NEEDS_TOOLS" in text and not tools and "[[THINK]]" in json.dumps(msgs[:1]):
+            ev(base | {"choices": [{"index": 0, "delta": {"content": "[[THINK]]"}}]})
+            ev(base | {"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]})
+            self.wfile.write(b"data: [DONE]\n\n"); return
         if want_tool:
             name = tools[0]["function"]["name"]
             ev(base | {"choices": [{"index": 0, "delta": {"role": "assistant", "tool_calls": [{"index": 0, "id": "call_1", "type": "function", "function": {"name": name, "arguments": ""}}]}}]})

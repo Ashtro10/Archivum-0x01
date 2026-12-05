@@ -1,0 +1,107 @@
+// CLU 2: Conversation Mode (convo.mjs). Which requests take the short tool-free path and which go to the full agent;
+// the plain history it carries; recall of what was said before (this conversation and earlier ones) without a model
+// call; and the handoff: a conversation reply that starts with the marker is dropped for the full agent's, and any
+// other reply streams through untouched. Run: npm test
+import assert from 'node:assert/strict';
+import { HANDOFF, asksRecall, chatHistory, chatLive, chatSystem, handoffStream, modeFor, recallFor, recallNote } from '../convo.mjs';
+
+const ok = (m) => console.log(`  ok ${m}`);
+
+// 1. The choice.
+{
+  const conv = ['Hi CLU!', 'How are you feeling today?', 'Tell me a joke', 'Diary entry: today I finished the voice work and I feel good about it.',
+    'What do you remember about me?', 'What did you tell me the capital of Japan was?', 'What did we talk about in our previous conversation?', 'Remind me what we said about the trip', 'And roughly how many people live there?', 'How much do you like music?'];
+  for (const q of conv) assert.equal(modeFor(q).mode, 'conversation', q);
+  const think = ['Search the web: what is the latest stable version of Node.js?', 'Research and compare Ollama and LM Studio, with sources', 'find calc.js and read it',
+    'remind me to call mom at 5', 'Open Spotify', 'Take a screenshot', 'Draw a diagram of the heart', 'Send an agent to make me a website', 'Turn off the voice',
+    'What is on my screen?', 'Solve this step by step: 3x + 5 = 20', 'Check https://example.com', 'Forget that I like tea'];
+  for (const q of think) assert.equal(modeFor(q).mode, 'thinking', q);
+  assert.equal(modeFor('Hi', { image: true }).mode, 'thinking', 'a picture needs the full agent');
+  assert.equal(modeFor('Hi', { agentish: true }).mode, 'thinking');
+  assert.equal(modeFor('Hi', { system: true }).mode, 'thinking', 'system turns (news, the intro) as before');
+  assert.equal(modeFor('Hi', { handoff: true }).mode, 'thinking');
+  assert.equal(modeFor('Hi', { off: true }).mode, 'thinking', 'the setting turns it off');
+  assert.equal(modeFor('Who wrote Dune?', { lookup: true }).mode, 'conversation', 'a lookup the app researched first: sources ride along');
+  assert.equal(modeFor('x'.repeat(700)).mode, 'thinking', 'a long message goes to the full agent');
+  ok('chat, diary, memory and recall take the short path; tools, files, screen, web, agents, settings, maths and pictures the full agent');
+}
+
+// 2. The history it carries: text only, newest kept, user first, as the agent keeps messages.
+{
+  const msgs = [
+    { role: 'user', content: '<live-state>x</live-state>\n[Mon] Hello there' },
+    { role: 'assistant', content: [{ type: 'text', text: 'Hi!' }] },
+    { role: 'user', content: '[Mon] Find my file' },
+    { role: 'assistant', content: [{ type: 'toolCall', id: 't1', name: 'find_files', args: {} }] },
+    { role: 'tool', content: [{ type: 'toolResult', content: 'a.txt' }] },
+    { role: 'assistant', content: [{ type: 'text', text: 'It is a.txt.' }] },
+    { role: 'user', content: [{ type: 'text', text: '[Mon] Thanks' }, { type: 'image', data: 'xxx' }] },
+  ];
+  const strip = (s) => s.replace(/^<live-state>[\s\S]*?<\/live-state>\n/, '');
+  const h = chatHistory(msgs, { strip });
+  assert.deepEqual(h, [
+    { role: 'user', content: '[Mon] Hello there' }, { role: 'assistant', content: [{ type: 'text', text: 'Hi!' }] },
+    { role: 'user', content: '[Mon] Find my file' }, { role: 'assistant', content: [{ type: 'text', text: 'It is a.txt.' }] },
+    { role: 'user', content: '[Mon] Thanks' },
+  ]);
+  const long = Array.from({ length: 40 }, (_, i) => ({ role: i % 2 ? 'assistant' : 'user', content: i % 2 ? [{ type: 'text', text: 'y'.repeat(800) }] : 'x'.repeat(800) }));
+  const cut = chatHistory(long, { budgetTokens: 1500 });
+  assert.ok(cut.length < 12 && cut.length >= 2, `kept ${cut.length}`);
+  assert.equal(cut[0].role, 'user', 'starts with them');
+  assert.equal(cut.at(-1).content[0].text, 'y'.repeat(800), 'the newest turns are the ones kept');
+  ok('history: text only (no tool calls, results, pictures or live blocks), the newest within its budget, user first');
+}
+
+// 3. Recall: found by shared words, in this conversation and earlier ones; "last time" without shared words.
+{
+  assert.ok(asksRecall('What did you tell me the capital of Japan was?'));
+  assert.ok(asksRecall('What did we talk about in our previous conversation?'));
+  assert.ok(asksRecall('remind me what we decided about the trip'));
+  assert.ok(!asksRecall('What is the capital of Japan?'));
+  const current = [{ role: 'user', content: 'What is the capital of Japan?' }, { role: 'assistant', content: [{ type: 'text', text: 'The capital of Japan is Tokyo.' }] }, { role: 'user', content: 'cool' }];
+  const sessions = [{ id: 's1', label: 'the conversation of Fri Dec 04 2026', messages: [{ role: 'user', content: 'I want to plan a trip to Kyoto in spring' }, { role: 'assistant', content: [{ type: 'text', text: 'Kyoto in April has the cherry blossoms.' }] }] }];
+  const t0 = performance.now();
+  const hits = recallFor('What did you tell me the capital of Japan was?', { current, sessions });
+  assert.ok(performance.now() - t0 < 50, 'no model call: milliseconds');
+  assert.equal(hits[0].text, 'The capital of Japan is Tokyo.');
+  assert.equal(hits[0].from, 'this conversation');
+  const trip = recallFor('What did we say about Kyoto?', { current, sessions });
+  assert.match(trip[0].text, /Kyoto/); assert.equal(trip[0].from, 'the conversation of Fri Dec 04 2026');
+  const last = recallFor('What did we talk about in our previous conversation?', { current: [], sessions });
+  assert.deepEqual(last.map((h) => h.text), ['I want to plan a trip to Kyoto in spring'], 'last time: how it started');
+  assert.match(recallNote(hits, 'Ashtro'), /this conversation, you: "The capital of Japan is Tokyo\."/);
+  assert.equal(recallNote([], 'Ashtro'), '');
+  ok('recall: what was said before, from this conversation or earlier ones, found in milliseconds without a model call');
+}
+
+// 4. The prompt: short, the character, no tools, the handoff explained.
+{
+  const sys = chatSystem({ name: 'CLU', body: 'a glowing sphere of light', style: 'calm.', user: 'Ashtro', version: '0.9.0', voice: false });
+  assert.ok(sys.length < 2500, `${sys.length} chars`);
+  assert.match(sys, /You are CLU/); assert.ok(sys.includes(HANDOFF)); assert.match(sys, /never claim to be human or conscious/);
+  assert.match(chatLive({ user: 'Ashtro', facts: ['Likes tea'], commitments: '- Call mom' }), /<about-them>[\s\S]*Likes tea[\s\S]*Call mom[\s\S]*<\/about-them>/);
+  assert.equal(chatLive({ user: 'Ashtro' }), '');
+  ok('a short prompt: the character, honesty rules, the handoff marker; facts and commitments only when there are some');
+}
+
+// 5. The handoff.
+{
+  const fake = (events) => { const p = (async function* () { for (const e of events) yield e; })(); p.then = (a, b) => Promise.resolve().then(a, b); return p; };
+  const collect = async (s) => { const out = []; for await (const e of s) out.push(e); return out; };
+  const full = [{ type: 'text_delta', text: 'Full answer.' }, { type: 'turn_end' }];
+  // A normal reply streams through, and the full agent is never started.
+  let started = 0, told = 0;
+  const a = await collect(handoffStream(fake([{ type: 'text_delta', text: 'Hel' }, { type: 'text_delta', text: 'lo!' }, { type: 'turn_end' }]), () => { started++; return fake(full); }, () => told++));
+  assert.deepEqual(a.map((e) => e.text ?? e.type), ['Hel', 'lo!', 'turn_end']); assert.equal(started, 0); assert.equal(told, 0);
+  // The marker, even split across pieces: the conversation reply is dropped and the full agent's events follow.
+  const b = await collect(handoffStream(fake([{ type: 'text_delta', text: ' [[TH' }, { type: 'text_delta', text: 'INK]]' }, { type: 'turn_end' }]), () => { started++; return fake(full); }, () => told++));
+  assert.deepEqual(b.map((e) => e.text ?? e.type), ['Full answer.', 'turn_end']); assert.equal(started, 1); assert.equal(told, 1);
+  // A reply that only starts like the marker ("[" of a voice cue) is not a handoff.
+  const c = await collect(handoffStream(fake([{ type: 'text_delta', text: '[' }, { type: 'text_delta', text: 'happy] Hi' }, { type: 'turn_end' }]), () => { started++; return fake(full); }));
+  assert.deepEqual(c.map((e) => e.text ?? e.type), ['[', 'happy] Hi', 'turn_end']); assert.equal(started, 1);
+  // Thinking signals before the words wait with them (nothing is shown before the choice is made).
+  const d = await collect(handoffStream(fake([{ type: 'thinking_delta' }, { type: 'text_delta', text: 'Sure.' }, { type: 'turn_end' }]), () => fake(full)));
+  assert.deepEqual(d.map((e) => e.text ?? e.type), ['thinking_delta', 'Sure.', 'turn_end']);
+  ok('handoff: the marker (even split) swaps in the full agent; anything else streams through as it came');
+}
+console.log('convo (Conversation Mode) tests: passed');

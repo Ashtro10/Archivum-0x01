@@ -33,7 +33,7 @@
   const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
   const reduced = () => !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
   const FORM_SECS = 3.4, LEAVE_SECS = 1.6;
-  const EYE_COLS = 44, EYE_ROWS = 24, HALO = 460;
+  const EYE_COLS = 44, EYE_ROWS = 24, HALO = 340, BIT_STEP = 4; // BIT_STEP: a 0/1 bit on every 4th cell of the face, both ways
   const REGIONS = ['crown', 'forehead', 'ridge', 'brow', 'temple', 'socket', 'cheek', 'cheekout', 'muzzle', 'jaw', 'chin'];
   // The order the face assembles in (0 first): the silhouette's edge comes before all of these.
   const STAGE = { crown: 0.14, forehead: 0.2, temple: 0.24, ridge: 0.3, brow: 0.36, cheekout: 0.42, cheek: 0.48, muzzle: 0.52, jaw: 0.56, chin: 0.6, socket: 0.66 };
@@ -174,7 +174,9 @@
     }
     const empty = (gx, gy) => gx < 0 || gy < 0 || gx >= G || gy >= G || !occ[gy * G + gx];
     const edges = [];
-    const n = all + 2 * EYE_COLS * EYE_ROWS + HALO;
+    const isBit = (k) => B(k, 5) < 20 && B(k, 5) !== 5 && Math.min(B(k, 0), G - 1 - B(k, 0)) % BIT_STEP === 1 && B(k, 1) % BIT_STEP === 1;
+    let bits = 0; for (let k = 0; k < all; k++) if (isBit(k)) bits++;
+    const n = all + bits + 2 * EYE_COLS * EYE_ROWS + HALO;
     const pos = new Float32Array(n * 3), col = new Float32Array(n * 3), info = new Float32Array(n * 4), geo = new Float32Array(n * 4);
     let i = 0;
     for (let k = 0; k < all; k++, i++) {
@@ -186,24 +188,35 @@
       const edge = !grin && empty(Math.round(gx + ox * 3), Math.round(gy + oy * 3)) && empty(Math.round(gx + ox * 4), Math.round(gy + oy * 4));
       if (edge) edges.push(k);
       const name = regName[region] ?? 'socket';
-      const stage = grin ? 0.6 : edge ? 0.02 + hash(k) * 0.06 : STAGE[name] ?? 0.5;
-      info.set([grin ? 3 : 0, grin ? 5 : region, hash(k), stage + (B(k, 6) ? 10 : 0)], i * 4);
+      // A particle and its mirror image share one seed: everything random about them is mirrored too.
+      const seed = hash((Math.min(gx, G - 1 - gx) * G + gy) * 32 + region);
+      const stage = grin ? 0.6 : edge ? 0.02 + seed * 0.06 : STAGE[name] ?? 0.5;
+      info.set([grin ? 3 : 0, grin ? 5 : region, seed, stage + B(k, 6) * 10], i * 4);
       const p = piv[`${grin ? 5 : region}:${x < 0 ? 0 : 1}`] ?? [x, y, 1];
       geo.set([(B(k, 3) - 128) / 127, (B(k, 4) - 128) / 127, p[0] / p[2], p[1] / p[2]], i * 4);
+    }
+    // The bits: 0s and 1s on the surface, every few cells, each a copy of the face particle under it (they move with
+    // its plate), drawn as a digit a little in front of it.
+    for (let k = 0, f = 0; k < all; k++, f++) {
+      if (!isBit(k)) continue;
+      pos.set(pos.subarray(f * 3, f * 3 + 3), i * 3); col.set(col.subarray(f * 3, f * 3 + 3), i * 3);
+      info.set(info.subarray(f * 4, f * 4 + 4), i * 4); info[i * 4] = 4; geo.set(geo.subarray(f * 4, f * 4 + 4), i * 4); i++;
     }
     // The eyes: a grid per aperture (u along it from the inner end, v up); the shader shapes it.
     for (const side of [-1, 1]) for (let r = 0; r < EYE_ROWS; r++) for (let c = 0; c < EYE_COLS; c++, i++) {
       pos.set([c / (EYE_COLS - 1), r / (EYE_ROWS - 1), side], i * 3); col.set([0.45, 0.92, 1], i * 3);
-      info.set([1, 5, hash(i), 0.8 + hash(i * 3) * 0.06], i * 4); geo.set([0, 0, side * 0.25, 0.05], i * 4);
+      const seed = hash(r * EYE_COLS + c + 7777); // the same for both eyes
+      info.set([1, 5, seed, 0.8 + hash(r * EYE_COLS + c + 9999) * 0.06], i * 4); geo.set([0, 0, side * 0.25, 0.05], i * 4);
     }
     // Fragments around the silhouette: a little way out from its edge, each at its own depth.
+    const leftEdges = edges.filter((e) => B(e, 0) < G / 2);
     for (let k = 0; k < HALO; k++, i++) {
-      const e = edges[Math.floor(hash(k * 7 + 1) * edges.length)] ?? 0;
-      const gx = B(e, 0), gy = B(e, 1), x = ((gx + 0.5) / G) * 2 - 1, y = 1 - ((gy + 0.5) / G) * 2, d = Math.hypot(x, y) || 1;
-      const out = 0.015 + hash(k * 5 + 2) ** 2 * 0.17, br = 0.35 + hash(k * 11 + 3) * 0.65;
-      pos.set([x + (x / d) * out, y + (y / d) * out, (B(e, 2) / 255) * 0.9 - 0.2 + (hash(k * 13 + 4) - 0.5) * 0.35], i * 3);
+      const e = leftEdges[Math.floor(hash((k >> 1) * 7 + 1) * leftEdges.length)] ?? 0, mir = k & 1; // in mirrored pairs
+      const gx = mir ? G - 1 - B(e, 0) : B(e, 0), gy = B(e, 1), x = ((gx + 0.5) / G) * 2 - 1, y = 1 - ((gy + 0.5) / G) * 2, d = Math.hypot(x, y) || 1;
+      const kk = k >> 1, out = 0.015 + hash(kk * 5 + 2) ** 2 * 0.17, br = 0.35 + hash(kk * 11 + 3) * 0.65;
+      pos.set([x + (x / d) * out, y + (y / d) * out, (B(e, 2) / 255) * 0.9 - 0.2 + (hash(kk * 13 + 4) - 0.5) * 0.35], i * 3);
       col.set([0.16 * br, 0.62 * br, 0.86 * br], i * 3);
-      info.set([2, 0, hash(k * 17 + 5), 0.04 + hash(k * 19) * 0.08], i * 4); geo.set([0, 0, 0, 0], i * 4);
+      info.set([2, 0, hash(kk * 17 + 5), 0.04 + hash(kk * 19) * 0.08], i * 4); geo.set([0, 0, 0, 0], i * 4);
     }
     return (parts = { n: i, face: all, pos, col, info, geo });
   }
@@ -214,7 +227,7 @@
   layout(location=0) in vec3 aPos; layout(location=1) in vec3 aCol; layout(location=2) in vec4 aInfo; layout(location=3) in vec4 aGeo;
   uniform float uTime, uForm, uLeave, uVoice, uYaw, uPitch, uSize, uStill, uGlowPass, uK, uEase, uLoose, uEyeLoose, uBlink, uTremble, uGlow, uFlicker, uMouth, uMouthOut;
   uniform vec4 uRF[22], uRT[22], uEF[6], uET[6], uEyeC;
-  out vec4 vCol; out vec3 vEm;
+  out vec4 vCol; out vec3 vEm; out float vBit; out float vPx;
   float h(float n) { return fract(sin(n * 127.1) * 43758.5453); }
   float sm(float x) { x = clamp(x, 0.0, 1.0); return x * x * (3.0 - 2.0 * x); }
   float easeK(float x) {
@@ -234,15 +247,16 @@
     return vec2((sd == 0 ? -1.0 : 1.0) * mix(eyeV(sd, 0, k), eyeV(sd, 1, k), u), mix(bot, top, v));
   }
   void main() {
-    float kind = aInfo.x, s = aInfo.z, rim = step(5.0, aInfo.w), stage = aInfo.w - rim * 10.0;
+    float kind = aInfo.x, s = aInfo.z, edge = floor(aInfo.w / 10.0), stage = aInfo.w - edge * 10.0, rim = step(0.5, edge) * step(edge, 1.5), line = step(1.5, edge);
     int reg = int(aInfo.y + 0.5);
     float still = uStill;
     vec3 p = aPos, col = aCol, em = vec3(0.0); float a = 1.0;
-    vec3 n = vec3(0.0, 0.0, 1.0); float eyeK = 1.0;
+    vec3 n = vec3(0.0, 0.0, 1.0); float eyeK = 1.0, fly = 0.0; // fly: how far a bit is from its place (forming, leaving)
     float sx = (kind == 1.0 ? aPos.z : aPos.x) < 0.0 ? -1.0 : 1.0;
     int sd = sx < 0.0 ? 0 : 1, idx = reg * 2 + sd;
     float eyeLight = uGlow * (1.0 - sm(uLeave * 7.0)) * (still > 0.5 ? 1.0 : sm((uForm - 0.86) / 0.12));
-    if (kind == 0.0 || kind == 3.0) {
+    vBit = kind == 0.0 ? -2.0 : -1.0; // -2: a face pixel (drawn with a gap round it); 0 or 1: a digit
+    if (kind == 0.0 || kind == 3.0 || kind == 4.0) {
       // A plate's move, from the eyes outward: each particle in its own moment, loosening on the way and settling back.
       float de = length(vec2(abs(aPos.x) - 0.25, aPos.y - 0.05));
       float kl = still > 0.5 ? 1.0 : clamp(uK * 1.5 - de * 0.38 - h(s * 3.3) * 0.12, 0.0, 1.0), kk = still > 0.5 ? 1.0 : easeK(kl);
@@ -254,11 +268,11 @@
       n = normalize(vec3(nr, sqrt(max(0.04, 1.0 - dot(nr, nr)))));
       vec4 dm = uRT[idx] - uRF[idx];
       float moving = clamp(length(dm.xy) * 30.0 + abs(dm.z) * 4.0, 0.0, 1.0);
-      p += sin(3.14159 * kl) * uLoose * moving * (1.0 - still) * (vec3(h(s * 5.1), h(s * 6.3), h(s * 7.7)) - 0.5) * 2.0;
+      p += sin(3.14159 * kl) * uLoose * moving * (1.0 - still) * (vec3(h(s * 5.1), h(s * 6.3), h(s * 7.7)) - 0.5) * 2.0 * vec3(sx, 1.0, 1.0);
       if (still < 0.5) {
         // Fear and fury shake the plates, each as one piece; speaking moves the jaw.
-        float fi = float(idx);
-        p.xy += uTremble * 0.0045 * vec2(sin(uTime * 41.0 + fi * 2.1), cos(uTime * 37.0 + fi * 1.7));
+        float fi = float(reg); // a plate and its mirror shake as mirror images
+        p.xy += uTremble * 0.0045 * vec2(sx * sin(uTime * 41.0 + fi * 2.1), cos(uTime * 37.0 + fi * 1.7));
         p.y -= uVoice * (reg == 9 || reg == 10 ? 0.016 : reg == 8 ? 0.007 : 0.0);
         // Now and then a particle detaches and comes back.
         float det = step(0.9935, h(s * 7.0)) * pow(max(0.0, sin(uTime * (0.16 + h(s * 2.0) * 0.12) + s * 97.0)), 36.0);
@@ -273,10 +287,21 @@
       float lum = dot(aCol, vec3(0.299, 0.587, 0.114));
       col = vec3(0.016, 0.024, 0.036) + vec3(0.16, 0.2, 0.25) * pow(diff, 2.2) * 0.8 + aCol * 0.22 * (0.3 + diff)
         + vec3(0.01, 0.05, 0.075) * fill + spec * vec3(0.45, 0.6, 0.75) * 0.4 + fres * vec3(0.04, 0.26, 0.38) * 0.3;
-      em = aCol * smoothstep(0.2, 0.5, lum) * 1.35 + rim * vec3(0.06, 0.3, 0.42) * 0.3; // the reference's lit lines, the plates' edges
-      // Each cube a little different (fixed, not flickering): the surface reads as built of particles.
-      col *= 0.7 + 0.6 * h(s * 13.0); em += vec3(0.1, 0.5, 0.7) * step(0.986, h(s * 17.0)) * 0.6; p.z += (h(s * 19.0) - 0.5) * 0.012;
+      // The reference's lit lines, the plates' edges, and the fine panel lines inside them.
+      em = aCol * smoothstep(0.2, 0.5, lum) * 1.35 + rim * vec3(0.06, 0.3, 0.42) * 0.32 + line * vec3(0.05, 0.36, 0.5) * 0.5;
+      // Clean pixels: a small fixed variation, no sparkle.
+      col *= 0.9 + 0.2 * h(s * 13.0);
+      // The scan: a band of light passing down the face every few seconds.
+      float band = 1.15 - fract(uTime / 7.0) * 2.6, scan = exp(-pow((aPos.y - band) / 0.035, 2.0));
+      em += vec3(0.05, 0.3, 0.42) * scan * 0.35 * (1.0 - still);
       if (reg == 5) { col *= 0.42; em *= 0.5; }                                       // the recessed sockets
+      if (kind == 4.0) {
+        // A bit: 0 or 1, now and then flipping; brighter on the lit lines and as the scan passes.
+        float rate = 0.08 + h(s * 5.7) * 0.35;
+        vBit = step(0.5, h(s * 3.1 + floor(uTime * rate * (1.0 - still) + s * 10.0)));
+        col = vec3(0.0); em = vec3(0.12, 0.62, 0.85) * (0.4 + smoothstep(0.2, 0.5, lum) * 0.9 + scan * 1.4 * (1.0 - still)) * (0.7 + 0.6 * h(s * 2.9));
+        p.z += 0.045; // in front of the plate it sits on, whatever its tilt
+      }
       // The eyes' light on the brows, sockets and cheeks around them.
       vec2 e1 = p.xy - uEyeC.xy, e2 = p.xy - uEyeC.zw;
       em += vec3(0.16, 0.62, 0.9) * eyeLight * 0.42 * (exp(-dot(e1, e1) / 0.007) + exp(-dot(e2, e2) / 0.007)) * (0.5 + 0.5 * max(-n.y, 0.2));
@@ -285,10 +310,10 @@
         float mm = clamp(uMouth * 1.5 - h(s * 4.0) * 0.5, 0.0, 1.0);
         if (still > 0.5) a *= uMouth;
         else {
-          vec3 from = vec3(p.x + (h(s * 6.0) - 0.5) * 0.45, p.y - 0.12 - h(s * 8.0) * 0.28, p.z - 0.1);
+          vec3 from = vec3(p.x + sx * (h(s * 6.0) - 0.5) * 0.45, p.y - 0.12 - h(s * 8.0) * 0.28, p.z - 0.1);
           p = mix(from, p, sm(mm));
-          p.xy += (1.0 - mm) * 0.04 * vec2(sin(uTime * 23.0 + s * 70.0), cos(uTime * 19.0 + s * 50.0));
-          p.x += 0.005 * sin(uTime * 31.0 + s * 80.0) * step(0.6, h(floor(uTime * 9.0) + s * 3.0));
+          p.xy += (1.0 - mm) * 0.04 * vec2(sx * sin(uTime * 23.0 + s * 70.0), cos(uTime * 19.0 + s * 50.0));
+          p.x += sx * 0.005 * sin(uTime * 31.0 + s * 80.0) * step(0.6, h(floor(uTime * 9.0) + s * 3.0));
           p.xy += normalize(p.xy - vec2(0.0, -0.4) + 1e-4) * uMouthOut * 0.5 * (0.3 + h(s * 11.0));
           a *= mm * (1.0 - uMouthOut) * step(0.07, h(floor(uTime * 16.0) + s * 13.0));
         }
@@ -300,7 +325,7 @@
       p.xy = eyeAt(aPos.x, aPos.y, sd, kk, uBlink);
       eyeK = clamp((eyeAt(aPos.x, 1.0, sd, kk, uBlink).y - eyeAt(aPos.x, 0.0, sd, kk, uBlink).y) / 0.06, 1.0, 2.2);
       p.y += mix(uRF[10 + sd].y, uRT[10 + sd].y, kk);
-      p.xy += sin(3.14159 * kl) * uEyeLoose * (1.0 - still) * (vec2(h(s * 5.1), h(s * 6.3)) - 0.5) * 2.0;
+      p.xy += sin(3.14159 * kl) * uEyeLoose * (1.0 - still) * (vec2(h(s * 5.1), h(s * 6.3)) - 0.5) * 2.0 * vec2(sx, 1.0);
       float core = 1.0 - abs(aPos.y * 2.0 - 1.0), endk = smoothstep(0.0, 0.08, min(aPos.x, 1.0 - aPos.x));
       p.z = 0.33 + core * 0.015;
       float flick = 1.0 - uFlicker * 0.35 * step(0.82, h(floor(uTime * 14.0) + s * 2.0));
@@ -310,16 +335,16 @@
       vec3 lens = mix(vec3(0.03, 0.3, 0.55) + vec3(0.1, 0.35, 0.4) * core, vec3(0.6, 0.98, 1.0), max(edgeU, edgeV));
       em = mix(blade, lens, clamp(open * 1.6, 0.0, 1.0)) * eyeLight * (0.8 + uVoice * 0.4) * flick;
       col = vec3(0.0); a = eyeLight > 0.01 ? 1.0 : 0.0;
-      if (still < 0.5) p.xy += uTremble * 0.0045 * vec2(sin(uTime * 41.0 + float(10 + sd) * 2.1), cos(uTime * 37.0 + float(10 + sd) * 1.7));
+      if (still < 0.5) p.xy += uTremble * 0.0045 * vec2(sx * sin(uTime * 41.0 + 21.0), cos(uTime * 37.0 + 17.0));
     } else {
       // A fragment around the silhouette: drifting slowly round it and in and out, flickering faintly.
       float t = uTime * (0.05 + h(s * 2.0) * 0.07) + s * 40.0;
       float r = 1.0 + 0.04 * sin(uTime * (0.3 + h(s * 3.0) * 0.4) + s * 20.0);
-      float ang = 0.05 * sin(t);
+      float ang = sx * 0.05 * sin(t); // mirror images drift as mirror images
       p.xy = mat2(cos(ang), sin(ang), -sin(ang), cos(ang)) * p.xy * r;
       p.z += 0.05 * sin(uTime * 0.4 + s * 30.0);
       col = vec3(0.02, 0.04, 0.06) + aCol * 0.25; em = aCol * (0.6 + 0.4 * sin(uTime * (0.5 + h(s) * 1.0) + s * 60.0));
-      a = 0.85;
+      a = 0.85; vBit = h(s * 8.3) < 0.55 ? step(0.5, h(s * 3.1 + floor(uTime * 0.3 * (1.0 - still) + s * 10.0))) : -1.0;
       if (still > 0.5) { p = aPos; em = aCol * 0.7; }
     }
     if (still < 0.5) {
@@ -328,16 +353,16 @@
       if (uForm < 1.0) {
         float d = stage * 0.62 + h(s * 9.0) * 0.1;
         float f = clamp((uForm - d) / 0.26, 0.0, 1.0);
-        float gi = kind == 2.0 ? floor(h(s * 4.0) * 8.0) + 30.0 : float(idx);
+        float gi = kind == 2.0 ? floor(h(s * 4.0) * 8.0) + 30.0 : float(reg) + (kind == 1.0 ? 40.0 : 0.0);
         float an = h(gi * 1.7 + 3.0) * 6.2832;
-        vec2 dir = normalize(vec2(cos(an), sin(an)) + normalize(aGeo.zw + p.xy * 0.3 + 1e-3) * 0.9), perp = vec2(-dir.y, dir.x);
+        vec2 dir = normalize(vec2(sx * cos(an), sin(an)) + normalize(aGeo.zw + p.xy * 0.3 + 1e-3) * 0.9), perp = sx * vec2(-dir.y, dir.x);
         vec3 from = vec3(p.xy + dir * (1.3 + h(s * 1.7) * 1.1) + perp * (h(s * 2.3) - 0.5) * 0.7, p.z + (h(s * 5.1) - 0.5) * 1.6);
         float e = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
         vec3 q = mix(from, p, e);
         q.xy += perp * sin(3.14159 * e) * 0.3 * (h(s * 4.4) - 0.5);
         float g = clamp((uForm - d - 0.26) / 0.18, 0.0, 1.0);
         q.xy -= dir * 0.016 * (1.0 - g) * sin(g * 9.42) * step(0.999, f);
-        p = q; a *= smoothstep(0.0, 0.1, f);
+        p = q; a *= smoothstep(0.0, 0.1, f); fly = max(fly, 1.0 - f);
         em *= mix(2.2, 1.0, f);       // fragments in flight are lit
       }
       // Leaving: the plates crack apart, then the particles break outward, the inside first and the silhouette last.
@@ -345,10 +370,10 @@
         float d = (1.0 - stage) * 0.5 + h(s * 9.0) * 0.12;
         float f = clamp((uLeave - d) / 0.38, 0.0, 1.0), e = f * f * f;
         p.xy += normalize(aGeo.zw + 1e-3) * 0.025 * sm(uLeave * 5.0) * (kind == 0.0 ? 1.0 : 0.0);
-        vec2 o2 = normalize(p.xy - vec2(0.0, 0.05) + (vec2(h(s * 3.0), h(s * 4.0)) - 0.5) * 0.35 + 1e-3);
-        p.xy += o2 * e * 2.6 + vec2(-o2.y, o2.x) * e * 0.5 * (h(s * 6.0) - 0.5);
+        vec2 o2 = normalize(p.xy - vec2(0.0, 0.05) + (vec2(h(s * 3.0), h(s * 4.0)) - 0.5) * vec2(sx, 1.0) * 0.35 + vec2(sx * 1e-3, 1e-3));
+        p.xy += o2 * e * 2.6 + sx * vec2(-o2.y, o2.x) * e * 0.5 * (h(s * 6.0) - 0.5);
         p.z += e * (h(s * 8.0) - 0.3) * 1.2;
-        em *= 1.0 + f * 1.5;
+        em *= 1.0 + f * 1.5; fly = max(fly, f);
         a *= 1.0 - smoothstep(0.6, 1.0, f);
       }
     } else {
@@ -359,23 +384,39 @@
     p.xz = mat2(cy, -sy, sy, cy) * p.xz; p.yz = mat2(cp, -sp, sp, cp) * p.yz;
     float persp = 1.0 / (1.35 - p.z * 0.45);
     gl_Position = vec4(p.xy * persp * 0.92, clamp(-p.z * 0.4, -0.99, 0.99), 1.0);
-    float size = uSize * persp * (kind == 1.0 ? 0.72 * eyeK : kind == 2.0 ? 0.7 + pow(h(s * 21.0), 3.0) * 1.8 : 1.0);
-    if (uGlowPass > 0.5) { size *= 3.4; a *= clamp(dot(em, vec3(0.33)) * 1.6, 0.0, 1.0) * (kind == 1.0 ? 0.32 / (eyeK * eyeK) : 0.16); }
-    gl_PointSize = max(1.0, size);
+    float size = uSize * persp * (kind == 1.0 ? 0.88 * eyeK : kind == 4.0 ? 3.4 : kind == 2.0 ? (vBit >= 0.0 ? 3.2 : 0.8 + pow(h(s * 21.0), 3.0) * 1.6) : 1.0);
+    if (uGlowPass > 0.5) { size *= kind == 4.0 || vBit >= 0.0 ? 1.3 : 3.4; a *= clamp(dot(em, vec3(0.33)) * 1.6, 0.0, 1.0) * (kind == 1.0 ? 0.32 / (eyeK * eyeK) : kind == 4.0 ? 0.1 : 0.12); }
+    // Digits only where they can be drawn cleanly (7 px or more); smaller, the face is pixels alone.
+    // A bit around the head or in flight is drawn at least 7 px, so the 0s and 1s read at any size.
+    if (vBit >= 0.0 && (kind == 2.0 || fly > 0.05)) size = max(size, 7.0 * (kind == 2.0 ? 1.0 : smoothstep(0.05, 0.4, fly)));
+    if (vBit >= 0.0 && uGlowPass < 0.5) a *= smoothstep(5.0, 8.0, size);
+    gl_PointSize = max(1.0, size); vPx = size;
     vCol = vec4(col + em, a); vEm = em;
   }`;
   const FS = `#version 300 es
   precision highp float;
-  in vec4 vCol; in vec3 vEm; out vec4 o;
+  in vec4 vCol; in vec3 vEm; in float vBit; in float vPx; out vec4 o;
   uniform float uGlowPass;
+  // 5x7 digits: a slashed 0 and a 1 with a base.
+  const int ZERO[7] = int[7](14, 17, 19, 21, 25, 17, 14), ONE[7] = int[7](4, 12, 4, 4, 4, 4, 14);
   void main() {
     if (vCol.a <= 0.003) discard;
     vec2 q = gl_PointCoord;
+    if (vBit >= 0.0) {
+      int ix = int(floor(q.x * 7.0)) - 1, iy = int(floor(q.y * 9.0)) - 1;
+      if (ix < 0 || ix > 4 || iy < 0 || iy > 6) discard;
+      int row = vBit > 0.5 ? ONE[iy] : ZERO[iy];
+      if (((row >> (4 - ix)) & 1) == 0) discard;
+      o = vec4(vCol.rgb * vCol.a, vCol.a);
+      return;
+    }
     if (uGlowPass > 0.5) { float r = length(q - 0.5) * 2.0; float g = max(0.0, 1.0 - r); o = vec4(normalize(vEm + 1e-4) * g * g * vCol.a, 0.0); return; }
-    // A small cube: a lit top-left bevel, a shaded bottom-right one, a fine dark edge between cubes.
+    // A small cube: a lit top bevel, a shaded bottom one, a fine dark edge between cubes.
     float e = min(min(q.x, q.y), min(1.0 - q.x, 1.0 - q.y));
-    float bevel = q.x + q.y < 0.5 ? 1.3 : q.x + q.y > 1.5 ? 0.62 : 1.0;
-    vec3 c = vCol.rgb * bevel * mix(0.55, 1.0, smoothstep(0.0, 0.12, e));
+    // A clean pixel: flat, a fine highlight on its top edge, a thin dark gap round it.
+    if (vBit < -1.5 && vPx >= 4.0 && e < 0.1) discard; // the gap between pixels, where it's wider than a screen pixel
+    float bevel = q.y < 0.24 ? 1.18 : q.y > 0.82 ? 0.8 : 1.0; // lit above, shaded below: the same on both sides
+    vec3 c = vCol.rgb * bevel;
     o = vec4(c * vCol.a, vCol.a);
   }`;
   const UNIFORMS = ['uTime', 'uForm', 'uLeave', 'uVoice', 'uYaw', 'uPitch', 'uSize', 'uStill', 'uGlowPass', 'uK', 'uEase', 'uLoose', 'uEyeLoose', 'uBlink', 'uTremble', 'uGlow',
@@ -509,7 +550,7 @@
       const eyeC = (o, sx) => { let ys = 0; for (let k = 0; k < 5; k++) ys += e[o + 2 + k] + e[o + 7 + k]; return [sx * (e[o] + e[o + 1]) / 2, ys / 10]; };
       gl.uniform1f(u.uTime, now % 3600); gl.uniform1f(u.uForm, form); gl.uniform1f(u.uLeave, leave); gl.uniform1f(u.uVoice, clamp(st.voice ?? 0, 0, 1));
       gl.uniform1f(u.uYaw, still ? 0 : clamp(look[0], -1, 1) * 0.26); gl.uniform1f(u.uPitch, (still ? 0 : clamp(-look[1], -1, 1) * 0.14) + h.fx.pitch);
-      gl.uniform1f(u.uSize, size * 0.0049); gl.uniform1f(u.uStill, still ? 1 : 0);
+      gl.uniform1f(u.uSize, size * 0.0049 * 180 / (R.CLU_HEAD.grid || 180)); // one cell of the face grid gl.uniform1f(u.uStill, still ? 1 : 0);
       gl.uniform1f(u.uK, h.k); gl.uniform1f(u.uEase, EASES[x0.ease]); gl.uniform1f(u.uLoose, x0.loose); gl.uniform1f(u.uEyeLoose, x0.eyeLoose);
       gl.uniform1f(u.uBlink, blink); gl.uniform1f(u.uTremble, h.fx.tremble); gl.uniform1f(u.uGlow, h.fx.glow); gl.uniform1f(u.uFlicker, h.fx.flicker);
       gl.uniform1f(u.uMouth, h.mouth); gl.uniform1f(u.uMouthOut, h.out);

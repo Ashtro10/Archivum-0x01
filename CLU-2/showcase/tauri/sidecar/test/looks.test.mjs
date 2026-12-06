@@ -76,6 +76,10 @@ for (const [, id, label] of looks) assert.ok(guide.includes(`['${id}', '${label}
   // shapes with a top and bottom edge, never two lines drawn on the face.
   const exprBlock = head.slice(head.indexOf('const EXPR = {'), head.indexOf('const NO_BLINK'));
   for (const e of C.EXPRESSIONS.filter((e) => e !== 'neutral')) assert.match(exprBlock, new RegExp(`\\b${e}: X\\(eye\\([^]*?reg: \\{`), `${e} moves the plates`);
+  // Built of pixels and bits: clean square pixels on the plates, 0s and 1s over the surface, around it and in flight.
+  assert.match(head, /const int ZERO\[7\] = int\[7\]\([^)]*\), ONE\[7\] = int\[7\]\(/, 'the digits 0 and 1');
+  assert.match(head, /info\[i \* 4\] = 4;/, 'a layer of bits on the face'); assert.match(head, /size = max\(size, 7\.0/, 'legible in flight and around the head');
+  assert.ok(Buffer.from(H.data, 'base64').filter((_, i) => i % H.stride === 6).some((v) => v === 2), 'panel lines inside the plates');
   assert.match(head, /uRF\[22\], uRT\[22\]/, 'a move per region and side'); assert.match(head, /leaveSecs: LEAVE_SECS/);
   assert.match(kit, /presVariant = \(variant\) => \(drawn\(look\)\?\.overlay \? 'self'/, 'the kit leaves the head\'s entrance and exit to it');
   const states = [{}, { act: 'upset' }, { act: 'hype' }, { act: 'motivate' }, { act: 'remind' }, { act: 'wave' }, { happy: 1 }, { wide: 1 }, { sleepy: 1 }, { brow: 'raised' }, { brow: 'sad' },

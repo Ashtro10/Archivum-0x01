@@ -26,6 +26,8 @@ const NEEDS_AGENT = [
   /\b(forget|delete|remove|change|update|set|turn (on|off)|enable|disable|settings?)\b/i,
   /https?:\/\/|www\./,
 ];
+// The rules above that are about this computer (the screen and apps, files and code, reminders, settings).
+const LOCAL = [NEEDS_AGENT[0], NEEDS_AGENT[1], NEEDS_AGENT[2], NEEDS_AGENT[8]];
 
 /**
  * Conversation or Thinking Mode for a request: { mode, why }. Opts: image (an area snap), agentish (asked for an
@@ -38,7 +40,10 @@ export function modeFor(text, { image = false, agentish = false, system = false,
   if (image) return { mode: 'thinking', why: 'image' };
   if (agentish) return { mode: 'thinking', why: 'agent' };
   if (handoff) return { mode: 'thinking', why: 'handoff' };
-  if (lookup) return { mode: 'conversation', why: 'lookup' }; // researched by the app first; sources in the message
+  // Researched by the app first (sources in the message), unless it's about this computer: a file, the screen, an
+  // app, a reminder or a setting needs the full agent's tools even when it reads like a lookup ("in calc.js, which
+  // line…").
+  if (lookup && !LOCAL.some((re) => re.test(t))) return { mode: 'conversation', why: 'lookup' };
   if (t.length > maxChars) return { mode: 'thinking', why: 'long' };
   const hit = NEEDS_AGENT.find((re) => re.test(t));
   if (hit) return { mode: 'thinking', why: 'tools' };

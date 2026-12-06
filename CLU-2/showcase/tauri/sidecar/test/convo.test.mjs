@@ -133,4 +133,12 @@ const ok = (m) => console.log(`  ok ${m}`);
   assert.match(side, /system: chatSystemNow\(companion\)/, 'the read-ahead and the request use the same prompt');
   console.log('  ok chat never thinks (falls back if refused); the prompt is read ahead as background work');
 }
+// A question about a file that also reads like a lookup still goes to the full agent (it needs the file tools).
+{
+  const { modeFor: mf } = await import('../convo.mjs');
+  assert.equal(mf('In calc.js, find the function named multiply. Which line does it start on?', { lookup: true }).mode, 'thinking');
+  assert.equal(mf('What is on my screen right now?', { lookup: true }).mode, 'thinking');
+  assert.equal(mf('What is the capital of Japan?', { lookup: true }).mode, 'conversation', 'a plain lookup stays quick');
+  console.log('  ok a lookup about a file, the screen or an app goes to the full agent');
+}
 console.log('convo (Conversation Mode) tests: passed');

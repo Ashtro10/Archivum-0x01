@@ -44,7 +44,7 @@ const refused = async (p, re) => { await assert.rejects(p, re); };
   assert.match(await t.write_file({ path: 'out/report.md', content: '# Again' }), /Wrote/, 'its own file can be overwritten');
   await refused(t.write_file({ path: path.join(home, 'notes.txt'), content: 'x' }), /outside your working folder/);
   await refused(t.write_file({ path: '../escape.txt', content: 'x' }), /outside your working folder/);
-  fs.symlinkSync(home, path.join(root, 'link'), 'dir');
+  fs.symlinkSync(home, path.join(root, 'link'), process.platform === 'win32' ? 'junction' : 'dir'); // a junction on Windows (no admin needed)
   await refused(t.write_file({ path: 'link/notes2.txt', content: 'x' }), /outside your working folder/, 'a link out of the folder');
   assert.ok(!fs.existsSync(path.join(home, 'notes2.txt')));
   ok('writes only inside the agent\'s folder, also through a link; nothing outside changed');

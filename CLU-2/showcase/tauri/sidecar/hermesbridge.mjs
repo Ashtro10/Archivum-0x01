@@ -66,7 +66,7 @@ export function bridgeTools({ root, home }) {
       allowed(checkWrite(target, home, { exists: fs.existsSync(target), own: root }));
       await fs.promises.mkdir(path.dirname(target), { recursive: true });
       await fs.promises.writeFile(target, String(content ?? ''));
-      return `Wrote ${path.relative(root, target) || path.basename(target)} (${Buffer.byteLength(String(content ?? ''))} bytes).`;
+      return `Wrote ${(path.relative(root, target) || path.basename(target)).split(path.sep).join('/')} (${Buffer.byteLength(String(content ?? ''))} bytes).`;
     },
   };
 }

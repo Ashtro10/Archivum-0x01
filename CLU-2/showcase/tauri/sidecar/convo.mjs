@@ -131,7 +131,7 @@ Personality: ${style} Intelligent, curious and honest about uncertainty; you can
 ${voice
     ? 'You talk out loud: write one to three short sentences of plain spoken words, with no markdown, emoji, links or code.'
     : 'You talk through small speech bubbles: one to three sentences unless asked for more. Light markdown is fine; no headings or tables.'}
-Lead with the answer, then stop. Use what you know about ${user} lightly and never recite it. Never invent their details. Each message starts with its local date and time.
+Lead with the answer, then stop. A greeting or small talk gets one short sentence back (about ten words), like a person would say. Use what you know about ${user} lightly and never recite it. Never invent their details. Each message starts with its local date and time.
 After their message the app may add what you know about them (an <about-them> block) and a line in brackets (sources it found, things said before); neither is typed by them. Use them, and say when they don't cover the question.
 In this mode you have no tools. If answering properly needs one (the screen, a file, an app, the web, a reminder, a drawing, an agent, a setting, or several steps of work), reply with exactly ${HANDOFF} and nothing else: the full assistant takes over at once. Don't use ${HANDOFF} for things you can answer from what you know or what's given here.${rules ? `\n${rules}` : ''}`;
 }
@@ -188,4 +188,36 @@ export function handoffStream(chatStream, fullStream, onHandoff) {
   const full = () => { const s = fullStream(); s.then?.(undefined, () => {}); return s; };
   const gen = withHandoff(chatStream, full, onHandoff);
   return { [Symbol.asyncIterator]: () => gen, then: (ok, bad) => Promise.resolve().then(ok, bad) };
+}
+
+// ---------- CLU 2: latency, round 2 ----------
+// Quick chat never "thinks". A reasoning model (qwen3 on Ollama thinks by default) would otherwise write hidden
+// reasoning before its first word: seconds of silence for "hi". Ollama reads reasoning_effort "none" as think off;
+// llama.cpp and LM Studio read chat_template_kwargs.enable_thinking. Other servers ignore both. If a server refuses the
+// request with them (an older Ollama doesn't know "none"), it's sent again without them, and they're not sent again.
+export const NO_THINK = { reasoning_effort: 'none', chat_template_kwargs: { enable_thinking: false } };
+/** The request body with thinking off, or null when it isn't a JSON chat request or already says how to think. */
+export function noThinkBody(body) {
+  if (typeof body !== 'string' || !body.startsWith('{')) return null;
+  let j; try { j = JSON.parse(body); } catch { return null; }
+  if (!Array.isArray(j.messages) || 'reasoning_effort' in j || 'think' in j || 'chat_template_kwargs' in j) return null;
+  return JSON.stringify({ ...j, ...NO_THINK });
+}
+/** A fetch for the conversation agent's requests: thinking off while the server takes it (on() says whether to try). */
+export function noThinkFetch(fetchImpl, { on = () => true, log = () => {} } = {}) {
+  let refused = false;
+  return async (url, init = {}) => {
+    const body = on() && !refused ? noThinkBody(init.body) : null;
+    if (!body) return fetchImpl(url, init);
+    const res = await fetchImpl(url, { ...init, body });
+    if (res.status !== 400 && res.status !== 422) return res;
+    refused = true; log('no_think_refused', { status: res.status });
+    await res.text().catch(() => '');
+    return fetchImpl(url, init);
+  };
+}
+/** The request that reads the conversation prompt ahead (the model keeps it, so the first message only adds its own
+ *  words): the same system prompt the next chat request will start with, one token back, thinking off. */
+export function primeBody({ model, system, noThink = true }) {
+  return JSON.stringify({ model, messages: [{ role: 'system', content: system }, { role: 'user', content: '.' }], max_tokens: 1, stream: false, ...(noThink ? NO_THINK : {}) });
 }

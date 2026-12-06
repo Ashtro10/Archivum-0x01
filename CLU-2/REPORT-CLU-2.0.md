@@ -98,6 +98,63 @@ short prompt from scratch at ~40 tokens/s. One run each: no medians or 95th perc
 with `--runs 20`). A request that goes from Conversation to Thinking Mode re-reads the full agent's prompt (seen once in
 an earlier run: 89 s), the cost of switching modes on a single-slot local server.
 
+### Round 2 (latency)
+
+What was still slow, from the model server's own log, and what changed:
+
+1. **A new conversation's first message read the chat prompt from scratch** (6–12 s here). CLU now reads it ahead:
+   - when the app starts;
+   - after the full agent or housekeeping has used the model;
+   - when the prompt changes (another character, voice on or off).
+
+   It's background work that gives way to the chat. The first message then only adds its own words (about 30 tokens).
+2. **Housekeeping evicted that cached prompt.** The memory pass, lessons and compaction started the moment a
+   conversation changed, at the same time as the user's message. A local server on a CPU can't stop reading a prompt
+   it has started, and it keeps only one prompt cached, so the message waited for the housekeeping and then read its
+   own prompt again (the log showed "4 prefix-match hit, remaining 412 tokens"). Housekeeping now waits for 20 s
+   without the chat (`localslot.mjs`, kind `idle`), still gives way to it, and the chat prompt is read ahead again
+   afterwards.
+3. **Quick chat never "thinks":** reasoning is switched off for Conversation Mode requests (Ollama, llama.cpp, LM
+   Studio). If a server refuses that, the request is sent again without it.
+4. **A greeting gets one short sentence back** (about ten words): on a CPU the words written are most of the total time.
+5. **Hermes start-up:**
+   - Its environment probe is off: it ran `file`, `uname` and pip, for a terminal these agents don't have.
+   - Its model catalogue and update check are kept once for all agents instead of being fetched on every run.
+   - While Hermes is on, CLU keeps one Hermes process ready with its libraries loaded (`hermeswarm.py`, about 100 MB),
+     and an agent's job goes to it. If none is ready, Hermes starts as before.
+   - Hermes's runner, bridge and that script were missing from the app bundle, so Hermes couldn't have run in the
+     installed app. They're now bundled.
+
+Same CPU and model as above (Qwen3-4B on llama.cpp, 4 cores, no GPU); 3 fresh app starts, the model's cache cleared
+before each:
+
+| Case | Before (round 1) first words / done | After round 2: first words | Done |
+| --- | --- | ---: | ---: |
+| LAT01 "Hi CLU!" (new conversation) | 6.1 s / 8.2 s | **1.03–1.14 s** | **2.98–3.90 s** (median 3.5 s) |
+| LAT03 follow-up | 1.2 s / 5.9 s | 1.72–1.88 s | 4.56–4.84 s |
+| LAT04 recall a recent answer | 1.2 s / 2.2 s | 2.68–3.19 s | 3.73–4.29 s |
+| LAT06 diary entry (new conversation) | 8.8 s / 18.8 s | **1.06–1.09 s** | 3.7–13.0 s (reply length varies) |
+| LAT07 memory question (new conversation) | 7.6 s / 16.1 s | **0.48–0.57 s** | 7.4–12.0 s (it lists what it knows) |
+
+The prime on/off comparison (3 rounds each, same day) put LAT01's first words at 5.8–6.3 s without the read-ahead and
+0.94–0.96 s with it. LAT03 and LAT04 run later in the same conversation and are a little slower to the first word
+than in round 1 (single runs, within noise on this machine).
+
+**Hermes**, a background agent through CLU's agent manager and runner on the stand-in model (3 runs each):
+
+| | Agent start to Hermes's first model request | Whole run |
+| --- | ---: | ---: |
+| Round 1 | about 3 s | |
+| Cold, after these fixes | 1.47–1.48 s (8.1 s the very first time, when Hermes downloads its catalogue) | 1.86–1.91 s |
+| Warm (the process kept ready) | **0.71–0.79 s** | 1.11–1.16 s |
+
+Against the targets you gave, on this CPU:
+- "Hi CLU!" first words: target 2 s, now about 1.0–1.1 s. Met.
+- "Hi CLU!" total: target 3 s, now 3.0–3.9 s. Not quite; the rest is the model writing at about 7 tokens a second here.
+- Hermes start-up: target 1 s, now 0.7–0.8 s. Met.
+
+Your laptop isn't measured.
+
 ### Targets
 
 | Target | Here (4-core cloud CPU) | Your laptop |
@@ -161,6 +218,16 @@ it look unstable.
   - The sockets are darkened recesses.
   - Each cube's brightness varies slightly, so the surface reads as particles; the variation is fixed and does not
     flicker.
+- **Made of pixels and bits (second pass).**
+  - The grid is finer: 220 particles across instead of 180, so there are 21,150 face particles.
+  - Each larger plate now has a fine panel line inset along its outline.
+  - Plates are drawn as clean square pixels with a thin gap between them and no random sparkle.
+  - A layer of glowing 0s and 1s (5x7 digits) sits over the surface and moves with the plates. A digit flips now and
+    then, and they brighten on the lit lines and as a scan line sweeps down the face every 7 s.
+  - The debris around the head and the fragments that stream in and break away are 0s and 1s too.
+  - Digits are drawn only where there's room for them to read (7 px or more). On the face at the small in-app size
+    the plates are pixels alone; around the head and in flight, the bits are kept at least 7 px.
+  - The test page shows 25,378 particles in all: 21,150 face, 510 grin, about 1,300 bits, 2,112 eye and 340 debris.
 - **Eyes are apertures.** Each eye is a shape: an inner and an outer end, plus a top and a bottom edge through five
   points, filled with 1,056 particles. A thin eye is a blade with a hot core; an open eye is an octagonal lens with a
   bright rim. Blinks bring the lids together.
@@ -216,6 +283,7 @@ it look unstable.
 - `neutral-vs-reference.jpg`, `closeups.jpg` and `closeup-form-leave.jpg`: the same renderer at a large size on a
   test page, for comparison with your reference.
 - `fallbacks.jpg`: reduced motion and no-WebGL.
+- `detail-pixels-and-bits.jpg`: a close crop showing the pixels, panel lines and 0/1 digits.
 
 **Compared with your reference:** the plate architecture, the symmetric structure, the forehead and crown lines, the
 recessed eye band, the cheek and jaw line work and the slanted blade eyes are there. It is still less dramatic than
@@ -231,8 +299,8 @@ I'm not claiming visual acceptance: that is your call from the screenshots and t
 
 | Where | Frame rate | Main-thread time per frame | Particles | Drawing size |
 | --- | --- | --- | --- | --- |
-| Setup guide | 60 fps | 8.7 ms | 17,062 | about 300 px |
-| Close-up test page | 28–34 fps | 26–31 ms | 17,062 | 1,023 px |
+| Setup guide | 56–60 fps | 12.6–13.8 ms | 25,378 | about 300 px |
+| Close-up test page | 21–25 fps | 35–42 ms | 25,378 | 2,046 px at 2x |
 
 On a GPU the per-particle work moves off the CPU. **Not measured:** the Radeon 860M, WebView2 and the installed app.
 MALVEX and ISHA still use the old characters' art as placeholders.

@@ -27,6 +27,14 @@ WEB_EXT=(--external:@mozilla/readability --external:turndown --external:turndown
   --external:@huggingface/transformers --external:ogg-opus-decoder "${WEB_EXT[@]}" \
   --banner:js="import { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url);" \
   --log-level=warning
+# CLU 2: optional Hermes Agent (hermes.mjs): its runner (forked per agent like agentrun.mjs), CLU's file tools for it
+# over MCP (started by Hermes with this Node), and the script that keeps a Hermes process ready (run by Hermes's Python).
+for f in hermesrun hermesbridge; do
+  "$ES" "$f.mjs" --bundle --platform=node --format=esm --target=node22 --outfile="dist/$f.mjs" \
+    --banner:js="import { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url);" \
+    --log-level=warning
+done
+cp hermeswarm.py dist/hermeswarm.py
 # The readers and their dependencies, laid out as npm installed them (a nested copy travels with its parent).
 # One that's missing only costs web_fetch its Markdown: it falls back to plain text.
 node - linkedom @mozilla/readability turndown turndown-plugin-gfm unpdf <<'EOF'

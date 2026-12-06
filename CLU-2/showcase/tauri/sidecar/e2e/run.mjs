@@ -613,7 +613,7 @@ try {
   if (process.env.E2E_GLM_KEY) { send({ type: 'panel_key', provider: 'glm', kind: 'glm', key: process.env.E2E_GLM_KEY }); await sleep(1500); }
   // The backup's server is connected the way the Model page's Connect does it.
   for (const id of new Set([PRIMARY, BACKUP].map((m) => m?.split('/')[1]).filter((x) => x && x !== 'fcc'))) send({ type: 'menu', id: `local:connect:${id}` });
-  await sleep(8000);
+  await sleep(Number(process.env.E2E_SETTLE_MS ?? 8000)); // E2E_SETTLE_MS: how long the app runs before the first test (it's usually open a while before the first question)
   for (const [name, t] of Object.entries(TESTS)) {
     if (ONLY.length && !ONLY.includes(name)) continue;
     await t.before?.();

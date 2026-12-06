@@ -140,4 +140,31 @@ const post = (f, url, who, signal) => f(url, { method: 'POST', body: JSON.string
   assert.deepEqual(slots.state(), { active: [], waiting: [] });
   console.log('  ok cancelled waiters and ended agents free the slot');
 }
+// CLU 2 latency: housekeeping ('idle') waits for a quiet spell after the chat; other background work doesn't; the
+// chat always goes first; the listener hears when the model is free again.
+{
+  let t = 1000; const idleKinds = [];
+  const slots = createSlots({ quietMs: 200, now: () => t, onIdle: (k) => idleKinds.push(k) });
+  const chat = await slots.acquire('foreground');
+  let houseGot = null; const house = slots.acquire('idle').then((l) => { houseGot = l; return l; });
+  chat.release(); // the chat just finished: housekeeping waits
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(houseGot, null, 'not straight after the chat');
+  const bg = await slots.acquire('background'); // an agent's request isn't held back
+  bg.release();
+  assert.equal(houseGot, null);
+  t += 250; // quiet long enough
+  const l = await house;
+  assert.equal(l.kind, 'idle');
+  let chatGot = null; const preempted = new Promise((r) => l.onPreempt(r));
+  slots.acquire('foreground').then((c) => { chatGot = c; });
+  await preempted; l.release(); await new Promise((r) => setImmediate(r));
+  assert.ok(chatGot, 'the chat still goes first: housekeeping gives way');
+  chatGot.release();
+  assert.deepEqual(idleKinds, ['foreground'], 'told once, when nothing is running or waiting any more');
+  // With no chat yet, housekeeping runs at once.
+  const fresh = createSlots({ quietMs: 200, now: () => 0 });
+  assert.equal((await fresh.acquire('idle')).kind, 'idle');
+  console.log('  ok housekeeping waits for a quiet spell after the chat, gives way to it, and others don\'t wait');
+}
 console.log('local slot tests: passed');

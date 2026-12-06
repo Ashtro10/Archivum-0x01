@@ -14,15 +14,25 @@
 const PREEMPTED = 'yielded to the chat';
 
 /** The slot(s) for this computer's model: acquire(kind, signal) resolves a lease { release, onPreempt, kind }. */
-export function createSlots({ slots = 1, log = () => {} } = {}) {
+// CLU 2 latency: 'idle' requests (the memory pass, lessons, compaction: housekeeping nobody waits for) also wait for a
+// quiet spell, quietMs without the chat using the model. On a CPU a local server can't stop reading a prompt it has
+// started, and it keeps only one prompt read: housekeeping started just before the user's next message made that
+// message wait for it and then read the conversation prompt again from scratch (seconds each time).
+export function createSlots({ slots = 1, log = () => {}, onIdle = () => {}, quietMs = 0, now = () => Date.now() } = {}) {
   const active = new Set();
   const waiting = [];
-  let seq = 0;
-  const rank = (k) => (k === 'foreground' ? 0 : 1);
+  let seq = 0, lastChat = -Infinity, quietTimer = null;
+  const rank = (k) => (k === 'foreground' ? 0 : k === 'idle' ? 2 : 1);
+  const quietLeft = () => (active.size || waiting.some((w) => w.kind === 'foreground') ? quietMs : Math.max(0, lastChat + quietMs - now()));
   function pump() {
     waiting.sort((a, b) => rank(a.kind) - rank(b.kind) || a.seq - b.seq);
+    // Housekeeping waits for its quiet spell (and checks again when it should be over).
+    if (waiting[0]?.kind === 'idle' && active.size < slots && quietLeft() > 0) {
+      if (!quietTimer && !active.size) quietTimer = setTimeout(() => { quietTimer = null; pump(); }, quietLeft() + 5);
+      return;
+    }
     // A background request doesn't start while the chat is waiting for the model.
-    while (active.size < slots && waiting.length && !(waiting[0].kind !== 'foreground' && [...active].some((l) => l.kind === 'foreground'))) {
+    while (active.size < slots && waiting.length && !(waiting[0].kind !== 'foreground' && [...active].some((l) => l.kind === 'foreground')) && !(waiting[0].kind === 'idle' && quietLeft() > 0)) {
       const w = waiting.shift();
       const lease = makeLease(w.kind);
       active.add(lease);
@@ -39,7 +49,11 @@ export function createSlots({ slots = 1, log = () => {} } = {}) {
       kind, preempted: false,
       onPreempt(fn) { onPre = fn; if (lease.preempted) fn(); },
       fire() { onPre?.(); },
-      release() { if (done) return; done = true; active.delete(lease); pump(); },
+      release() {
+        if (done) return; done = true; active.delete(lease); if (kind === 'foreground') lastChat = now(); pump();
+        // CLU 2: nothing running or waiting: told which kind of request was last (sidekick.mjs reads the chat prompt ahead).
+        if (!active.size && !waiting.length) { try { onIdle(kind); } catch { /* the listener's problem */ } }
+      },
     };
     return lease;
   }
@@ -47,6 +61,7 @@ export function createSlots({ slots = 1, log = () => {} } = {}) {
     acquire(kind = 'background', signal = null) {
       return new Promise((resolve, reject) => {
         const w = { kind, seq: ++seq, resolve };
+        if (kind === 'foreground') lastChat = now();
         if (signal?.aborted) return reject(signal.reason ?? new Error('aborted'));
         signal?.addEventListener('abort', () => { const i = waiting.indexOf(w); if (i >= 0) { waiting.splice(i, 1); reject(signal.reason ?? new Error('aborted')); } }, { once: true });
         waiting.push(w);

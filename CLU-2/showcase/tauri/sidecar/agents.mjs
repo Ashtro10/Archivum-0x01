@@ -418,6 +418,17 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
       p.event = now();
       Promise.resolve().then(() => connection(m)).then((value) => ({ value }), (e) => ({ error: String(e?.message ?? e).slice(0, 500) }))
         .then((value) => { if (p.child.connected) p.child.send({ t: 'reply', id: m.id, value }); });
+    } else if (m.t === 'hermes_run') {
+      // CLU 2: a Hermes agent's job goes to the Hermes process kept ready (hermes.mjs createHermesWarm); its output and
+      // exit are passed back to the runner. None ready: the runner starts Hermes itself.
+      const c = config.hermesWarm?.take(m.job) ?? null;
+      if (p.child.connected) p.child.send({ t: 'reply', id: m.id, value: { warm: !!c } });
+      if (!c) return;
+      p.hermes = c; log('hermes_warm', { id: a.id });
+      const pass = (msg) => { if (p.child.connected) p.child.send(msg); };
+      c.stdout.on('data', (d) => pass({ t: 'hermes_out', s: 'o', d: String(d) }));
+      c.stderr.on('data', (d) => pass({ t: 'hermes_out', s: 'e', d: String(d) }));
+      c.on('close', (code) => { if (p.hermes === c) p.hermes = null; pass({ t: 'hermes_exit', code }); });
     } else if (m.t === 'finish') a.result = m.result;
     else if (m.t === 'end') p.end = m;
   }
@@ -443,6 +454,7 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
     if (procs.get(a.id) !== p) return;
     procs.delete(a.id);
     clearTimeout(p.kill);
+    try { p.hermes?.kill(); } catch { /* gone */ } // CLU 2: a Hermes job it handed off ends with it
     if (a.state === 'working' && a.workFrom) a.workMs += now() - a.workFrom;
     a.workFrom = null; a.ask = null; a.ended = now(); a.tool = null;
     if (p.stopping) { a.state = p.stopping.state; a.reason = p.stopping.reason; if (a.state !== 'done') a.result = null; }

@@ -104,4 +104,33 @@ const ok = (m) => console.log(`  ok ${m}`);
   assert.deepEqual(d.map((e) => e.text ?? e.type), ['thinking_delta', 'Sure.', 'turn_end']);
   ok('handoff: the marker (even split) swaps in the full agent; anything else streams through as it came');
 }
+// Latency, round 2: chat never thinks (and goes back if a server refuses that); the prompt read ahead; the slot says when it's idle.
+{
+  const { noThinkBody, noThinkFetch, primeBody, NO_THINK } = await import('../convo.mjs');
+  const body = JSON.stringify({ model: 'qwen3:4b', messages: [{ role: 'user', content: 'hi' }], stream: true });
+  assert.deepEqual(JSON.parse(noThinkBody(body)), { ...JSON.parse(body), ...NO_THINK });
+  assert.equal(noThinkBody(JSON.stringify({ model: 'm', messages: [], reasoning_effort: 'high' })), null, 'a request that says how to think is left alone');
+  assert.equal(noThinkBody('not json'), null); assert.equal(noThinkBody(undefined), null);
+  const sent = [];
+  const ok = noThinkFetch(async (u, i) => { sent.push(JSON.parse(i.body)); return new Response('{}', { status: 200 }); });
+  await ok('x', { method: 'POST', body }); assert.equal(sent[0].reasoning_effort, 'none'); assert.equal(sent[0].chat_template_kwargs.enable_thinking, false);
+  const seen = [], logs = [];
+  const picky = noThinkFetch(async (u, i) => { const j = JSON.parse(i.body); seen.push(j); return new Response('{}', { status: 'reasoning_effort' in j ? 400 : 200 }); }, { log: (k) => logs.push(k) });
+  assert.equal((await picky('x', { body })).status, 200, 'refused with them: sent again without');
+  await picky('x', { body });
+  assert.deepEqual(seen.map((j) => 'reasoning_effort' in j), [true, false, false], 'and not tried again'); assert.deepEqual(logs, ['no_think_refused']);
+  const off = noThinkFetch(async (u, i) => { seen.push(JSON.parse(i.body)); return new Response('{}'); }, { on: () => false });
+  await off('x', { body }); assert.ok(!('reasoning_effort' in seen.at(-1)), 'off (Free Claude Code): untouched');
+  const pb = JSON.parse(primeBody({ model: 'qwen3:4b', system: 'You are CLU.' }));
+  assert.deepEqual(pb.messages, [{ role: 'system', content: 'You are CLU.' }, { role: 'user', content: '.' }]); assert.equal(pb.max_tokens, 1); assert.equal(pb.stream, false); assert.equal(pb.reasoning_effort, 'none');
+  assert.ok(!('reasoning_effort' in JSON.parse(primeBody({ model: 'm', system: 's', noThink: false }))));
+  const { createSlots } = await import('../localslot.mjs');
+  const idle = []; const slots = createSlots({ onIdle: (k) => idle.push(k) });
+  const a = await slots.acquire('foreground'); const b = slots.acquire('background'); a.release(); (await b).release();
+  assert.deepEqual(idle, ['background'], 'told once nothing runs or waits, with the last kind');
+  const side = (await import('node:fs')).readFileSync(new URL('../sidekick.mjs', import.meta.url), 'utf8');
+  assert.match(side, /fetch: chatTransport/); assert.match(side, /lease = await slots\.acquire\('background', ctl\.signal\)/, 'the read-ahead is background work: the chat stops it');
+  assert.match(side, /system: chatSystemNow\(companion\)/, 'the read-ahead and the request use the same prompt');
+  console.log('  ok chat never thinks (falls back if refused); the prompt is read ahead as background work');
+}
 console.log('convo (Conversation Mode) tests: passed');

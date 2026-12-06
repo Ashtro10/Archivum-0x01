@@ -31,8 +31,8 @@ import {
 import { feedbackOf, foldInput, rateTarget, foldPrompt, lessonInput, lessonPrompt, memoryInput, memoryPrompt, oneShot, parseBrain, parseLesson, parseSkill, shouldLearn, skillInput, skillPrompt, soundsWrong, transcript } from './brain.mjs';
 import { briefNote } from './brief.mjs';
 import { DEFAULT_PERSONA, PERSONAS, PERSONA_IDS, companionSystem, createCompanionStore, expressionAsked, isCompanion, parseShare, personaOf, privateChatDue, privateLinePrompt, shareInput, sharePrompt } from './companions.mjs';
-import { findHermes, useHermes } from './hermes.mjs';
-import { asksRecall, chatHistory, chatLive, chatSystem, handoffStream, modeFor, recallFor, recallNote } from './convo.mjs';
+import { createHermesWarm, findHermes, hermesPython, useHermes } from './hermes.mjs';
+import { asksRecall, chatHistory, chatLive, chatSystem, handoffStream, modeFor, noThinkFetch, primeBody, recallFor, recallNote } from './convo.mjs';
 import { CHECK_MS, DEFAULT_DISTRACTIONS, check as focusCheck, parseDistractions, startBlock } from './focus.mjs';
 import { saveCardImage } from './cardimage.mjs';
 import { cleanWakeName, wakeName } from './wakename.mjs';
@@ -688,7 +688,23 @@ let turnImage = null; // the picture sent with the request being answered, for s
 const skillsUsed = new Set(); // skills followed during the request being answered (the learning pass may improve one)
 // CLU 2: one model on this computer answers one request at a time: the chat's requests go first; the memory pass and
 // background agents wait, or give way and are sent again (localslot.mjs).
-const slots = createSlots({ slots: 1, log: (k, d) => logLine(k, d) });
+const slots = createSlots({ slots: 1, log: (k, d) => logLine(k, d), onIdle: (kind) => slotIdle(kind), quietMs: 20_000 }); // housekeeping waits for 20 s without the chat
+// CLU 2 latency: with Hermes on, one Hermes process is kept ready with its libraries loaded (hermes.mjs, hermeswarm.py),
+// so a background agent on Hermes doesn't wait for Python to load them. About 100 MB while Hermes is on; none while
+// it's off.
+let warmPool = null, warmFor = '';
+function hermesWarm() {
+  const py = config.hermes ? hermesPython(findHermes(config.hermesBin)) : null;
+  if (!py) { warmPool?.close(); warmPool = null; warmFor = ''; return null; }
+  if (warmFor !== py) {
+    warmPool?.close();
+    warmPool = createHermesWarm({ python: py, script: fileURLToPath(new URL('./hermeswarm.py', import.meta.url)), log: (k, d) => logLine(k, d) });
+    warmFor = py; warmPool.warm();
+  }
+  return warmPool;
+}
+setTimeout(() => { try { hermesWarm(); } catch { /* Hermes not found */ } }, 8000);
+process.on('exit', () => warmPool?.close());
 const agents = createAgents({
   fork, ui, root: agentsRoot(), userName, runner: fileURLToPath(new URL('./agentrun.mjs', import.meta.url)),
   safety: { checkRead, checkWrite, checkOpen, checkLink }, log: (kind, data) => { logLine(kind, data); if (kind === 'agent_end') panel(); }, // a scheduled job's row shows how its run went
@@ -699,8 +715,9 @@ const agents = createAgents({
       if (!config.hermes) return null;
       const bin = findHermes(config.hermesBin);
       if (!useHermes({ on: config.hermes, bin, model: md, glm: GLM })) { logLine('hermes_skip', { found: !!bin, provider: md?.provider, route: md?.route }); return null; }
-      return { path: fileURLToPath(new URL('./hermesrun.mjs', import.meta.url)), env: { CLU_HERMES_BIN: bin } };
+      return { path: fileURLToPath(new URL('./hermesrun.mjs', import.meta.url)), env: { CLU_HERMES_BIN: bin, CLU_HERMES_WARM: hermesWarm() ? '1' : '0' } };
     },
+    hermesWarm: { take: (job) => hermesWarm()?.take(job) ?? null },
     model: agentModel, subagent: (name) => { const s = config.subagents ? findSubagent(name, crewNow()) : null; return s ? { id: s.id, label: s.label, type: s.type, role: s.role, spec: s.spec.spec, slot: s.slot } : null; }, userWords: () => turnWords, openUrl: (u) => openUrl(u), creds: (m) => credsFor(m.provider, m.model), allowActions: () => !!config.allowActions, skipAllow: () => !!config.allowActions && !!config.skipAllow, image: () => turnImage,
     open: (p) => (process.platform === 'win32' ? winOpen(p) : new Promise((r) => execFile(MAC ? 'open' : 'xdg-open', [p], () => r()))),
     reveal: async (p) => reveal(p),
@@ -1080,9 +1097,12 @@ const plainTransport = modelTransport();
 // CLU2_NO_SLOT=1 (tests only): without the slot, to show what it prevents.
 const slotOn = () => onThisComputer() && process.env.CLU2_NO_SLOT !== '1';
 const chatSlotFetch = gatedFetch(plainTransport, slots, 'foreground');
-const sideSlotFetch = gatedFetch(plainTransport, slots, 'background');
+const sideSlotFetch = gatedFetch(plainTransport, slots, 'idle'); // CLU 2: the memory pass, lessons, compaction: after a quiet spell (localslot.mjs)
 const localTransport = watchReasoning((url, init) => (slotOn() ? chatSlotFetch : plainTransport)(url, init), () => onModelActivity?.());
 let credsBaseUrl;
+// CLU 2: the conversation agent's requests: thinking off (convo.mjs noThinkFetch), except through Free Claude Code,
+// which passes requests on to other services.
+const chatTransport = noThinkFetch((url, init) => localTransport(url, init), { on: () => serverFor(servers(), config.model)?.id !== FCC.id, log: (k, d) => logLine(k, d) });
 
 // One run at a time: a new request waits for (or interrupts) the current one. Folding waits until none is left.
 let queued = 0;
@@ -1581,6 +1601,7 @@ function warmUp() {
 let warming = null;
 function keepModelWarm() {
   const minutes = Number(config.keepModelMinutes ?? 30);
+  primeSoon();
   if (!minutes || config.provider !== 'local' || warming) return;
   const { endpointId, rawId } = parseLocalModelId(config.model ?? '') ?? {};
   if (endpointId !== OLLAMA.id || !rawId) return;
@@ -1747,17 +1768,57 @@ async function chatTurn(sent, words, { companion = null, image = false } = {}) {
   const content = `${sent}${about ? `\n${about}` : ''}${extra ? `\n${extra}` : ''}`;
   const chat = new Agent({
     model: config.model, provider: config.provider,
-    system: companion
-      ? companionSystem(companion, { user: userName, version: VERSION, voice: VOICE_ON(), notes: companions.notes(companion), fromClu: companion === 'isha' ? companions.fromClu('isha') : [], journal: companions.journal(companion) })
-      : chatSystem({ name: lookName(), body: LOOK_BODY[persona()], style: LOOK_STYLE[persona()], user: userName, version: VERSION, voice: VOICE_ON() }),
+    system: chatSystemNow(companion),
     priorMessages: hist, tools: [], maxTurns: 1, signal: controller.signal,
     cacheRetention: 'long', promptCacheKey: session?.id ? `roamies-${session.id}-chat` : undefined, transportSessionId: session?.id ? `roamies-${session.id}` : undefined,
     resolveCredentials: async () => { const c = await credsFor(); return { apiKey: c.accessToken, ...(c.accountId !== undefined ? { accountId: c.accountId } : {}) }; },
     baseUrl: credsBaseUrl,
-    ...(config.provider === 'local' ? { fetch: localTransport } : {}),
+    ...(config.provider === 'local' ? { fetch: chatTransport } : {}),
   });
   return { agent: chat, content, sent, base: hist.length, recall, handedOff: false, companion };
 }
+/** The conversation agent's system prompt as it is now (CLU's, or the companion's): the same text every request, so
+ *  the model can keep it read (primeChat). */
+function chatSystemNow(companion = companionOn() ? persona() : null) {
+  return companion
+    ? companionSystem(companion, { user: userName, version: VERSION, voice: VOICE_ON(), notes: companions.notes(companion), fromClu: companion === 'isha' ? companions.fromClu('isha') : [], journal: companions.journal(companion) })
+    : chatSystem({ name: lookName(), body: LOOK_BODY[persona()], style: LOOK_STYLE[persona()], user: userName, version: VERSION, voice: VOICE_ON() });
+}
+// CLU 2: the first message of a conversation used to wait while the model read the conversation prompt from scratch
+// (6-16 s on a CPU). The model on this computer reads it ahead instead, while nothing else is running: after start-up,
+// after the full agent or background work used the model (they leave their own prompt in its memory), and when the
+// prompt changes (another character, voice on or off). It's background work: the chat's own requests go first and
+// stop it. Not after a conversation reply: the model then holds the prompt and the conversation so far, which is better.
+let primedKey = '', priming = null, primeTimer = null;
+function slotIdle(kind) { if (kind !== 'foreground' || lastMode !== 'conversation') primedKey = ''; primeSoon(); }
+function primeSoon(ms = 1200) { clearTimeout(primeTimer); primeTimer = setTimeout(() => primeChat().catch(() => {}), ms); }
+async function primeChat() {
+  if (config.conversationMode === false || busy || priming || !onThisComputer() || process.env.CLU2_NO_PRIME === '1') return; // CLU2_NO_PRIME=1: tests only, to compare
+  const s = serverFor(servers(), config.model), rawId = parseLocalModelId(config.model ?? '')?.rawId;
+  if (!s?.baseUrl || !rawId) return;
+  const system = chatSystemNow(), key = `${config.model}\n${system}`;
+  if (key === primedKey) return;
+  const t0 = Date.now(), ctl = new AbortController();
+  let lease = null, ok = false, why = '';
+  priming = (async () => {
+    try {
+      lease = await slots.acquire('background', ctl.signal);
+      lease.onPreempt(() => ctl.abort(new Error('the chat came first')));
+      let auth = {}; try { const c = await credsFor(); if (c?.accessToken) auth = { Authorization: `Bearer ${c.accessToken}` }; } catch { /* a local server without a key */ }
+      const r = await plainTransport(`${s.baseUrl.replace(/\/$/, '')}/chat/completions`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', ...auth },
+        body: primeBody({ model: rawId, system, noThink: s.id !== FCC.id }), signal: AbortSignal.any([ctl.signal, AbortSignal.timeout(180_000)]),
+      });
+      await r.text().catch(() => '');
+      ok = r.ok; why = ok ? '' : `HTTP ${r.status}`;
+      if (ok) primedKey = key;
+    } catch (e) { why = String(e?.message ?? e).slice(0, 80); }
+    finally { lease?.release(); logLine('chat_primed', { ok, ms: Date.now() - t0, ...(why ? { why } : {}) }); priming = null; }
+  })();
+  await priming;
+}
+let lastMode = null; // the mode of the last request (conversation, thinking, companion)
+setTimeout(() => primeSoon(0), 6000); // once the app has started and found its model
 /** A conversation request that wasn't handed off: its turn joins the saved conversation (what they said, as the full
  * agent would have had it, and the reply), and the full agent picks the conversation up from there next time. */
 function keepChatTurn(c) {
@@ -1877,6 +1938,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     // never hand off: they have no full agent to hand off to.
     const mode = companionOn() ? { mode: 'companion', why: persona() }
       : agentRoute === 'api' ? modeFor(turnWords, { image: !!image, agentish, system: !turnWords || !!news || !!intro, handoff: !!handoff, off: config.conversationMode === false, lookup: !!plan }) : { mode: 'thinking', why: 'claude-code' };
+    lastMode = mode.mode; // CLU 2: after the full agent, the model holds its prompt, not the conversation one (primeChat)
     if (mode.mode === 'conversation') convo = await chatTurn(sent, turnWords);
     else if (mode.mode === 'companion') convo = await chatTurn(sent, turnWords, { companion: persona(), image: !!image });
     lastReply = ''; lastFailed = false; lastInput = null;
@@ -1906,7 +1968,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     logLine('mode', { turn, mode: mode.mode, why: mode.why, ...(convo ? { history: convo.base, recall: convo.recall, chars: convo.content.length } : {}) });
     const stream = convo?.companion ? convo.agent.prompt(convo.content)
       : convo
-      ? handoffStream(convo.agent.prompt(convo.content), () => agent.prompt(content), () => { convo.handedOff = true; logLine('handoff', { turn, ms: Date.now() - use.t }); })
+      ? handoffStream(convo.agent.prompt(convo.content), () => agent.prompt(content), () => { convo.handedOff = true, lastMode = 'thinking'; logLine('handoff', { turn, ms: Date.now() - use.t }); })
       : agent.prompt(content);
     for await (const e of agentEvents(stream)) {
       watch.event(e);

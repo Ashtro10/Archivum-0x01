@@ -245,6 +245,37 @@ The remaining misses are the model's writing speed on this CPU. The laptop's spe
 - **LAT01** total moved 2.83 → 3.51 s median (replies 50 → 66 characters), with a better p95 (7.69 → 4.14 s). Within the noise of reply length.
 - The full test suite passes.
 
+### Round 4 (model inference, measured on this CPU)
+
+Qwen3-4B Q4_K_M on llama.cpp (llama-cpp-python), 4-vCPU Xeon, no GPU. Two runs each, with the cache reset in between. Prompt tokens are read per second; output tokens are written per second.
+
+| Threads, batch | ~450-token prompt: read / write | ~3,350-token prompt: read / write |
+| --- | --- | --- |
+| 4, 512 | 62–67 / 4.2 | 46–48 / 3.1–3.6 |
+| 3, 512 | 68–69 / 3.6–3.8 | 48–49 / 2.7–2.8 |
+| 2, 512 | 65 / 2.6–3.0 | 48–49 / 2.2–2.7 |
+| 4, 128 | 62–63 / 3.6–4.0 | 46–48 / 3.0–5.1 |
+| 4, 2048 | 64–66 / 3.9–4.6 | 45–46 / 2.9–3.5 |
+
+What this shows:
+- **Reading the prompt barely changes with thread count**, so on this machine it's limited by memory bandwidth. Writing speed does scale with threads.
+- **Batch size makes no difference.**
+- **Longer prompts are slower per token.** At about 3,350 tokens, both reading and writing are 20–30% slower per token than at about 450. That's a measured reason to keep the prompt small (the deferred tools) and to keep history lean, rather than an argument for a bigger context.
+- **Loading the model takes 1.1–1.3 s** from the OS file cache. Keeping it loaded (round 1) matters most after a cold start, when the file isn't cached.
+
+Not measured here:
+- The laptop (GPU, Vulkan, NPU).
+- Other quantisations (they need model downloads, which aren't authorised).
+- Speculative decoding (it needs a second, draft model).
+
+`e2e/hwbench.mjs` measures CPU against GPU on Ollama with Ollama's own timings. The XDNA 2 NPU isn't used by Ollama or llama.cpp, and nothing here claims it is.
+
+### Round 5 (prompt and context)
+
+- **The task prompt is read while you type.** The ask bar sends its draft. A draft that reads like a task has the model read the full agent's prompt before Enter, built by the agent library itself, so it's byte-identical. This was checked on the stand-in: same system message and tools; a greeting doesn't trigger it.
+  - On the real model (chat, then a task, 2 runs each): with 8 s of typing first, the first words came after 69.7 and 69.8 s; without, 80.1 and 80.1 s. That's about 10.4 s saved, bounded here by how long the typing takes against a full prompt read that's longer on this CPU.
+- **More tools deferred on a model on this computer:** `add_connection`, `schedule_job`, `pin_avatar`, `install_skill` and `save_skill`, as well as `draw`. Together they're about 16,500 characters of definitions (about 4,000 tokens, roughly 70 s of reading on this CPU). Each is sent in full only when the request is about it. Otherwise it's sent in a short form of about 300 characters that loads the full tool.
+
 ### Targets
 
 | Target | Here (4-core cloud CPU) | Your laptop |

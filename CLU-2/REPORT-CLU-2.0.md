@@ -340,6 +340,14 @@ Not measured end to end: this sandbox can't reach the web (the proxy refuses Duc
 
 The full test suite passes.
 
+### Round 10 (start-up and responsiveness)
+
+Measured, with nothing to change:
+- **First message to the app:** the bundled sidecar sends its first message 0.3–0.46 s after launch (5 runs).
+- **CPU during start-up:** a CPU profile of its first 8 s shows it busy for about 0.6 s and idle the rest. Of the busy time, about 165 ms is reading the 9 MB bundle and about 146 ms compiling it.
+- **Compile cache:** Node's compile cache was tried (`NODE_COMPILE_CACHE`) and made no measurable difference: 0.31–0.46 s without, 0.35–0.47 s with. It isn't used.
+- **Background start-up work:** the model's chat prompt (6 s after start), the voice model (15 s) and Hermes's spare process (8 s) all start in the background. None of them blocks the interface, and a request that arrives first takes priority over them.
+
 ### Targets
 
 | Target | Here (4-core cloud CPU) | Your laptop |

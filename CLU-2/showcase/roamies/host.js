@@ -277,6 +277,9 @@
   let deferred = null;
   const PASS = new Set(['draw', 'ink_clear', 'ink_stale', 'start', 'error', 'tool_target', 'tool_image', 'list_items']);
   function onAgent(e) {
+    // CLU 2 latency round 12: while a request is under way the model has the computer's cores; CLU's head draws at half
+    // the frame rate then (clu-avatar.js).
+    if (Roamie.cluHead) Roamie.cluHead.busy = e.type !== 'done' && e.type !== 'error';
     if (e.type === 'start' || e.type === 'error') flushDeferred();
     // Notch mode: the words and the end of the turn go to the capsule, never held behind a drawing.
     if (capR() && (e.type === 'text' || e.type === 'done') && !deferred) { agentEvent(e); return; }

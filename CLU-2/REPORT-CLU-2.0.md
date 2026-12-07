@@ -368,6 +368,22 @@ Already in place:
 
 Rendering is unchanged (checked visually), and the looks test and UI check pass.
 
+### Round 12 (concurrency)
+
+The model's writing speed on this CPU (Qwen3-4B, 120 tokens, 2 runs each) with other work running alongside:
+
+| Running alongside | Before | After |
+| --- | --- | --- |
+| Nothing | 4.5–4.9 tokens/s | 4.5–4.9 tokens/s |
+| The voice engine making speech nonstop | 1.9 tokens/s | **3.2 tokens/s** |
+| The avatar (software WebGL) | 3.35–3.39 tokens/s | 3.54–3.60 tokens/s while a request runs |
+
+- **The voice engine now uses half the cores.** ONNX Runtime took every core, and speech is made while the model is still writing the rest of the reply, which slowed the model by about 60%.
+  - With 2 of 4 cores: a 36-character first clause takes 480–586 ms (unchanged), and a 91-character sentence 0.94–1.08 s instead of 0.66–0.69 s. That's still more than 5 times faster than it plays (6.25 s), so playback never waits.
+  - The model writes about 70% faster meanwhile.
+- **The avatar draws at half the frame rate while a request runs** (30 fps, reusing its last frame in between). Formation, break-up and idle stay at 60 fps. The gain here is about 6%, because the rest of the page's drawing costs CPU too. On the laptop the avatar renders on the GPU, so this matters mainly if Ollama uses the same iGPU.
+- Already in place: the chat comes first for the model, housekeeping waits for a quiet spell, background agents give way, and only one model is kept loaded.
+
 ### Targets
 
 | Target | Here (4-core cloud CPU) | Your laptop |

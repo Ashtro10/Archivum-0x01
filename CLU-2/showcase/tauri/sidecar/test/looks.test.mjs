@@ -80,7 +80,10 @@ for (const [, id, label] of looks) assert.ok(guide.includes(`['${id}', '${label}
   assert.match(head, /const int ZERO\[7\] = int\[7\]\([^)]*\), ONE\[7\] = int\[7\]\(/, 'the digits 0 and 1');
   assert.match(head, /info\[i \* 4\] = 4;/, 'a layer of bits on the face'); assert.match(head, /size = max\(size, 7\.0/, 'legible in flight and around the head');
   assert.ok(Buffer.from(H.data, 'base64').filter((_, i) => i % H.stride === 6).some((v) => v === 2), 'panel lines inside the plates');
-  assert.match(head, /uRF\[22\], uRT\[22\]/, 'a move per region and side'); assert.match(head, /leaveSecs: LEAVE_SECS/);
+  assert.match(head, /uRF\[22\], uRT\[22\]/, 'a move per region and side');
+  // Rounds 11-12: one renderer per page; half the frame rate while a request is under way (host.js sets busy).
+  assert.match(head, /let shared = null;/); assert.match(head, /R\.cluHead\.busy && !still && form >= 1 && !leave/);
+  assert.match(src('../../../roamies/host.js'), /Roamie\.cluHead\.busy = e\.type !== 'done' && e\.type !== 'error'/); assert.match(head, /leaveSecs: LEAVE_SECS/);
   assert.match(kit, /presVariant = \(variant\) => \(drawn\(look\)\?\.overlay \? 'self'/, 'the kit leaves the head\'s entrance and exit to it');
   const states = [{}, { act: 'upset' }, { act: 'hype' }, { act: 'motivate' }, { act: 'remind' }, { act: 'wave' }, { happy: 1 }, { wide: 1 }, { sleepy: 1 }, { brow: 'raised' }, { brow: 'sad' },
     ...['happy', 'angry', 'furious', 'sad', 'scared', 'awe', 'surprised', 'excited', 'sarcastic', 'bored', 'worried', 'menacing', 'evil'].map((feel) => ({ feel }))];

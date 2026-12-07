@@ -143,3 +143,12 @@ else {
   } finally { await engine.unload(); }
 }
 console.log('supertonic tests: passed');
+
+// CLU 2 latency round 12: the voice engine uses half the cores (speech is made while the model writes the rest of
+// the reply; with every core it cut the model's writing speed by ~60% on a CPU).
+{
+  const { readFileSync } = await import('node:fs');
+  const w = readFileSync(new URL('../supertonic-worker.mjs', import.meta.url), 'utf8');
+  if (!/Math\.max\(1, Math\.floor\(os\.availableParallelism\(\) \/ 2\)\)/.test(w) || !/intraOpNumThreads: threads, interOpNumThreads: 1/.test(w)) throw new Error('the voice engine should use half the cores');
+  console.log('supertonic thread limit tests: passed');
+}

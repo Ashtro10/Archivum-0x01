@@ -2,6 +2,7 @@
 // made one at a time in the order they come; a cancelled tag drops its queued sentences and stops the one in progress
 // at its next step. ONNX Runtime runs on CPU (all of its usual threads); nothing here uses the network.
 import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { parentPort, workerData } from 'node:worker_threads';
 import { SupertonicEngine, toPcm16, voiceStyle } from './supertonic/engine.mjs';
@@ -19,7 +20,11 @@ async function load(d) {
   if (engine) return { cached: true };
   ort ??= await import('onnxruntime-node');
   const t = Date.now();
-  engine = await SupertonicEngine.load(ort, files(), { sessionOptions: { executionProviders: ['cpu'], graphOptimizationLevel: 'all' } });
+  // CLU 2 latency round 12: half the cores (at least one, as set by SUPERTONIC_THREADS for tests). ONNX Runtime takes all
+  // of them by default, and speech is made while the model is still writing the rest of the reply: on a CPU that cut
+  // the model's writing speed by ~60%. Speech is still made several times faster than it plays.
+  const threads = Number(process.env.SUPERTONIC_THREADS) || Math.max(1, Math.floor(os.availableParallelism() / 2));
+  engine = await SupertonicEngine.load(ort, files(), { sessionOptions: { executionProviders: ['cpu'], graphOptimizationLevel: 'all', intraOpNumThreads: threads, interOpNumThreads: 1 } });
   return { ms: Date.now() - t, rate: engine.sampleRate };
 }
 async function style(id) {

@@ -508,6 +508,7 @@
   R.cluHead = {
     overlay: true,
     leaveSecs: LEAVE_SECS,
+    busy: false, // a request is under way (host.js): rendered at half the frame rate
     body() {}, cursor() {}, // nothing in the LED grid: drawn over it (draw)
     /** The expressions it knows (the chart, and the grin: 'menace'). */
     EXPRESSIONS: Object.keys(EXPR),
@@ -548,6 +549,13 @@
       const dpr = env.dpr || window.devicePixelRatio || 1;
       const full = Math.max(16, Math.round(rad * 3.1 * dpr)), size = h.quality === 0 ? Math.max(16, Math.round(full * 0.7)) : full;
       const sz = full / dpr, dx = x - sz / 2, dy = y - sz * 0.52;
+      // CLU 2 latency round 12: while a request is under way (busy, set by host.js), the head is rendered 30 times a
+      // second instead of 60, and its last frame is drawn again in between: on a computer whose model runs on the CPU,
+      // rendering every frame slowed the model's writing by about a third. Forming and breaking apart stay smooth.
+      if (R.cluHead.busy && !still && form >= 1 && !leave && h.cache?.width === size && t0 - (h.rendered ?? 0) < 1000 / 31) {
+        ctx.drawImage(h.cache, 0, 0, size, size, dx, dy, sz, sz);
+        return;
+      }
       if (!h.gl) { if (leave < 1) { ctx.save(); ctx.globalAlpha = 1 - leave; ctx.drawImage(flat(h, full), dx, dy, sz, sz); ctx.restore(); } return; }
       const { gl, prog, vao, u, n } = h.gl;
       if (h.canvas.width < size) { h.canvas.width = h.canvas.height = size; } // shared: only grows (resizing every frame for two sizes would cost more)
@@ -571,6 +579,12 @@
       gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.uniform1f(u.uGlowPass, 0); gl.drawArrays(gl.POINTS, 0, n);
       if (h.quality >= 2) { gl.disable(gl.DEPTH_TEST); gl.depthMask(false); gl.blendFunc(gl.ONE, gl.ONE); gl.uniform1f(u.uGlowPass, 1); gl.drawArrays(gl.POINTS, 0, n); }
       ctx.drawImage(h.canvas, 0, h.canvas.height - size, size, size, dx, dy, sz, sz); // the viewport is the bottom-left square
+      if (R.cluHead.busy) { // kept for the frames in between (the shared WebGL canvas is drawn over by other heads)
+        h.cache ??= document.createElement('canvas');
+        if (h.cache.width !== size) h.cache.width = h.cache.height = size;
+        const c2 = h.cache.getContext('2d'); c2.clearRect(0, 0, size, size); c2.drawImage(h.canvas, 0, h.canvas.height - size, size, size, 0, 0, size, size);
+      }
+      h.rendered = t0;
       h.drawMs += (performance.now() - t0 - h.drawMs) * 0.1;
     },
     /** What it's showing now, for tests: { expression, rebuilt (0-1), grin (0-1), forming (0-1), leaving (0-1), webgl }. */

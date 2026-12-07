@@ -184,6 +184,9 @@ ${order.map(([n, p, l]) => `<tr>${cell(n)}${cell(p)}${cell(l)}</tr>`).join('\n')
   const side = readFileSync(new URL('../sidekick.mjs', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
   assert.match(side, /const plan = !agentish && !intro && !news && !image && !handoff && turnWords && !companionOn\(\) \? checkPlan\(turnWords, lastLookup\) : null;/);
   assert.match(side, /const factNote = plan \? await researchFirst\(plan, research, controller\.signal, turn\) : '';/);
+  // Round 9: a correction's claim is searched at the same time as the question, not after it.
+  assert.ok(side.indexOf('const alsoP = plan.also ? search.execute({ query: plan.also') > 0 && side.indexOf('const alsoP = plan.also') < side.indexOf("result = textOf(await search.execute({ query: plan.query"), 'both searches start together');
+  assert.match(side, /const more = await alsoP;/);
   assert.match(side, /question: research\.plan\?\.question \?\? text, calls: research\.calls/);
   assert.match(side, /research\.holding = true; research\.plan = plan;/, 'a lookup\'s answer is held until checked');
   assert.match(side, /let answer = research\.holding \? \(research\.lastTurn\.trim\(\) \|\| research\.turnText\.trim\(\) \|\| research\.held\.trim\(\)\)/, 'a held answer is the last turn\'s, not every turn\'s');

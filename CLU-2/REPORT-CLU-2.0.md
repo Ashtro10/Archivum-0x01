@@ -326,6 +326,20 @@ The only request left is Hermes's own version check on PyPI: 0.03–0.07 s, on a
 
 CLU's safety checks are unchanged. The bridge still sends every file operation through `safety.mjs`, writes still stay in the agent's folder, and Hermes's own memory, terminal, code and web tools are still off.
 
+### Round 9 (research)
+
+What's already in place:
+- The app's own search and its page reads run in parallel. On CI's live web, finding and reading sources took 0.9–3.2 s per question.
+- A "searching" indicator shows at once.
+- Sources are deduplicated by URL.
+- The answer is checked against the sources before it's shown.
+
+Fixed: when you correct a researched answer ("That's wrong. It's Jaghatai Khan."), the question and your claim were searched one after the other. They don't depend on each other, so they're now searched at the same time, which saves one search's time (about 1–3 s on the live web). Both are used and checked as before.
+
+Not measured end to end: this sandbox can't reach the web (the proxy refuses DuckDuckGo and Wikipedia). Ordinary and multi-source research timings on a real model need the laptop or CI.
+
+The full test suite passes.
+
 ### Targets
 
 | Target | Here (4-core cloud CPU) | Your laptop |

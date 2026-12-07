@@ -1551,6 +1551,9 @@ async function researchFirst(plan, research, signal, turn) {
   ui({ kind: 'agent', e: { type: 'tool', id, anim: anim('web_search', {}) } });
   if (activity.start(id, 'web_search', { query: plan.query })) panel();
   let result = '', failed = '';
+  // CLU 2 latency round 9: a correction's own claim is searched at the same time as the question (they don't depend
+  // on each other); both are used and checked as before.
+  const alsoP = plan.also ? search.execute({ query: plan.also, max_results: 4 }, { signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]), toolCallId: `${id}-b` }).then(textOf, () => '') : null;
   try {
     result = textOf(await search.execute({ query: plan.query, max_results: 6 }, { signal: AbortSignal.any([signal, AbortSignal.timeout(45_000)]), toolCallId: id }));
     if (!retrieved([{ name: 'web_search', result }]).text) failed = /^\s*No search results/i.test(result) ? 'no search engine returned results' : 'the search returned nothing usable';
@@ -1565,7 +1568,7 @@ async function researchFirst(plan, research, signal, turn) {
   else research.calls.push({ name: 'web_search', args: { query: plan.query }, result, isError: false, byApp: true });
   // A correction's own claim ("It's Jaghatai Khan") is looked up too.
   if (plan.also && !signal.aborted) {
-    const more = textOf(await search.execute({ query: plan.also, max_results: 4 }, { signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]), toolCallId: `${id}-b` }).catch(() => ''));
+    const more = await alsoP;
     if (retrieved([{ name: 'web_search', result: more }]).text) { research.calls.push({ name: 'web_search', args: { query: plan.also }, result: more, isError: false, byApp: true }); result = `${result}\n\n${more}`; if (failed) { failed = ''; delete research.unchecked; } }
   }
   logLine('fact_check', { turn, correction: plan.correction, also: plan.also ?? null, ms: Date.now() - t0, read: failed ? [] : retrieved(research.calls).read, failed: failed || null });

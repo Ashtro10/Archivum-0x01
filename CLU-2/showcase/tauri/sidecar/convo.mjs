@@ -95,6 +95,23 @@ export const asksRecall = (text) => /\b(what|which|when|where|who)\b[^.?!]{0,40}
  * recent ones the model already sees) and from earlier conversations. sessions: [{ id, at, messages }] newest first.
  * → [{ from: 'this conversation'|'<date>', role, text }] (at most `limit`), found by shared words, no model call.
  */
+// CLU 2 latency: a recalled turn is cut to the part that answers the question (the sentences sharing its words, and
+// the ones beside them) rather than its first 500 characters: on a CPU each 100 characters is about a second and a half
+// of the model reading, and the part that matters may not be at the start.
+export function focusClip(text, q, max = 320) {
+  if (text.length <= max) return text;
+  const parts = text.match(/[^.!?\n]+[.!?]*\s*/g) ?? [text];
+  const hit = parts.map((p) => words(p).filter((x) => q.has(x)).length);
+  let best = 0; for (let i = 1; i < parts.length; i++) if (hit[i] > hit[best]) best = i;
+  let a = best, b = best + 1, len = parts[best].length;
+  while (len < max && (a > 0 || b < parts.length)) {
+    const left = a > 0 ? parts[a - 1].length : Infinity, right = b < parts.length ? parts[b].length : Infinity;
+    if (Math.min(left, right) + len > max) break;
+    if (right <= left) { len += right; b++; } else { len += left; a--; }
+  }
+  const s = parts.slice(a, b).join('').trim();
+  return clip(`${a > 0 ? '…' : ''}${s}${b < parts.length ? ' …' : ''}`, max + 4);
+}
 export function recallFor(question, { current = [], sessions = [], skip = 0, limit = 4, strip = (s) => s } = {}) {
   const q = new Set(words(question));
   // "What did you tell me": your own turns first; "what did I say": theirs.
@@ -108,7 +125,7 @@ export function recallFor(question, { current = [], sessions = [], skip = 0, lim
       const w = words(text);
       const shared = q.size ? w.filter((x) => q.has(x)).length / Math.sqrt(q.size) : 0;
       const score = shared ? shared + (m.role === prefer ? 0.5 : 0) : 0;
-      out.push({ from, role: m.role, text: clip(text, 500), score });
+      out.push({ from, role: m.role, text: focusClip(text, q, 320), score });
     }
   };
   scan(current.slice(0, Math.max(0, current.length - skip)), 'this conversation');
@@ -136,7 +153,7 @@ Personality: ${style} Intelligent, curious and honest about uncertainty; you can
 ${voice
     ? 'You talk out loud: write one to three short sentences of plain spoken words, with no markdown, emoji, links or code.'
     : 'You talk through small speech bubbles: one to three sentences unless asked for more. Light markdown is fine; no headings or tables.'}
-Lead with the answer, then stop. A greeting or small talk gets one short sentence back (about ten words), like a person would say. Use what you know about ${user} lightly and never recite it. Never invent their details. Each message starts with its local date and time.
+Lead with the answer, then stop. A greeting or small talk gets one short sentence back (about ten words), like a person would say; so does a diary line or something they tell you to remember (acknowledge it warmly in one sentence, and only ask something if it matters). Use what you know about ${user} lightly and never recite it. Never invent their details. Each message starts with its local date and time.
 After their message the app may add what you know about them (an <about-them> block) and a line in brackets (sources it found, things said before); neither is typed by them. Use them, and say when they don't cover the question.
 In this mode you have no tools. If answering properly needs one (the screen, a file, an app, the web, a reminder, a drawing, an agent, a setting, or several steps of work), reply with exactly ${HANDOFF} and nothing else: the full assistant takes over at once. Don't use ${HANDOFF} for things you can answer from what you know or what's given here.${rules ? `\n${rules}` : ''}`;
 }

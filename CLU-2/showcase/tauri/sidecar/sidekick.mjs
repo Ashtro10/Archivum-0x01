@@ -72,6 +72,7 @@ import { leanTools } from './lean.mjs';
 import { checkEvidence, evidenceNote, insufficient, insufficientText, isResearchTool, plottedValues, redactedNote, retrieved, textOf, withoutUnsourcedRows } from './evidence.mjs';
 import { checkPlan, sourcesNote, uncheckedNote } from './factcheck.mjs';
 import { createSlots, gatedFetch } from './localslot.mjs';
+import { createToolSet } from './tooldefer.mjs';
 import { DEFAULT_GLM_ENDPOINT, DEFAULT_ONLINE_MODEL, GLM, GLM_CHOICES, WHY, createGlmHealth, decide, probeGlm, statusLabel } from './brainroute.mjs';
 import { createUsageLog } from './usage.mjs';
 import { z } from 'zod';
@@ -775,6 +776,12 @@ for (const t of tools) {
     return run.apply(this, args);
   };
 }
+// CLU 2 latency: the tools the full agent is offered, set per request (tooldefer.mjs: on a model on this computer,
+// draw's long definition only when a drawing is wanted; a short draw that loads it otherwise).
+const toolSet = createToolSet(tools, {
+  guard: (fn) => function guarded(...args) { if (companionOn()) { logLine('companion_tool_refused', { tool: 'draw', persona: persona() }); throw new Error(COMPANION_REFUSAL); } return fn.apply(this, args); },
+  log: (k, d) => logLine(k, d),
+});
 
 // The step trail: plan_steps names the parts; a part marked "now" ticks off when the other tool calls of that
 // turn succeed, or shows the first error (in plain words) when one fails. No extra round trips for progress.
@@ -1053,7 +1060,7 @@ function makeAgent(cc) {
     model: config.model,
     system: system(),
     priorMessages: prior,
-    tools: config.lite ? tools.filter((t) => LITE_TOOLS.has(t.name)) : tools,
+    tools: config.lite ? tools.filter((t) => LITE_TOOLS.has(t.name)) : toolSet.tools,
     maxTurns: config.lite ? LITE_TURNS : 24,
     transformContext: (msgs, o) => {
       const fitted = fitContext(msgs, { budgetTokens: requestBudget(), force: o?.force });
@@ -1775,7 +1782,7 @@ async function chatTurn(sent, words, { companion = null, image = false } = {}) {
     baseUrl: credsBaseUrl,
     ...(config.provider === 'local' ? { fetch: chatTransport } : {}),
   });
-  return { agent: chat, content, sent, base: hist.length, recall, handedOff: false, companion };
+  return { agent: chat, content, sent, base: hist.length, recall, handedOff: false, companion, primed: `${config.model}\n${chatSystemNow(companion)}` === primedKey };
 }
 /** The conversation agent's system prompt as it is now (CLU's, or the companion's): the same text every request, so
  *  the model can keep it read (primeChat). */
@@ -1790,10 +1797,21 @@ function chatSystemNow(companion = companionOn() ? persona() : null) {
 // prompt changes (another character, voice on or off). It's background work: the chat's own requests go first and
 // stop it. Not after a conversation reply: the model then holds the prompt and the conversation so far, which is better.
 let primedKey = '', priming = null, primeTimer = null;
-function slotIdle(kind) { if (kind !== 'foreground' || lastMode !== 'conversation') primedKey = ''; primeSoon(); }
+// After the full agent, the model holds the full agent's prompt (thousands of tokens: a minute or more to read again on
+// a CPU) and the chat's is a few hundred (a few seconds): a quick follow-up task keeps the first, so the chat's is read
+// again only after 45 s without them. After background work it's read again at once (the model's memory is lost anyway).
+const PRIME_AFTER_TASK_MS = 45_000;
+let lastTaskAt = 0;
+function slotIdle(kind) {
+  if (kind !== 'foreground' || lastMode !== 'conversation') primedKey = '';
+  if (kind === 'foreground' && lastMode === 'thinking') lastTaskAt = Date.now();
+  primeSoon();
+}
 function primeSoon(ms = 1200) { clearTimeout(primeTimer); primeTimer = setTimeout(() => primeChat().catch(() => {}), ms); }
 async function primeChat() {
   if (config.conversationMode === false || busy || priming || !onThisComputer() || process.env.CLU2_NO_PRIME === '1') return; // CLU2_NO_PRIME=1: tests only, to compare
+  const wait = lastTaskAt + PRIME_AFTER_TASK_MS - Date.now();
+  if (lastMode === 'thinking' && wait > 0) { primeSoon(wait + 50); return; } // the full agent's prompt is kept a while (above)
   const s = serverFor(servers(), config.model), rawId = parseLocalModelId(config.model ?? '')?.rawId;
   if (!s?.baseUrl || !rawId) return;
   const system = chatSystemNow(), key = `${config.model}\n${system}`;
@@ -1819,6 +1837,9 @@ async function primeChat() {
 }
 let lastMode = null; // the mode of the last request (conversation, thinking, companion)
 setTimeout(() => primeSoon(0), 6000); // once the app has started and found its model
+// CLU 2 latency: with spoken replies on, the voice model (15 s to load on a CPU) loads once the app is up and the chat
+// prompt is read, not when the first reply needs it (it was loaded on first use anyway, so it costs no extra memory).
+setTimeout(() => { try { if (VOICE_ON()) speech.prewarm(); } catch { /* the voice isn't set up */ } }, 15_000);
 /** A conversation request that wasn't handed off: its turn joins the saved conversation (what they said, as the full
  * agent would have had it, and the reply), and the full agent picks the conversation up from there next time. */
 function keepChatTurn(c) {
@@ -1866,7 +1887,10 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
   const voice = VOICE_ON() ? speech.start() : (speech.stop(), null);
   turnVoice = voice;
   if (voice && intro) guideVoices.add(voice.id);
-  const spoken = voice && new SpeechText((t) => voice.say(t)); // whole sentences: the voice makes one at a time
+  // CLU 2 latency: the first chunk ends at its first comma, semicolon, colon or dash (30+ characters in): the voice
+  // starts after the first clause instead of the whole first sentence (on a CPU the model writes ~30 characters a
+  // second). Never mid-phrase; the rest goes sentence by sentence, as before.
+  const spoken = voice && new SpeechText((t) => voice.say(t), { early: 'punct' });
   // This request's own record of what its model put on screen, and where (an answer cut off partway is marked).
   const attempt = { shown: '', reply: null };
   let stalled = false, gaveUp = null, deadlineHit = false, toolStopped = null, deadline = null, watch = null, learnAfter = false, rated = false, learn = null;
@@ -1907,7 +1931,9 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     // CLU 2: the brain changed for this request (GLM ↔ this computer): the app says so first.
     if (brainNote) { reply.push(`${brainNote}\n\n`); logLine('fallback_notice', { turn, model: config.model, brain: true, note: brainNote }); }
     if (covering) { reply.push(`${covering}\n\n`); logLine('fallback_notice', { turn, model: config.model, from: handoff.from, reason: handoff.reason }); }
-    const use = { t: Date.now(), model: config.model, calls: 0, tools: 0, in: 0, cacheRead: 0, cacheWrite: 0, out: 0 };
+    const use = { t: Date.now(), model: config.model, calls: 0, tools: 0, in: 0, cacheRead: 0, cacheWrite: 0, out: 0, toolMs: 0, mk: {}, chars: 0 };
+    const mark = (k) => { use.mk[k] ??= Date.now() - use.t; }; // CLU 2 latency: when each stage of the request ended (request_stages)
+    if (voice) logLine('speech_turn', { turn, speech: voice.id }); // its speech_first_audio is timed from the request's start
     // CLU 2's evidence rule (evidence.mjs): what this request's research tools retrieved, and what the reply claims.
     // Once a research tool has run, the answer is held back (not streamed) until it's checked against what was retrieved.
     const research = { calls: [], args: new Map(), values: [], said: '', holding: false, held: '', turnText: '', lastTurn: '', newTurn: false };
@@ -1915,6 +1941,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     learn = { ok: 0, bad: 0, saved: false }; // for the skill pass: tools that worked, ones that failed
     const soon = frontSoon; frontSoon = null;
     frontNow = await frontWithin(soon && Date.now() - soon.at < 8000 ? soon.p : whereNow());
+    mark('front');
     // The first spoken request of the day carries the morning briefing (brief.mjs).
     const brief = intro || companionOn() ? null : briefNote({ on: !!config.morningBrief, lastDay: config.briefDay, byVoice, todoist: !!config.briefTodoist, canRead: HANDS_OK, name: userName });
     if (brief) { config.briefDay = brief.day; saveConfig(); logLine('brief', { todoist: !!config.briefTodoist && HANDS_OK }); }
@@ -1929,6 +1956,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     const plan = !agentish && !intro && !news && !image && !handoff && turnWords && !companionOn() ? checkPlan(turnWords, lastLookup) : null; // companions don't search
     lastLookup = plan ? plan.query : '';
     const factNote = plan ? await researchFirst(plan, research, controller.signal, turn) : '';
+    if (plan) mark('research');
     const sent = `${brief ? `${asked}\n(${brief.note})` : asked}${factNote ? `\n${factNote}` : ''}`;
     // An area snap rides along as an image in the same message.
     const content = image ? [{ type: 'text', text: `${sent}\n(Attached: the area of the screen I ${note ? 'marked' : 'selected'}.${note ? ` ${note}` : ''})` }, image] : sent;
@@ -1938,9 +1966,11 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     // never hand off: they have no full agent to hand off to.
     const mode = companionOn() ? { mode: 'companion', why: persona() }
       : agentRoute === 'api' ? modeFor(turnWords, { image: !!image, agentish, system: !turnWords || !!news || !!intro, handoff: !!handoff, off: config.conversationMode === false, lookup: !!plan }) : { mode: 'thinking', why: 'claude-code' };
+    mark('classified');
     lastMode = mode.mode; // CLU 2: after the full agent, the model holds its prompt, not the conversation one (primeChat)
     if (mode.mode === 'conversation') convo = await chatTurn(sent, turnWords);
     else if (mode.mode === 'companion') convo = await chatTurn(sent, turnWords, { companion: persona(), image: !!image });
+    mark('context');
     lastReply = ''; lastFailed = false; lastInput = null;
     let fresh = false; // the reply that matters is the last turn's text (after any tool calls)
     let writing = null; // the beat timer while a tool call is being written
@@ -1970,8 +2000,12 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
       : convo
       ? handoffStream(convo.agent.prompt(convo.content), () => agent.prompt(content), () => { convo.handedOff = true, lastMode = 'thinking'; logLine('handoff', { turn, ms: Date.now() - use.t }); })
       : agent.prompt(content);
+    // CLU 2 latency: draw's full definition only when this request may draw (tooldefer.mjs), on a model on this computer.
+    if (!convo?.companion && agentRoute === 'api' && !config.lite) use.draw = toolSet.set({ words: turnWords ?? '', messages: session?.messages ?? [], local: onThisComputer() });
+    mark('sent');
     for await (const e of agentEvents(stream)) {
       watch.event(e);
+      if (e.type !== 'retry') mark('firstEvent');
       if (e.type === 'retry') {
         logLine('retry', { turn, reason: e.reason, attempt: e.attempt, ms: e.delayMs });
         // CLU 2: an answer cut off partway stays on screen, marked, and the retry's text doesn't run on after it.
@@ -1983,6 +2017,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
       }
       if (e.type === 'text_delta') {
         if (use.first == null && (e.text ?? '').trim()) use.first = Date.now() - use.t; // CLU 2: time to the model's first words
+        use.chars += (e.text ?? '').length;
         research.said += e.text ?? '';
         const t = echo.push(e.text);
         if (launched) continue;
@@ -2043,6 +2078,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
         { const n = toolNames.get(e.toolCallId); if (e.isError) learn.bad++; else if (n !== 'plan_steps' && n !== 'use_skill') learn.ok++; if (n === 'save_skill' && !e.isError) learn.saved = true; }
         activity.end(e.toolCallId, e.isError); panel();
         if (research.args.has(e.toolCallId)) research.calls.push({ name: toolNames.get(e.toolCallId), args: research.args.get(e.toolCallId), result: e.result, isError: e.isError });
+        use.toolMs += e.durationMs ?? 0;
         logLine(e.isError ? 'tool_error' : 'tool_done', { turn, id: e.toolCallId, ms: e.durationMs, result: String(e.result ?? '').replace(/\s+/g, ' ').slice(0, e.isError ? 1000 : 400) });
         if (e.isError && toolNames.get(e.toolCallId) !== 'plan_steps') trail.error(typeof e.result === 'string' ? e.result : '');
         if (process.env.ROAMIES_USAGE) console.error(`[tool_end] ${e.isError ? 'ERROR' : 'ok'} ${Date.now() - (toolT.get(e.toolCallId) ?? Date.now())}ms ${String(typeof e.result === 'string' ? e.result : JSON.stringify(e.result ?? '')).replace(/\s+/g, ' ').slice(0, 160)}`);
@@ -2106,6 +2142,14 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     if (config.provider === GLM && !stalled && !controller.signal.aborted) glmHealthOf().noteSuccess();
     // CLU 2: the request's timings in one line: first words, whole request, mode, model calls and prompt tokens.
     logLine('request_done', { turn, ms: Date.now() - use.t, first: use.first ?? null, mode: mode.mode, handoff: !!convo?.handedOff, calls: use.calls, tools: use.tools, in: use.in, cacheRead: use.cacheRead, cacheWrite: use.cacheWrite, out: use.out });
+    // CLU 2 latency: each stage of the request, in ms from its start (front: what's in front; research: the app's own
+    // fact search; classified: the mode chosen; context: memory and prompt built; sent: to the model; firstEvent: the model's first
+    // output of any kind; firstText: its first words), the time in tools, what was written and how fast, and whether
+    // the model already had the conversation prompt read (primed).
+    if (lastMode === 'thinking') lastTaskAt = Date.now(); // the full agent's prompt is what the model holds now (primeChat waits)
+    { const done = Date.now() - use.t, gen = use.mk.firstEvent != null ? done - use.mk.firstEvent - use.toolMs : null;
+      logLine('request_stages', { turn, mode: mode.mode, ...use.mk, firstText: use.first ?? null, done, toolMs: use.toolMs, outChars: use.chars, outTokens: use.out || null,
+        charsPerSec: gen > 0 ? Math.round((use.chars / gen) * 10000) / 10 : null, primed: convo ? !!convo.primed : null, handoff: !!convo?.handedOff, draw: use.draw ?? null, drawLoaded: toolSet.loaded }); }
   } catch (err) {
     lastFailed = true;
     hatchOff();

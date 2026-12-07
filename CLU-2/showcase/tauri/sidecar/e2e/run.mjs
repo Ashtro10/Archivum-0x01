@@ -221,6 +221,9 @@ function ask(name, question, onStart = () => {}) {
         // Ollama's own timings for each model call in this test: prompt reading, generation, prompt tokens reused.
         ollamaTimings: ollamaTimings(ollamaFrom),
         requestStats: logs.filter((l) => l.kind === 'request_done').map((l) => l.data),
+        // CLU 2 latency: each request's stages (request_stages) and, when it was spoken, its first audio (ms from the start).
+        stages: logs.filter((l) => l.kind === 'request_stages').map((l) => l.data),
+        firstAudioMs: (() => { const ids = new Set(logs.filter((l) => l.kind === 'speech_turn').map((l) => l.data.speech)); const a = logs.find((l) => l.kind === 'speech_first_audio' && ids.has(l.data.id)); return a ? a.data.ms : null; })(),
         fallbackNotices: logs.filter((l) => l.kind === 'fallback_notice').map((l) => l.data),
         // The app's evidence rule (evidence.mjs): what it found unsupported in a research reply.
         evidence: logs.filter((l) => l.kind === 'evidence').map((l) => l.data),

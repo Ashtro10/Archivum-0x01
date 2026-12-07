@@ -60,6 +60,9 @@ try {
         toolDefChars: mine.length ? Math.max(...mine.map((q) => JSON.stringify(q.tools ?? []).length)) : null,
         toolDefs: mine.length ? Math.max(...mine.map((q) => (q.tools ?? []).length)) : null,
         inTokens: t.requestStats.reduce((n, s) => n + (s.in ?? 0), 0) || null,
+        // The last request of the test (a test's own question; a handoff's second request is in the same one).
+        stages: t.stages?.at(-1) ?? null, firstAudioMs: t.firstAudioMs ?? null,
+        ollama: t.ollamaTimings?.length ? t.ollamaTimings : null,
       });
     }
     console.error(`run ${run}/${RUNS} done`);
@@ -67,14 +70,22 @@ try {
 } finally { mock?.kill(); }
 
 const pct = (xs, p) => { const v = xs.filter((x) => x != null).sort((a, b) => a - b); if (!v.length) return null; return v[Math.min(v.length - 1, Math.ceil((p / 100) * v.length) - 1)]; };
+// CLU 2 latency round 3: median, p95 (from any number of samples: with few it's close to the maximum, and n says how
+// many there were) and maximum, for the totals and for each stage of the request.
+const stat = (xs) => { const v = xs.filter((x) => x != null); return v.length ? { median: pct(v, 50), p95: pct(v, 95), max: Math.max(...v), n: v.length } : null; };
+const STAGES = ['front', 'research', 'classified', 'context', 'sent', 'firstEvent', 'firstText', 'done', 'toolMs', 'charsPerSec', 'outChars'];
 const summary = Object.entries(samples).map(([name, s]) => ({
   name, n: s.length,
-  firstTextMs: { median: pct(s.map((x) => x.firstTextMs), 50), p95: s.length >= 20 ? pct(s.map((x) => x.firstTextMs), 95) : null },
-  totalMs: { median: pct(s.map((x) => x.ms), 50), p95: s.length >= 20 ? pct(s.map((x) => x.ms), 95) : null },
+  firstTextMs: stat(s.map((x) => x.firstTextMs)),
+  totalMs: stat(s.map((x) => x.ms)),
+  firstAudioMs: stat(s.map((x) => x.firstAudioMs)),
+  stages: Object.fromEntries(STAGES.map((k) => [k, stat(s.map((x) => x.stages?.[k] ?? null))]).filter(([, v]) => v)),
+  mode: [...new Set(s.map((x) => x.stages?.mode).filter(Boolean))].join(','),
+  primed: s.filter((x) => x.stages?.primed).length,
   modelCalls: pct(s.map((x) => x.calls), 50), toolMs: pct(s.map((x) => x.toolMs), 50), tools: [...new Set(s.flatMap((x) => x.tools))],
   promptChars: pct(s.map((x) => x.promptChars), 50), toolDefChars: pct(s.map((x) => x.toolDefChars), 50), toolDefs: pct(s.map((x) => x.toolDefs), 50),
   approxPromptTokens: s[0].promptChars != null ? Math.round((pct(s.map((x) => x.promptChars), 50) + pct(s.map((x) => x.toolDefChars), 50)) / 4) : null,
   timedOut: s.filter((x) => x.timedOut).length,
 }));
 fs.writeFileSync(OUT, JSON.stringify({ when: new Date().toISOString(), model: env.E2E_PRIMARY, standIn: !!mock, runs: RUNS, host: { cpus: os.cpus().length, cpu: os.cpus()[0]?.model, memGB: Math.round(os.totalmem() / 1e9), platform: process.platform }, summary, samples }, null, 2));
-console.table(summary.map((x) => ({ test: x.name, n: x.n, firstMs: x.firstTextMs.median, totalMs: x.totalMs.median, calls: x.modelCalls, toolMs: x.toolMs, tools: x.tools.join(' '), '~tokens': x.approxPromptTokens, toolDefs: x.toolDefs })));
+console.table(summary.map((x) => ({ test: x.name, n: x.n, mode: x.mode, firstMs: x.firstTextMs?.median, firstP95: x.firstTextMs?.p95, totalMs: x.totalMs?.median, totalP95: x.totalMs?.p95, totalMax: x.totalMs?.max, calls: x.modelCalls, toolMs: x.toolMs, tools: x.tools.join(' '), '~tokens': x.approxPromptTokens, toolDefs: x.toolDefs })));

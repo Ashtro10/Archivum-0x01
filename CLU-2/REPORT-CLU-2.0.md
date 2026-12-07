@@ -155,6 +155,96 @@ Against the targets you gave, on this CPU:
 
 Your laptop isn't measured.
 
+### Round 3 (comprehensive latency pass)
+
+**How it was measured.** Every request now logs its stages (`request_stages`):
+- what's in front, the app's own fact search, classification, memory and prompt built, sent;
+- the model's first output, its first words, time in tools, characters written and writing speed;
+- whether the chat prompt was primed, and which `draw` definition was sent.
+
+A spoken reply logs its first audio. `e2e/latency.mjs` now gives median, p95 and maximum for each test and each stage.
+
+The setup was the same for the baseline and after the changes:
+- Model: real Qwen3-4B on llama.cpp, on this 4-core cloud CPU with no GPU.
+- Starts: a fresh app start for each run, the model's cache cleared first, 40 s after start-up before the first question.
+- Runs: LAT01–07 × 5, LAT08–11 × 2.
+- Code: each run used a frozen copy of the code.
+
+With 2–5 samples, p95 is close to the maximum.
+
+**The five largest bottlenecks found:**
+1. **Each full-agent request re-read its whole prompt.** It took about 60 s here: about 3,300 tokens on this server, about 11,300 on Ollama, where the 38 tool definitions are rendered. The app re-primed the chat prompt right after every task, evicting the task's prompt from the server's single cache.
+2. **Reply length on a CPU** (30–37 characters a second). The diary acknowledgement was about 224 characters, around 8 s.
+3. **`draw`'s definition was about 3,000 tokens**, a third of all tool definitions, and went out with every full-agent request.
+4. **A web search ran first** for file and code questions that read like lookups ("In calc.js … which line?").
+5. **The voice model loaded on first use** (14.9 s here). The first audio also waited for the whole first sentence (about 3 s of writing for 90 characters).
+
+**Changes** (nothing removed; all behind the existing paths):
+- **After a task, the task's prompt stays cached.** The chat prompt is re-primed only after 45 s without a task, so a follow-up task reuses the cache. Chat after a task pays the short chat prompt once (about 5 s here).
+- **`draw` deferred on a model on this computer.** Its full definition goes out only when the request, or one of the last turns, is about a drawing. Otherwise a short `draw` under the same name loads the full one when it's called, so capability is kept at the cost of one extra step. It's always the last tool, so the prompt before it stays cacheable. Cloud models are unchanged.
+- **No web search for file or code questions** (a file name like `calc.js`, or "function", "line", "code", "project").
+- **One-sentence acknowledgements** for diary lines and "remember this", as for greetings. Questions are answered fully.
+- **Recall keeps the part that answers:** the sentences sharing the question's words, up to 320 characters a turn, instead of the first 500.
+- **Voice:**
+  - The model loads in the background about 15 s after start-up when spoken replies are on. It used to load on first use; the memory cost is the same.
+  - The first spoken chunk ends at the first comma, semicolon, colon or spaced dash 30+ characters in. It's never cut mid-phrase, and the rest goes sentence by sentence.
+- **Instrumentation:**
+  - per-stage logging;
+  - median, p95 and maximum in the harness;
+  - `e2e/hwbench.mjs` for the laptop: Ollama CPU against GPU, load time, prompt-reading and writing speed, and how much of the model sits in GPU memory.
+
+**Before → after** (seconds; median / p95):
+
+| Test | First words before | First words after | Done before | Done after |
+| --- | --- | --- | --- | --- |
+| LAT01 greeting | 0.97 / 0.99 | 0.94 / 0.97 | 2.83 / 7.69 | 3.51 / 4.14 |
+| LAT03 follow-up | 1.01 / 1.07 | 1.10 / 1.15 | 4.82 / 6.17 | 4.94 / 6.62 |
+| LAT04 recall recent | 0.98 / 1.08 | 1.00 / 1.08 | 2.34 / 2.63 | **1.45 / 2.44** |
+| LAT05 recall older | 4.48 / 4.53 | 4.49 / 4.80 | 9.99 / 11.32 | 11.70 / 17.48 |
+| LAT06 diary | 0.57 / 0.63 | 0.59 / 0.65 | 7.68 / 9.06 | **3.15 / 3.79** |
+| LAT07 memory question | 0.50 / 0.50 | 0.45 / 0.47 | 7.93 / 9.46 | 7.73 / 8.82 |
+| LAT08 task after chat | 74.4 / 77.8 | 59.8 / 60.6 | 74.4 / 77.8 | 69.7 / 72.9 |
+| LAT09 next task | 60.8 / 61.5 | **0.97 / 1.01** | 92.7 / 95.5 | **47.7 / 50.3** |
+| LAT10 reasoning (next task) | 62.0 / 62.8 | **1.72 / 1.74** | 115.2 / 118.1 | 107.0 / 107.0 |
+| LAT11 multi-step file task (next task) | 61.7 / 61.9 | **1.48 / 1.50** | 75.2 / 80.1 | **20.4 / 23.0** |
+
+Notes:
+- **LAT02, LAT08 and LAT09 aren't research measurements here:** this sandbox's network refuses the web (DuckDuckGo and Wikipedia were refused by the proxy), so they measure a failed search.
+- **Research on the live web, from CI** (GitHub runner, `research` job): finding and reading sources took 0.9–3.2 s per question, with pages fetched in parallel. The model's reading and writing is the rest. Ordinary and multi-source research end to end weren't measured on a real model with real web here.
+- **The local model here makes no structured tool calls** (llama.cpp's function-calling format with Qwen), so LAT11 shows prompt and cache behaviour, not tool execution.
+
+**Other measurements:**
+
+| Area | Result | Where measured |
+| --- | --- | --- |
+| Voice (Supertonic 3 on this CPU) | Cold load 14.9 s. Warm synthesis 0.42–0.54 s for a 36-character clause, 0.66–0.69 s for 91 characters, 1.13–1.15 s for 181. The first audio now comes after the first clause (about 1.2 s of writing for 36 characters) instead of the whole first sentence (about 3 s for 90). | Here |
+| Hermes, whole handoff (round 2) | Agent start through CLU's agent manager to Hermes's first model request: 0.71–0.79 s warm. Whole run 1.11–1.16 s. | Stand-in model |
+| Start-up | Bundled sidecar's first message to the app: 282–315 ms (5 runs). The model and voice warm up afterwards in the background. | Here |
+| Avatar | 60 fps idle and 60 fps while the model generates on all 4 cores. Main-thread time per frame 10.4 → 13.6 ms, quality unchanged (software WebGL). | Here |
+
+**Targets, on this CPU:**
+
+| Target | Status |
+| --- | --- |
+| Initial response and simple chat, 1–3 s to first words | Met: 0.45–1.1 s |
+| Back-and-forth chat, 1–3 s complete | Met for short replies (LAT04 1.45 s) |
+| Diary acknowledgement, 1–3 s | First words met; total 3.15 s median, just over |
+| Memory acknowledgement, 1–3 s | Not met for "what do you remember about me" (a full answer, 7.7 s) |
+| Thoughtful 2–5 s, reflective 3–8 s | First words met within a conversation; totals depend on length at about 30 characters a second |
+| Complex reasoning, 5–15 s | Not met here: 107 s, almost all writing a ~1,300-character answer at 13 characters a second |
+| Research, 2–5 and 5–15 min | Not measurable here (no web); retrieval on CI is seconds |
+| Hermes start-up | Met |
+
+The remaining misses are the model's writing speed on this CPU. The laptop's speed isn't measured. Run `node e2e/hwbench.mjs` there (it needs Ollama), then `node e2e/latency.mjs --runs 5` with `E2E_PRIMARY` set to your model. Whether Ollama uses the Radeon 860M at all, and whether that's faster than the 8 Zen 5 cores, is unknown until then. The XDNA 2 NPU isn't used by Ollama, and nothing here claims it is.
+
+**Costs and regressions:**
+- A chat message right after a task, within 45 s, re-reads the chat prompt (about 5 s here, once).
+- A drawing the words didn't announce takes one extra short step.
+- The voice model's memory is taken at start-up instead of on first use, when voice is on.
+- **LAT05** (recalling an older conversation) didn't improve: first words 4.49 s either way. Its totals rose (9.99 → 11.70 s median) with longer replies (181 → 250 characters).
+- **LAT01** total moved 2.83 → 3.51 s median (replies 50 → 66 characters), with a better p95 (7.69 → 4.14 s). Within the noise of reply length.
+- The full test suite passes.
+
 ### Targets
 
 | Target | Here (4-core cloud CPU) | Your laptop |

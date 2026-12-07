@@ -150,7 +150,7 @@ export function speakable(text) {
 // else at a word once EARLY_WORDS are in with no sentence ended. Returns { end, from } (the chunk is line.slice(0, end)
 // and the text goes on from `from`), or null to take the normal sentence rules.
 const EARLY_MIN = 30, EARLY_WORDS = 60;
-function earlyCut(line, nl, all) {
+function earlyCut(line, nl, all, punctOnly = false) {
   let best = null;
   const take = (end, from) => { if (end >= EARLY_MIN && (!best || end < best.end)) best = { end, from }; };
   for (const m of line.matchAll(/[,;:](?=\s)/g)) take(m.index + 1, m.index + 1);
@@ -161,7 +161,7 @@ function earlyCut(line, nl, all) {
     if (end < line.length || nl >= 0 || all) { ended = true; take(end, end); } // at the end of a finished reply, its last sentence is complete
   }
   if (best) return best;
-  if (ended || line.length < EARLY_WORDS) return null;
+  if (punctOnly || ended || line.length < EARLY_WORDS) return null; // punctOnly: never cut mid-phrase at a plain word
   const sp = line.lastIndexOf(' ', EARLY_WORDS);
   return sp > 0 ? { end: sp, from: sp } : null;
 }
@@ -172,13 +172,14 @@ function earlyCut(line, nl, all) {
  */
 export class SpeechText {
   constructor(emit, { early = false, cap = 0 } = {}) {
+    // early: true, or 'punct' (CLU 2, Supertonic: the first chunk ends only at a comma, semicolon, colon or spaced dash).
     this.emit = emit; // (sentence) => void, each one cleaned and non-empty
     this.buf = '';
     this.atLineStart = true;
     this.fence = false;
     this.skip = false; // inside a screen-only line
     this.tone = null; // a cue for the next sentence, from the body's emote, when it has none of its own
-    this.early = !!early;
+    this.early = early === 'punct' ? 'punct' : !!early;
     this.cap = Math.max(0, Number(cap) || 0);
     this.chunks = 0; // chunks emitted so far
     this.spoken = 0; // characters emitted so far
@@ -227,7 +228,7 @@ export class SpeechText {
       if (nl === 0) { this.buf = this.buf.slice(1); this.atLineStart = true; continue; } // blank line
       // Prose: a full line, or a sentence that has ended.
       const line = nl < 0 ? this.buf : this.buf.slice(0, nl);
-      const first = this.early && !this.chunks ? earlyCut(line, nl, all) : null;
+      const first = this.early && !this.chunks ? earlyCut(line, nl, all, this.early === 'punct') : null;
       let cut = -1, from = -1;
       if (first) { cut = first.end; from = first.from; }
       else {

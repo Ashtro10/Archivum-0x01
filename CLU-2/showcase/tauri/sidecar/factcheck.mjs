@@ -12,7 +12,7 @@ const POLITE = /^\s*(?:(?:hey|hi|ok(?:ay)?|so|and|also|please)[,\s]+)*(?:(?:can|
 const ASKS = /^\s*(?:who|whom|whose|which|what|when|where|name|list|how (?:many|old|tall|long|big|far))\b/i;
 // About them, this computer, or what's on screen: not a lookup of a fact in the world.
 const PERSONAL = /\b(?:i|me|my|mine|we|our|ours|us|you|your|yours)\b/i;
-const LOCAL = /\b(?:screen|window|file|files|folder|desktop|clipboard|selected|selection|tab|app|apps|this|these|here|reminders?|calendar|todo|email|inbox)\b/i;
+const LOCAL = /\b(?:screen|window|file|files|folder|desktop|clipboard|selected|selection|tab|app|apps|this|these|here|reminders?|calendar|todo|email|inbox|code|function|line|script|project|repo|repository)\b|\b[\w-]+\.(?:js|mjs|cjs|ts|tsx|jsx|py|rs|go|java|c|cpp|h|cs|rb|php|swift|kt|sh|ps1|md|txt|json|ya?ml|toml|ini|csv|html?|css|xml|sql|log|pdf|docx?|xlsx?|pptx?)\b/i; // CLU 2: a file name or code is about this computer: no web search first
 // A proper name somewhere after the first word ("the Space Wolves", "Mount Everest"), or a quoted title.
 const NAMED = /\p{Lu}[\p{Ll}'’]+|"[^"]{2,}"|“[^”]{2,}”/u;
 

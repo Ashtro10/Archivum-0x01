@@ -141,4 +141,14 @@ const ok = (m) => console.log(`  ok ${m}`);
   assert.equal(mf('What is the capital of Japan?', { lookup: true }).mode, 'conversation', 'a plain lookup stays quick');
   console.log('  ok a lookup about a file, the screen or an app goes to the full agent');
 }
+// Latency: a recalled turn keeps the part that answers the question, not just its start; short ones whole.
+{
+  const { focusClip, chatSystem: cs } = await import('../convo.mjs');
+  const long = 'We talked about many things at first. The weather was nice and we planned a walk for the weekend. ' + 'Then dinner and films came up for a long time. '.repeat(6) + 'Near the end you told me your favourite band is Daft Punk and their best album is Discovery. Then we said goodbye.';
+  const c = focusClip(long, new Set(['favourite', 'band']), 320);
+  assert.ok(c.length <= 330 && /Daft Punk/.test(c) && c.startsWith('…'), c);
+  assert.equal(focusClip('Short and whole.', new Set(['x']), 320), 'Short and whole.');
+  assert.match(cs({ name: 'CLU', body: 'b', style: 's', user: 'Ashtro', version: '1', voice: false }), /diary line or something they tell you to remember/);
+  console.log('  ok recalled turns keep the part that answers; greetings, diary lines and things to remember get one sentence');
+}
 console.log('convo (Conversation Mode) tests: passed');

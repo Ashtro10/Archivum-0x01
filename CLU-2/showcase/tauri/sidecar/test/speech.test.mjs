@@ -219,3 +219,17 @@ console.log('speech early and cap tests: passed');
   for (const f of Object.keys(FEELS)) assert.match(drawn, new RegExp(`\\n\\s+${f}: \\{`), `the face draws ${f}`);
   console.log('cue feeling tests: passed');
 }
+
+// CLU 2 latency: Supertonic's first chunk ends at the first comma, semicolon, colon or spaced dash 30+ characters in,
+// never at a plain word; the rest goes sentence by sentence.
+{
+  const { SpeechText: ST } = await import('../speech.mjs');
+  const run = (text) => { const o = []; const s = new ST((t) => o.push(t), { early: 'punct' }); for (const w of text.split(/(?<= )/)) s.push(w); s.flush(); return o; };
+  assert.deepEqual(run('Hello Ashtro, good to see you again, and well done on the voice work today. It took real persistence.'),
+    ['Hello Ashtro, good to see you again,', 'and well done on the voice work today.', 'It took real persistence.']);
+  assert.deepEqual(run('This is a long first sentence without any comma that keeps going for quite a while before it ends. Then more.'),
+    ['This is a long first sentence without any comma that keeps going for quite a while before it ends.', 'Then more.'], 'never cut at a plain word');
+  assert.deepEqual(run('Hi, there. Fine.'), ['Hi, there.', 'Fine.'], 'a short opening isn\'t cut');
+  console.log('speech first clause (Supertonic) tests: passed');
+}
+

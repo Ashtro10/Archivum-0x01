@@ -276,6 +276,15 @@ Not measured here:
   - On the real model (chat, then a task, 2 runs each): with 8 s of typing first, the first words came after 69.7 and 69.8 s; without, 80.1 and 80.1 s. That's about 10.4 s saved, bounded here by how long the typing takes against a full prompt read that's longer on this CPU.
 - **More tools deferred on a model on this computer:** `add_connection`, `schedule_job`, `pin_avatar`, `install_skill` and `save_skill`, as well as `draw`. Together they're about 16,500 characters of definitions (about 4,000 tokens, roughly 70 s of reading on this CPU). Each is sent in full only when the request is about it. Otherwise it's sent in a short form of about 300 characters that loads the full tool.
 
+### Round 6 (conversation and memory)
+
+- **Classifier accuracy.** Checked on 47 labelled everyday requests: talk, advice, diary, memory, recall and lookups on one side; files, screen, apps, reminders, web, drawings, agents, settings and connections on the other.
+  - It was 95.7% (45/47). "How should I prepare for a job interview?" went to the full agent because of the word "job". That trigger is now only for scheduled, recurring or background jobs.
+  - It's now 47/47, kept as `test/classify.test.mjs`.
+  - Plain arithmetic ("What is 17 times 23?") stays in conversation, as decided in round 1.
+- **Memory retrieval.** CLU's memory is a JSON file capped at 150 facts, picked by shared words (there's no SQLite or BM25 to tune). At the cap, `pickFacts` takes 0.2 ms a call, so it isn't a bottleneck.
+- **Background memory work.** The memory pass runs when a conversation ends, and lessons only after tool use. Both wait for 20 s without the chat and give way to it (round 2), so there's no memory-model call after every message.
+
 ### Targets
 
 | Target | Here (4-core cloud CPU) | Your laptop |

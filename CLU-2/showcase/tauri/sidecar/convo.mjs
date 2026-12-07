@@ -21,7 +21,7 @@ const NEEDS_AGENT = [
   /\b(draw|diagram|chart|graph|plot|map|timeline|table|quiz|photo|picture|image|sketch|visuali[sz]e)\b/i,
   /\b(search|google|look (it|this|that) up|browse|website|web ?page|url|link|online|internet|news|latest|current|today'?s|this week|price|weather|score)\b/i,
   /\b(research|compare|comparison|sources?|cite|citations?|investigate|report|analy[sz]e|benchmark)\b/i,
-  /\b(agent|send an?|background|job|skill|connect|connection|mcp|email|gmail|calendar|notion|slack|message (him|her|them)|send)\b/i,
+  /\b(agent|send an?|background|(scheduled|recurring|background|cron|daily|weekly) jobs?|jobs? (that|to) run|skill|connect|connection|mcp|email|gmail|calendar|notion|slack|message (him|her|them)|send)\b/i,
   /\b(plan (my|a|the|out)|step by step|calculate|compute|solve|prove|derive|convert)\b/i,
   /\b(forget|delete|remove|change|update|set|turn (on|off)|enable|disable|settings?)\b/i,
   /https?:\/\/|www\./,

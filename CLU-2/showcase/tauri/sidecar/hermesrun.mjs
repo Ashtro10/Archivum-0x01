@@ -40,6 +40,11 @@ export function hermesConfig({ model, baseUrl, keyEnv, bridge, node, root, home,
     // to a model with a terminal. Its agents here have no terminal, so the probe is off.
     'agent:',
     '  environment_probe: false',
+    // CLU 2 latency round 8: Hermes otherwise downloads and installs tirith (a scanner for terminal commands, from a
+    // GitHub release) on every run here, since each agent has its own Hermes home. These agents have no terminal, so
+    // there's nothing for it to scan: it's off, and nothing is downloaded or installed.
+    'security:',
+    '  tirith_enabled: false',
     'memory:',
     '  memory_enabled: false',
     '  user_profile_enabled: false',

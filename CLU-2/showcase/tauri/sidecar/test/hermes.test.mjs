@@ -140,6 +140,7 @@ const refused = async (p, re) => { await assert.rejects(p, re); };
   const bundle = fs.readFileSync(new URL('../bundle.sh', import.meta.url), 'utf8');
   assert.match(bundle, /for f in hermesrun hermesbridge/); assert.match(bundle, /cp hermeswarm\.py dist\/hermeswarm\.py/);
   assert.match(run, /environment_probe: false/);
+  assert.match(hermesConfig({ model: 'm', baseUrl: 'http://x/v1', keyEnv: null, bridge: 'b', node: 'n', root, home }), /security:\n {2}tirith_enabled: false/, 'no command scanner downloaded on every run');
   ok('a Hermes process kept ready: found, handed the job, replaced, closed; the runner falls back without one; bundled');
 }
 fs.rmSync(home, { recursive: true, force: true });

@@ -306,6 +306,26 @@ Time to first audio, from the measured parts (not timed end to end with voice on
 
 Total speech time is the reply's length at about 2–2.5 characters per 100 ms of audio, played while the rest is made, so it isn't held back by synthesis (real-time factor about 0.1–0.2 here). Pronunciation, voices and languages are unchanged.
 
+### Round 8 (Hermes)
+
+The whole warm handoff was traced on the stand-in, with the job handed to a process kept ready, 3 runs:
+
+| Part | Time |
+| --- | --- |
+| Loading the libraries ahead (before the job; not waited for) | 0.7–1.0 s |
+| Hermes's own modules once the job arrives | 0.03–0.04 s |
+| CLU's MCP file bridge, started and answering its handshake and tool list | 30–38 ms |
+| Job handed over → Hermes's first model request | 0.78–0.98 s |
+| Whole run | 1.4–1.8 s |
+
+The rest is Hermes's own start-up (configuration, its state database, plugin discovery).
+
+**Found and fixed:** on every agent run, Hermes downloaded and installed tirith, a scanner for terminal commands, from a GitHub release. It did this on a background thread, because each agent has its own Hermes home. These agents have no terminal, so there was nothing for it to scan. It's now off (`security: tirith_enabled: false`). Nothing is downloaded or installed, and the network and CPU it used no longer compete with the agent.
+
+The only request left is Hermes's own version check on PyPI: 0.03–0.07 s, on a background thread, and it's skipped while the shared result is under 6 hours old.
+
+CLU's safety checks are unchanged. The bridge still sends every file operation through `safety.mjs`, writes still stay in the agent's folder, and Hermes's own memory, terminal, code and web tools are still off.
+
 ### Targets
 
 | Target | Here (4-core cloud CPU) | Your laptop |

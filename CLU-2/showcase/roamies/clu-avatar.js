@@ -440,13 +440,22 @@
   }
 
   // ---------- one head per canvas it's drawn on (the desktop, the panel's tiles, the setup guide) ----------
+  // CLU 2 latency round 11: one WebGL renderer per page, shared by every canvas the head is drawn on (the overlay and the
+  // notch lens, the panel's header and tiles). Each new canvas used to make its own context, compile the shaders and
+  // upload the 25,000 particles again: a 0.3-0.4 s stall of the page per canvas. Each head keeps its own animation.
+  let shared = null; // { canvas, gl } (gl null without WebGL2)
+  const renderer = () => {
+    if (shared) return shared;
+    const canvas = document.createElement('canvas');
+    let gl = null;
+    try { gl = particles() ? makeGL(canvas) : null; } catch (e) { console.warn('clu-avatar: WebGL2 failed, drawing it still', e); gl = null; }
+    return (shared = { canvas, gl });
+  };
   const heads = new WeakMap();
   function headFor(ctx) {
     let h = heads.get(ctx);
     if (h) return h;
-    const canvas = document.createElement('canvas');
-    let gl = null;
-    try { gl = particles() ? makeGL(canvas) : null; } catch (e) { console.warn('clu-avatar: WebGL2 failed, drawing it still', e); gl = null; }
+    const { canvas, gl } = renderer();
     h = { canvas, gl, flat: null, born: -1, seen: -1, leaveAt: 0, pres: null, nextBlink: 0, blinkAt: -1, blinks: 0,
       cur: 'neutral', from: spec('neutral'), to: spec('neutral'), k: 1, mouth: 0, out: 0, fx: { tremble: 0, pitch: 0, glow: 1, flicker: 0 },
       quality: 2, slow: 0, fps: 0, drawMs: 0 };
@@ -541,7 +550,7 @@
       const sz = full / dpr, dx = x - sz / 2, dy = y - sz * 0.52;
       if (!h.gl) { if (leave < 1) { ctx.save(); ctx.globalAlpha = 1 - leave; ctx.drawImage(flat(h, full), dx, dy, sz, sz); ctx.restore(); } return; }
       const { gl, prog, vao, u, n } = h.gl;
-      if (h.canvas.width !== size) { h.canvas.width = h.canvas.height = size; }
+      if (h.canvas.width < size) { h.canvas.width = h.canvas.height = size; } // shared: only grows (resizing every frame for two sizes would cost more)
       gl.viewport(0, 0, size, size);
       gl.depthMask(true); gl.clearColor(0, 0, 0, 0); gl.clearDepth(1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
       gl.useProgram(prog); gl.bindVertexArray(vao);
@@ -561,7 +570,7 @@
       gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.depthMask(true);
       gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.uniform1f(u.uGlowPass, 0); gl.drawArrays(gl.POINTS, 0, n);
       if (h.quality >= 2) { gl.disable(gl.DEPTH_TEST); gl.depthMask(false); gl.blendFunc(gl.ONE, gl.ONE); gl.uniform1f(u.uGlowPass, 1); gl.drawArrays(gl.POINTS, 0, n); }
-      ctx.drawImage(h.canvas, dx, dy, sz, sz);
+      ctx.drawImage(h.canvas, 0, h.canvas.height - size, size, size, dx, dy, sz, sz); // the viewport is the bottom-left square
       h.drawMs += (performance.now() - t0 - h.drawMs) * 0.1;
     },
     /** What it's showing now, for tests: { expression, rebuilt (0-1), grin (0-1), forming (0-1), leaving (0-1), webgl }. */

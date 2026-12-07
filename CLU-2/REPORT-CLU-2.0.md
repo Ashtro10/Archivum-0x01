@@ -348,6 +348,26 @@ Measured, with nothing to change:
 - **Compile cache:** Node's compile cache was tried (`NODE_COMPILE_CACHE`) and made no measurable difference: 0.31–0.46 s without, 0.35–0.47 s with. It isn't used.
 - **Background start-up work:** the model's chat prompt (6 s after start), the voice model (15 s) and Hermes's spare process (8 s) all start in the background. None of them blocks the interface, and a request that arrives first takes priority over them.
 
+### Round 11 (avatar)
+
+First-frame cost per canvas, measured in headless Chromium with software WebGL (3 pages each):
+
+| | Before | After |
+| --- | --- | --- |
+| First canvas's first frame | 330–720 ms | 367–426 ms |
+| Each further canvas's first frame | 362–378 ms | **7.8–9.1 ms** |
+| Frames after the first | 8–14 ms | 7–8 ms |
+
+Each canvas the head was drawn on (the overlay and its notch lens, the panel's header and tiles) used to create its own WebGL context, compile the shaders and upload the 25,000 particles. That blocked the page for about 0.36 s per canvas. Now one renderer per page is shared, and each head keeps its own animation. The first canvas still pays the one-time set-up.
+
+Already in place:
+- per-frame data is only uniforms, with no buffers re-uploaded;
+- bloom only on what emits light;
+- quality drops automatically when frames slow down (the glow pass, then the resolution);
+- 60 fps while the model writes on all 4 cores (round 3).
+
+Rendering is unchanged (checked visually), and the looks test and UI check pass.
+
 ### Targets
 
 | Target | Here (4-core cloud CPU) | Your laptop |

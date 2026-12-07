@@ -624,10 +624,10 @@ const draftTests = {
         log: logLines(0).filter((l) => l.kind === 'draft' || l.kind === 'task_primed').map((l) => ({ kind: l.kind, ...l.data })) };
     } },
   // On a real model: a task after a chat message, typed for 8 s first (D3), or sent without a draft (D4). D0: the chat.
-  D0: { q: 'Hi CLU!' },
+  D0: { q: 'Hi CLU!', check: () => ({}) },
   D3: { keep: true, q: 'Read the file notes.txt in my home folder and summarise it in two lines.',
-    before: async () => { send({ type: 'draft', text: 'Read the file notes.txt in my home folder' }); await sleep(8000); } },
-  D4: { keep: true, q: 'Read the file todo.txt in my home folder and summarise it in two lines.' },
+    before: async () => { send({ type: 'draft', text: 'Read the file notes.txt in my home folder' }); await sleep(8000); }, check: () => ({}) },
+  D4: { keep: true, q: 'Read the file todo.txt in my home folder and summarise it in two lines.', check: () => ({}) },
   D2: { q: 'Hi CLU, how are you today?',
     before: async () => { draftFrom = allMock().length; send({ type: 'draft', text: 'Hi CLU, how are you' }); await sleep(3000); },
     check: () => ({ taskPrimed: allMock().slice(draftFrom).some((b) => b.max_tokens === 1 && (b.tools ?? []).length > 0) }) },

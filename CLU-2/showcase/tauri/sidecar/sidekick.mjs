@@ -1807,6 +1807,7 @@ let primedKey = '', priming = null, primeTimer = null;
 const PRIME_AFTER_TASK_MS = 45_000;
 let lastTaskAt = 0;
 function slotIdle(kind) {
+  if (kind === 'prime') return; // CLU 2: a prompt read ahead: the model holds what was primed (it used to start priming again, every 1.4 s)
   if (kind !== 'foreground' || lastMode !== 'conversation') primedKey = '';
   if (kind === 'foreground' && lastMode === 'thinking') lastTaskAt = Date.now();
   primeSoon();
@@ -1824,7 +1825,7 @@ async function primeChat() {
   let lease = null, ok = false, why = '';
   priming = (async () => {
     try {
-      lease = await slots.acquire('background', ctl.signal);
+      lease = await slots.acquire('prime', ctl.signal); // its own kind: reading a prompt ahead isn't work that leaves the model holding something else
       lease.onPreempt(() => ctl.abort(new Error('the chat came first')));
       let auth = {}; try { const c = await credsFor(); if (c?.accessToken) auth = { Authorization: `Bearer ${c.accessToken}` }; } catch { /* a local server without a key */ }
       const r = await plainTransport(`${s.baseUrl.replace(/\/$/, '')}/chat/completions`, {
@@ -1883,7 +1884,7 @@ async function primeTask(words) {
   let lease = null, ok = false, why = '';
   priming = (async () => {
     try {
-      lease = await slots.acquire('background', ctl.signal);
+      lease = await slots.acquire('prime', ctl.signal); // its own kind: reading a prompt ahead isn't work that leaves the model holding something else
       lease.onPreempt(() => ctl.abort(new Error('the chat came first')));
       const headers = Object.fromEntries(new Headers(cap.init.headers ?? {}).entries());
       const r = await plainTransport(cap.url, { method: 'POST', headers, body: JSON.stringify(j), signal: AbortSignal.any([ctl.signal, AbortSignal.timeout(300_000)]) });

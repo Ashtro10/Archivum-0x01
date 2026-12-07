@@ -638,6 +638,8 @@ const draftTests = {
   D3: { keep: true, q: 'Read the file notes.txt in my home folder and summarise it in two lines.',
     before: async () => { send({ type: 'draft', text: 'Read the file notes.txt in my home folder' }); await sleep(8000); }, check: () => ({}) },
   D4: { keep: true, q: 'Read the file todo.txt in my home folder and summarise it in two lines.', check: () => ({}) },
+  // The chat prompt is read ahead once, not again and again: over 12 quiet seconds after a reply, at most one prime.
+  D5: { q: 'Hi CLU!', check: async () => { const from = allMock().length; await sleep(12000); const primes = allMock().slice(from).filter((b) => b.max_tokens === 1).length; return { primesWhileQuiet: primes, readOnce: primes <= 1 }; } },
   D2: { q: 'Hi CLU, how are you today?',
     before: async () => { draftFrom = allMock().length; send({ type: 'draft', text: 'Hi CLU, how are you' }); await sleep(3000); },
     check: () => ({ taskPrimed: allMock().slice(draftFrom).some((b) => b.max_tokens === 1 && (b.tools ?? []).length > 0) }) },

@@ -47,6 +47,28 @@ export function createSpeaker({ engine, settings, ready, emit, log = () => {}, o
   let seq = 0, current = null;
   const beats = new Map(); // voice → Map(phrase → { pcm, rate })
 
+  // CLU 2 latency: once the model is loaded, the beats ("One sec.") are made in the voice picked, so the first beat plays
+  // at once instead of after ~0.4 s of synthesis. (A throwaway first line was measured and didn't make the first real
+  // sentence any faster, so there isn't one.) Background work: a reply starting cancels what's left (tag 'warm').
+  let warming = false;
+  async function warm() {
+    if (warming) return;
+    warming = true;
+    const s = settings(), t0 = now();
+    try {
+      if (!beats.has(s.voice)) beats.set(s.voice, new Map());
+      for (const phrase of beatPhrases) {
+        if (current) break;
+        if (beats.get(s.voice).has(phrase)) continue;
+        const r = await make(phrase, 'warm', s);
+        if (!r) break;
+        beats.get(s.voice).set(phrase, r);
+      }
+      log('voice_warm', { ms: now() - t0, beats: beats.get(s.voice).size });
+    } catch { /* cancelled, or the voice failed: a reply says so itself */ }
+    finally { warming = false; }
+  }
+
   function stopAll() {
     if (current) { current.abort(); current = null; }
     emit({ kind: 'speech', stop: true });
@@ -61,6 +83,7 @@ export function createSpeaker({ engine, settings, ready, emit, log = () => {}, o
   function start({ voice: forVoice = null } = {}) {
     if (!ready()) return null;
     stopAll();
+    engine.cancel('warm'); // the warm-up gives way to a reply
     const id = `s${++seq}`, t0 = now(), s = { ...settings(), ...(forVoice ? { voice: forVoice } : {}) };
     let chain = Promise.resolve(), done = false, ended = false, heard = false, failed = false, chars = 0, queued = 0, spoken = 0, feel = null;
     const finish = (whole) => {
@@ -130,7 +153,10 @@ export function createSpeaker({ engine, settings, ready, emit, log = () => {}, o
     start,
     stop: stopAll,
     /** Loads the model ahead of the first reply (while the user is still talking); quiet if it can't. */
-    prewarm() { if (ready() && !engine.loaded) engine.load().catch((e) => log('voice_load_error', { message: String(e?.message ?? e).slice(0, 300) })); },
+    prewarm() {
+      if (!ready() || engine.loaded) return;
+      engine.load().then(() => warm()).catch((e) => log('voice_load_error', { message: String(e?.message ?? e).slice(0, 300) }));
+    },
     /** One line in a given voice, for the voice picker: the same words for every voice, made here, never fetched. */
     preview(voice, text) {
       const v = start({ voice });

@@ -285,6 +285,27 @@ Not measured here:
 - **Memory retrieval.** CLU's memory is a JSON file capped at 150 facts, picked by shared words (there's no SQLite or BM25 to tune). At the cap, `pickFacts` takes 0.2 ms a call, so it isn't a bottleneck.
 - **Background memory work.** The memory pass runs when a conversation ends, and lessons only after tool use. Both wait for 20 s without the chat and give way to it (round 2), so there's no memory-model call after every message.
 
+### Round 7 (voice)
+
+What's already in place (rounds 3 and earlier):
+- Supertonic 3 speaks sentence by sentence, each made in a worker while the one before plays.
+- A reply stopping cancels its queued sentences.
+- The model loads in the background at start-up when voice is on.
+- The first chunk ends at the first clause.
+
+Measured here (Supertonic 3 on this CPU, voice M1, 5 steps):
+- **A throwaway warm-up line doesn't help.** I tested whether making a short line right after loading speeds up the first real sentence. Over 3 fresh loads each, the first sentence took 504–531 ms cold and 541–572 ms after a warm-up line, so there isn't one.
+- **The beats are made ahead.** The "One sec." phrases are now made after loading, in the voice picked, so the first beat plays at once rather than after about 0.4 s of synthesis. A reply starting cancels this background work.
+
+Time to first audio, from the measured parts (not timed end to end with voice on):
+
+| Version | First chunk | Breakdown | First audio |
+| --- | --- | --- | --- |
+| Before round 3 | Whole first sentence (~90 characters) | ~1 s to the first words + ~3 s of writing + 0.66–0.69 s of synthesis | about 4.7 s |
+| Now | First clause (~36 characters) | ~1 s + ~1.2 s + 0.42–0.54 s | about 2.7 s |
+
+Total speech time is the reply's length at about 2–2.5 characters per 100 ms of audio, played while the rest is made, so it isn't held back by synthesis (real-time factor about 0.1–0.2 here). Pronunciation, voices and languages are unchanged.
+
 ### Targets
 
 | Target | Here (4-core cloud CPU) | Your laptop |

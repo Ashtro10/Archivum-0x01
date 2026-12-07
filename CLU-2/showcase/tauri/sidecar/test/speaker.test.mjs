@@ -140,3 +140,24 @@ const seconds = (m) => Buffer.from(m.pcm, 'base64').length / 2 / m.rate;
   ok('beats made once per voice and kept');
 }
 console.log('speaker (Supertonic) tests: passed');
+
+// CLU 2 latency round 7: after the model loads ahead of time, the beats are made in the voice picked, so the first beat
+// plays at once; a reply starting cancels what's left of that warm-up.
+{
+  const engine = fakeEngine(), logs = [];
+  const sp = createSpeaker({ engine, settings: () => ({ voice: 'M1', lang: 'en', speed: 1, steps: 5 }), ready: () => true, emit: () => {}, log: (k, d) => logs.push([k, d]), beatPhrases: ['One sec.', 'On it.'] });
+  sp.prewarm(); await tick(); await tick();
+  assert.equal(engine.jobs[0].req.text, 'One sec.'); assert.equal(engine.jobs[0].req.tag, 'warm');
+  await engine.finish(); await engine.finish();
+  assert.deepEqual(engine.jobs.map((j) => j.req.text), ['One sec.', 'On it.'], 'each beat once');
+  assert.ok(logs.some(([k, d]) => k === 'voice_warm' && d.beats === 2));
+  // A beat now plays at once, from what was made.
+  const v = sp.start(); assert.equal(v.beat(), true); assert.equal(engine.jobs.length, 2, 'no synthesis for a cached beat');
+  // A reply starting during a warm-up cancels it.
+  const e2 = fakeEngine(), sp2 = createSpeaker({ engine: e2, settings: () => ({ voice: 'F1', lang: 'en', speed: 1, steps: 5 }), ready: () => true, emit: () => {}, beatPhrases: ['One sec.'] });
+  sp2.prewarm(); await tick(); await tick();
+  sp2.start(); assert.ok(e2.cancelled.has('warm'), 'the warm-up gives way');
+  ok('after loading: the beats made ahead; a reply cancels what\'s left');
+}
+console.log('speaker warm-up tests: passed');
+

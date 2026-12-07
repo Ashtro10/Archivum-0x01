@@ -107,7 +107,12 @@
     if (e.key === 'Enter' && !e.isComposing && !(lines && e.shiftKey)) { e.preventDefault(); finishAsk(text); }
     else if (e.key === 'Escape') { e.preventDefault(); finishAsk(null); }
   };
+  // CLU 2 latency: what's being typed in the ask bar (typed requests only: never a password or a yes/no), a moment
+  // after the typing pauses, so the app can have the model read the right prompt before Enter (sidekick.mjs onDraft).
+  let draftT = null;
+  const draft = (text) => { clearTimeout(draftT); draftT = setTimeout(() => { if (ask?.bar) send({ type: 'draft', text: String(text ?? '').slice(0, 600) }); }, 350); };
   const finishAsk = (text) => {
+    clearTimeout(draftT);
     if (!ask) return;
     const { id, h, label } = ask;
     const ask0 = ask;
@@ -129,7 +134,7 @@
       ask = { id: m.id, bar: true, h: { close: () => bar.close(), focus() {} }, choices: null, sel: -1, label: null };
       bar.open({
         placeholder: m.prompt || m.placeholder || '', value: m.value || '', label: field.getAttribute('aria-label'), cursor,
-        onKey: (e) => askKey(e, bar.value, true), onPress: focusField, onLeft: () => finishAsk(null),
+        onKey: (e) => { askKey(e, bar.value, true); setTimeout(() => draft(bar.value), 0); }, onPress: focusField, onLeft: () => finishAsk(null),
       });
       focusField();
       return;

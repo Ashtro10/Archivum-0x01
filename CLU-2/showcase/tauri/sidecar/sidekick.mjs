@@ -777,9 +777,10 @@ for (const t of tools) {
   };
 }
 // CLU 2 latency: the tools the full agent is offered, set per request (tooldefer.mjs: on a model on this computer,
-// draw's long definition only when a drawing is wanted; a short draw that loads it otherwise).
+// a few large tools used only when asked for (draw, connections, scheduling, pinning, skills) in full only when the
+// request is about them; a short version that loads the full one otherwise).
 const toolSet = createToolSet(tools, {
-  guard: (fn) => function guarded(...args) { if (companionOn()) { logLine('companion_tool_refused', { tool: 'draw', persona: persona() }); throw new Error(COMPANION_REFUSAL); } return fn.apply(this, args); },
+  guard: (fn) => function guarded(...args) { if (companionOn()) { logLine('companion_tool_refused', { tool: 'deferred', persona: persona() }); throw new Error(COMPANION_REFUSAL); } return fn.apply(this, args); },
   log: (k, d) => logLine(k, d),
 });
 
@@ -1836,6 +1837,61 @@ async function primeChat() {
   await priming;
 }
 let lastMode = null; // the mode of the last request (conversation, thinking, companion)
+// CLU 2 latency: what they're typing (the ask bar sends it as they go). A draft that reads like a task (files, the
+// screen, apps, tools: modeFor) has the model read the full agent's prompt while they finish typing, instead of after
+// Enter (a minute on a CPU). The request it's read for is built by the agent library itself (captureTaskBody), so it
+// is exactly what the real request starts with. A draft that reads like chat keeps the chat prompt ready.
+let draftTimer = null, taskPrimedKey = '';
+function onDraft(text) {
+  clearTimeout(draftTimer);
+  draftTimer = setTimeout(() => {
+    const t = String(text ?? '').trim();
+    if (busy || t.length < 8 || companionOn() || agentRoute === 'claude-code' || config.lite || !onThisComputer()) return;
+    const m = modeFor(t, { lookup: !!checkPlan(t, '') });
+    logLine('draft', { chars: t.length, mode: m.mode });
+    if (m.mode === 'thinking') primeTask(t).catch(() => {}); else primeSoon(0);
+  }, 250);
+}
+/** The full agent's first request as the library would send it for these words (not sent): { url, init } or null. */
+async function captureTaskBody(words) {
+  toolSet.set({ words, messages: session?.messages ?? [], local: true });
+  const ctl = new AbortController();
+  let got = null;
+  const a = new Agent({
+    model: config.model, provider: config.provider, system: system(), priorMessages: [], tools: toolSet.tools, maxTurns: 1,
+    thinking: thinkingFor(routed?.slot ?? 'default', config.provider, config.model), signal: ctl.signal,
+    resolveCredentials: async () => { const c = await credsFor(); return { apiKey: c.accessToken, ...(c.accountId !== undefined ? { accountId: c.accountId } : {}) }; },
+    baseUrl: credsBaseUrl,
+    fetch: async (url, init) => { got ??= { url: String(url), init }; ctl.abort(new Error('captured')); throw new Error('captured'); },
+  });
+  try { for await (const _ of a.prompt('.')) { /* nothing is sent */ } } catch { /* aborted once captured */ }
+  return got;
+}
+async function primeTask(words) {
+  if (busy || priming || process.env.CLU2_NO_PRIME === '1') return;
+  const cap = await captureTaskBody(words);
+  if (!cap?.init?.body || busy) return;
+  let j; try { j = JSON.parse(cap.init.body); } catch { return; }
+  if (!Array.isArray(j.messages) || j.messages[0]?.role !== 'system') return;
+  j.messages = [j.messages[0], { role: 'user', content: '.' }]; j.max_tokens = 1; j.stream = false; delete j.stream_options;
+  const key = `${config.model}\n${JSON.stringify(j.messages[0])}\n${JSON.stringify(j.tools ?? [])}`;
+  if (key === taskPrimedKey && lastMode === 'thinking') return;
+  const t0 = Date.now(), ctl = new AbortController();
+  let lease = null, ok = false, why = '';
+  priming = (async () => {
+    try {
+      lease = await slots.acquire('background', ctl.signal);
+      lease.onPreempt(() => ctl.abort(new Error('the chat came first')));
+      const headers = Object.fromEntries(new Headers(cap.init.headers ?? {}).entries());
+      const r = await plainTransport(cap.url, { method: 'POST', headers, body: JSON.stringify(j), signal: AbortSignal.any([ctl.signal, AbortSignal.timeout(300_000)]) });
+      await r.text().catch(() => '');
+      ok = r.ok; why = ok ? '' : `HTTP ${r.status}`;
+      if (ok) { taskPrimedKey = key; primedKey = ''; lastMode = 'thinking'; lastTaskAt = Date.now(); } // the model holds the task prompt now (primeChat waits)
+    } catch (e) { why = String(e?.message ?? e).slice(0, 80); }
+    finally { lease?.release(); logLine('task_primed', { ok, ms: Date.now() - t0, tools: (j.tools ?? []).length, ...(why ? { why } : {}) }); priming = null; }
+  })();
+  await priming;
+}
 setTimeout(() => primeSoon(0), 6000); // once the app has started and found its model
 // CLU 2 latency: with spoken replies on, the voice model (15 s to load on a CPU) loads once the app is up and the chat
 // prompt is read, not when the first reply needs it (it was loaded on first use anyway, so it costs no extra memory).
@@ -2149,7 +2205,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     if (lastMode === 'thinking') lastTaskAt = Date.now(); // the full agent's prompt is what the model holds now (primeChat waits)
     { const done = Date.now() - use.t, gen = use.mk.firstEvent != null ? done - use.mk.firstEvent - use.toolMs : null;
       logLine('request_stages', { turn, mode: mode.mode, ...use.mk, firstText: use.first ?? null, done, toolMs: use.toolMs, outChars: use.chars, outTokens: use.out || null,
-        charsPerSec: gen > 0 ? Math.round((use.chars / gen) * 10000) / 10 : null, primed: convo ? !!convo.primed : null, handoff: !!convo?.handedOff, draw: use.draw ?? null, drawLoaded: toolSet.loaded }); }
+        charsPerSec: gen > 0 ? Math.round((use.chars / gen) * 10000) / 10 : null, primed: convo ? !!convo.primed : null, handoff: !!convo?.handedOff, deferred: use.draw ?? null, loaded: toolSet.loaded }); }
   } catch (err) {
     lastFailed = true;
     hatchOff();
@@ -3479,6 +3535,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
   // CLU 2: a folder picked for the voice model (the panel's field): used if it can be made; the files are checked there.
   else if (m.type === 'panel_ttsdir' && typeof m.dir === 'string') setTtsDir(m.dir.slice(0, 1000));
   else if (m.type === 'answer') { pending.get(m.id)?.(m.text ?? null); pending.delete(m.id); }
+  else if (m.type === 'draft') onDraft(m.text); // CLU 2 latency: typing in the ask bar
   else if (m.type === 'ui_ready') {
     retired.then((notes) => { if (notes.length) { retired = Promise.resolve([]); say(`${notes.join(' ')} Do it on the Model page in ${PANEL}.`, 'concerned'); } });
     ui({ kind: 'sound', on: config.sound });

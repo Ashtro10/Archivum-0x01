@@ -605,7 +605,34 @@ const companionTests = {
     check: (r) => { const s = seen(r); return { modes: modeOf(r), hasMalvexTurns: s.msgs.some((m) => m.includes('USE_TOOL right now')), hasOwnTurn: s.msgs.some((m) => m.includes('ZEPHYR-7')), system: s.system }; } },
 };
 for (const t of Object.values(latencyTests)) t.check = (r) => ({ reply: r.reply.slice(0, 200), tools: r.tools.map((x) => x.name) });
-Object.assign(TESTS, fileTests, watchTests, slotTests, guardTests, glmTests, latencyTests, convoTests, companionTests);
+// CLU 2 latency round 4: typing a task in the ask bar has the model read the full agent's prompt before Enter. On the
+// stand-in (E2E_MOCK_LOG): a one-token request whose system message and tools are exactly those of the real request
+// that follows, sent before it.
+const allMock = () => { const f = process.env.E2E_MOCK_LOG; if (!f || !existsSync(f)) return []; return readFileSync(f, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)); };
+let draftFrom = 0;
+const draftTests = {
+  D1: { q: 'Find the file named calc.js in my project folder and tell me how big it is.',
+    before: async () => { draftFrom = allMock().length; send({ type: 'draft', text: 'Find the file named calc.js in my project' }); await sleep(4000); },
+    check: () => {
+      const reqs = allMock().slice(draftFrom);
+      const primeAt = reqs.findIndex((b) => b.max_tokens === 1 && (b.tools ?? []).length > 0);
+      const realAt = reqs.findIndex((b, i) => i > primeAt && JSON.stringify(b.messages).includes('tell me how big it is'));
+      const prime = reqs[primeAt], real = reqs[realAt];
+      return { primed: primeAt >= 0, primedBeforeRequest: primeAt >= 0 && realAt > primeAt,
+        sameSystem: !!prime && !!real && JSON.stringify(prime.messages[0]) === JSON.stringify(real.messages[0]),
+        sameTools: !!prime && !!real && JSON.stringify(prime.tools) === JSON.stringify(real.tools), tools: prime?.tools?.length ?? 0,
+        log: logLines(0).filter((l) => l.kind === 'draft' || l.kind === 'task_primed').map((l) => ({ kind: l.kind, ...l.data })) };
+    } },
+  // On a real model: a task after a chat message, typed for 8 s first (D3), or sent without a draft (D4). D0: the chat.
+  D0: { q: 'Hi CLU!' },
+  D3: { keep: true, q: 'Read the file notes.txt in my home folder and summarise it in two lines.',
+    before: async () => { send({ type: 'draft', text: 'Read the file notes.txt in my home folder' }); await sleep(8000); } },
+  D4: { keep: true, q: 'Read the file todo.txt in my home folder and summarise it in two lines.' },
+  D2: { q: 'Hi CLU, how are you today?',
+    before: async () => { draftFrom = allMock().length; send({ type: 'draft', text: 'Hi CLU, how are you' }); await sleep(3000); },
+    check: () => ({ taskPrimed: allMock().slice(draftFrom).some((b) => b.max_tokens === 1 && (b.tools ?? []).length > 0) }) },
+};
+Object.assign(TESTS, fileTests, watchTests, slotTests, guardTests, glmTests, latencyTests, convoTests, companionTests, draftTests);
 
 const results = { started: new Date().toISOString(), primary: PRIMARY, backup: BACKUP ?? null, tests: [] };
 const save = () => writeFileSync(OUT, JSON.stringify(results, null, 2));

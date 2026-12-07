@@ -384,6 +384,28 @@ The model's writing speed on this CPU (Qwen3-4B, 120 tokens, 2 runs each) with o
 - **The avatar draws at half the frame rate while a request runs** (30 fps, reusing its last frame in between). Formation, break-up and idle stay at 60 fps. The gain here is about 6%, because the rest of the page's drawing costs CPU too. On the laptop the avatar renders on the GPU, so this matters mainly if Ollama uses the same iGPU.
 - Already in place: the chat comes first for the model, housekeeping waits for a quiet spell, background agents give way, and only one model is kept loaded.
 
+### Round 13 (test coverage)
+
+The latency harness covers the remaining cases asked for, as LAT12–18 through the real app:
+
+| Case | What it covers |
+| --- | --- |
+| LAT12 | A thoughtful question |
+| LAT13 | Back-and-forth: a follow-up to LAT12 |
+| LAT14 | A long reflective answer |
+| LAT15 | A message right after a conversation ended, while its memory pass is pending (it must not get in the way) |
+| LAT16 | Switching to MALVEX |
+| LAT17 | Back to CLU |
+| LAT18 | Recall of an earlier conversation after the switch |
+
+They're checked on the stand-in for routing only (the times there aren't model performance). Each case went to the right mode: MALVEX to its own tool-free path, and the recall carried the earlier conversation (about 630 tokens).
+
+Already covered:
+- new conversation, cached follow-up, greeting, diary, memory question, reasoning, research and the multi-step file task (LAT01–11);
+- the Hermes background agent (rounds 2 and 8);
+- voice (rounds 3, 7 and 12);
+- typing a task (D1–D4, round 5).
+
 ### Targets
 
 | Target | Here (4-core cloud CPU) | Your laptop |

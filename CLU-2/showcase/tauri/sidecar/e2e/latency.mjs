@@ -21,7 +21,7 @@ import { fileURLToPath } from 'node:url';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const arg = (k, d) => { const i = process.argv.indexOf(`--${k}`); return i > 0 ? process.argv[i + 1] : d; };
 const RUNS = Number(arg('runs', 3)), OUT = arg('out', 'latency-results.json');
-const ALL = Array.from({ length: 11 }, (_, i) => `LAT${String(i + 1).padStart(2, '0')}`);
+const ALL = Array.from({ length: 18 }, (_, i) => `LAT${String(i + 1).padStart(2, '0')}`); // LAT12-18: round 13's cases
 const ONLY = (arg('only', '') || ALL.join(',')).split(',').filter(Boolean);
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'clu2-lat-'));
 

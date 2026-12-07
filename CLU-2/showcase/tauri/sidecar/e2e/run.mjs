@@ -581,6 +581,16 @@ const latencyTests = {
   LAT09: { q: 'Research and compare Ollama and LM Studio for running local models on Windows, with sources.' },
   LAT10: { q: 'A train leaves at 9:40 and travels 210 km at 84 km/h, then waits 25 minutes, then travels 96 km at 72 km/h. When does it arrive? Explain your reasoning.' },
   LAT11: { q: `In the folder \`${PROJECT}\` find calc.js, read it, and tell me which functions it defines.`, before: async () => makeProject() },
+  // CLU 2 latency round 13: the rest of the cases asked for. A thoughtful question and a follow-up to it (back and
+  // forth); a long reflective answer; a message right after a conversation ended (its memory pass is pending: it must
+  // not get in the way); switching to MALVEX and back; and recalling what was said in an earlier conversation.
+  LAT12: { q: 'What do you think about remote work?' },
+  LAT13: { keep: true, q: 'Why do you say that?' },
+  LAT14: { keep: true, q: 'Write a short reflective paragraph about what makes a good friend.' },
+  LAT15: { q: 'Hello again, CLU.' },
+  LAT16: { q: 'Hi MALVEX, how are you today?', before: async () => { send({ type: 'menu', id: 'look:malvex' }); await sleep(2500); } },
+  LAT17: { keep: true, q: 'Hi CLU, I am back.', before: async () => { send({ type: 'menu', id: 'look:clu' }); await sleep(2500); } },
+  LAT18: { keep: true, q: 'What did you tell me earlier about remote work?' },
 };
 // Conversation Mode (convo.mjs), on the stand-in model: which path answered (the sidecar logs it), the handoff, and that
 // a conversation turn is part of the conversation the full agent sees next (the stand-in says how many messages it got).

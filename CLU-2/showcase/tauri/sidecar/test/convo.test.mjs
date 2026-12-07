@@ -129,7 +129,9 @@ const ok = (m) => console.log(`  ok ${m}`);
   const a = await slots.acquire('foreground'); const b = slots.acquire('background'); a.release(); (await b).release();
   assert.deepEqual(idle, ['background'], 'told once nothing runs or waits, with the last kind');
   const side = (await import('node:fs')).readFileSync(new URL('../sidekick.mjs', import.meta.url), 'utf8');
-  assert.match(side, /fetch: chatTransport/); assert.match(side, /lease = await slots\.acquire\('background', ctl\.signal\)/, 'the read-ahead is background work: the chat stops it');
+  assert.match(side, /fetch: chatTransport/); assert.match(side, /lease = await slots\.acquire\('prime', ctl\.signal\)/, 'the read-ahead is its own kind of background work: the chat stops it');
+  assert.match(side, /if \(kind === 'prime'\) return;/, 'and reading a prompt ahead doesn\'t start another read-ahead (round 14: it looped every 1.4 s)');
+  { const s2 = createSlots(); const p = await s2.acquire('prime'); let pre = false; p.onPreempt(() => { pre = true; }); s2.acquire('foreground'); assert.ok(pre, 'the chat preempts a read-ahead'); }
   assert.match(side, /system: chatSystemNow\(companion\)/, 'the read-ahead and the request use the same prompt');
   console.log('  ok chat never thinks (falls back if refused); the prompt is read ahead as background work');
 }

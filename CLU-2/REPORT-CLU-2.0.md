@@ -406,6 +406,80 @@ Already covered:
 - voice (rounds 3, 7 and 12);
 - typing a task (D1–D4, round 5).
 
+### Round 14 (verification) and round 15 (acceptance)
+
+**A bug found by verification.** Since round 2, priming the chat prompt restarted itself about every 1.4 s. A prime's own release of the model counted as background work having used it, which scheduled another prime. Each one was cheap, but one landing between turns cut the conversation's cached tail, so a follow-up re-read its history.
+- Fixed in round 14: primes have their own slot kind.
+- Checked by `e2e` D5: at most one prime over 12 quiet seconds; there are now none.
+- The round-14 push failed CI on a test that still expected the old slot kind. That test is updated, and the full suite passes.
+
+**A/B under the same conditions.** The host had become about 30% slower than when the round-3 baseline ran (writing 4.5–4.9 against about 7 tokens/s), so old and new numbers from different times can't be compared. Instead, the round-3 code and the current code were run alternately, 3 times each, on the same real model (Qwen3-4B, llama.cpp, 4-core CPU). Each run was a fresh start with the model cache cleared first. Medians, in seconds:
+
+| Test | First words, round-3 code | First words, now | Done, round-3 code | Done, now |
+| --- | --- | --- | --- | --- |
+| LAT01 greeting | 1.09 | 1.10 | 3.40 | 4.58 (reply 39 → 65 characters) |
+| LAT03 follow-up | 1.93 | **1.17** | 5.36 | 4.32 |
+| LAT04 recall recent | 3.20 | **1.14** | 4.58 | **2.78** |
+| LAT05 recall older | 5.04 | 4.25 | 7.95 | 10.12 (reply 76 → 158 characters) |
+| LAT06 diary | 0.67 | 0.70 | 9.80 | **4.62** |
+| LAT07 memory question | 0.58 | 0.58 | 10.05 | 10.41 |
+
+**The full matrix on the current code**, at today's host speed. Medians (p95), in seconds:
+
+| Group | Tests: first words, done |
+| --- | --- |
+| Conversation | LAT01 1.21, 5.06 · LAT03 1.23, 5.39 · LAT04 2.00, 6.56 · LAT06 0.72, 4.77 · LAT07 0.65, 11.89 |
+| Thoughtful and reflective | LAT12 0.66, 7.06 · LAT13 back-and-forth 1.25, 9.29 · LAT14 reflective 1.48, 11.73 |
+| During pending housekeeping | LAT15 0.66, 3.69 |
+| Switching characters | LAT16 to MALVEX 5.96, 14.99 · LAT17 back to CLU 9.27, 11.77 · LAT18 recall after switching 8.94, 17.03 |
+| Tasks | LAT10 reasoning 74.8, 188.7 · LAT11 file task after another task 1.71, 34.8 |
+
+The tasks ran twice each. From round 3 (same day, before the host slowed down), the next task's first words went from 61.7 s to 1.5 s.
+
+**Acceptance: what improved** (this CPU, real model unless noted):
+
+| Area | Change |
+| --- | --- |
+| First words, new conversation | 92 s originally → about 1 s |
+| First words, a task after a task | about 61 s → 1.5–1.9 s |
+| First words, a task typed in the ask bar | about 10 s sooner for 8 s of typing |
+| Follow-ups and recall within a conversation | about 1.1–1.2 s to the first words |
+| Diary acknowledgement | roughly halved (9.8 → 4.6 s) |
+| Voice | first audio after the first clause; the model writes about 70% faster while CLU speaks |
+| Hermes handoff (stand-in) | about 3 s → 0.8 s; no binary downloaded on every run |
+| Avatar | further canvases' set-up 0.36 s → 9 ms |
+| Research | a correction's searches run in parallel |
+
+**What didn't improve:**
+- Reply writing speed on a CPU, which most totals depend on: 3.5–5 tokens a second here.
+- The first task after chatting (about 60–75 s here): it reads the full agent's prompt once.
+- Recalling an older conversation (4–5 s to the first words).
+- The first message after switching characters (6–9 s): the other character's prompt has to be read.
+- Complex reasoning totals: minutes, almost all writing.
+
+**Targets:**
+
+| Status | Targets |
+| --- | --- |
+| Met on this CPU | First words within 1–3 s for chat, follow-ups, diary, memory, thoughtful and reflective questions; back-and-forth within 3 s for short replies; Hermes start-up |
+| Not met on this CPU | Totals for longer replies (diary 4.6 s, memory 10–12 s, reflective 12 s); complex reasoning (minutes); the first task after chatting; character switches |
+| Not measurable here | Research (no web in this sandbox; retrieval on CI's live web is 0.9–3.2 s per question) |
+
+**Where the measurements came from:**
+- All real-model numbers are from this cloud CPU, not your laptop.
+- Hermes timings are from the stand-in model.
+- CI's live-web research timings come from GitHub's runners.
+- Nothing is measured on the Ryzen AI 7 350 or the Radeon 860M. GPU and NPU acceleration aren't claimed. Run `node e2e/hwbench.mjs` and `node e2e/latency.mjs --runs 5` there.
+
+**New costs:**
+- A chat message right after a task re-reads the chat prompt once (about 5 s here).
+- A deferred tool that wasn't announced takes one extra short step.
+- With voice on, the voice model is loaded at start-up rather than on first use.
+- Full sentences take about 1.5 times longer to synthesise (still more than 5 times faster than they play).
+- One drawing-cache canvas per head while a request runs.
+
+No regressions remain in the full test suite or the UI check.
+
 ### Targets
 
 | Target | Here (4-core cloud CPU) | Your laptop |

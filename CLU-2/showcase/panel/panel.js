@@ -1175,6 +1175,57 @@
     input.addEventListener('keydown', (e) => { if (e.key === 'Enter') save(); else if (e.key === 'Escape') { e.stopPropagation(); closeKey(); } });
     return el('div', { className: 'keyform', hidden: ui.key !== id, 'data-anim': `key-${id}` }, el('span', { className: 'px field' }, input), btn('Use', save, { k: `save:${id}` }));
   }
+  // CLU: the original CLU's personality settings (Settings > General & personality): how I talk, what I call you, your
+  // own instructions, and quiet hours. Each is a line in my instructions only once changed from its default.
+  function personalityPage() {
+    const p = state.personality;
+    if (!p) return [group('Personality', null, null, el('p', { className: 'empty', textContent: 'Loading…' }))];
+    const setp = (key, value) => send({ type: 'panel_persona', key, value });
+    ui.pDraft ??= { address: p.address, custom: p.custom };
+    const text = (key, label, hint, o = {}) => el('label', { className: 'memf' }, el('span', {}, label),
+      el('span', { className: 'px field' }, el(o.area ? 'textarea' : 'input', { id: `persona-${key}`, value: ui.pDraft[key] ?? '', maxLength: o.max, rows: o.area ? 5 : undefined, autocomplete: 'off', 'aria-label': label, placeholder: o.placeholder ?? '',
+        on: { input: (e) => { ui.pDraft[key] = e.target.value; enable('persona-save', changed('address') || changed('custom')); } } })), hint ? el('small', { className: 'why wrap', textContent: hint }) : null);
+    const changed = (k) => (ui.pDraft[k] ?? '') !== (p[k] ?? '');
+    const enable = (k, on) => { const b = document.querySelector(`[data-k="${k}"]`); if (b) b.disabled = !on; };
+    const q = p.quiet;
+    return [
+      group('How I talk', p.character === 'clu' ? 'Each choice changes my instructions from the next message on.' : 'These shape how CLU talks. MALVEX and ISHA keep their own manner.', null,
+        ...p.settings.map((s) => el('div', { className: 'reveal' }, el('p', { className: 'sub', textContent: s.label }),
+          picks(s.label, s.choices, s.value, (v) => setp(s.key, v), `persona-${s.key}`)))),
+      group('You', null, null,
+        text('address', 'What I call you', 'Empty: your name.', { max: p.limits.address, placeholder: 'e.g. boss, or your first name' }),
+        text('custom', 'Your instructions', 'Added to my instructions as you write them.', { area: true, max: p.limits.custom }),
+        el('div', { className: 'links memacts' },
+          btn('Save', () => { setp('address', ui.pDraft.address ?? ''); setp('custom', ui.pDraft.custom ?? ''); ui.pDraft = null; note('Saved.'); }, { kind: 'primary', k: 'persona-save', disabled: !changed('address') && !changed('custom') }),
+          changed('address') || changed('custom') ? link('Undo', () => { ui.pDraft = null; render(); }, { k: 'persona-undo' }) : null)),
+      group('Quiet hours', q.now && q.on ? 'Quiet now.' : 'No messages of my own in this window.', null,
+        toggle('Quiet hours', `${q.start} to ${q.end}`, q.on, () => setp('quiet', { on: !q.on }), 'quiet-on'),
+        q.on ? el('div', { className: 'setting' }, el('span', {}, 'From', el('small', { textContent: 'Start and end, 24-hour' })),
+          el('span', { className: 'row-btns' },
+            el('span', { className: 'px field' }, el('input', { type: 'time', value: q.start, 'aria-label': 'Quiet hours start', 'data-k': 'quiet-start', on: { change: (e) => e.target.value && setp('quiet', { start: e.target.value }) } })),
+            el('span', { className: 'px field' }, el('input', { type: 'time', value: q.end, 'aria-label': 'Quiet hours end', 'data-k': 'quiet-end', on: { change: (e) => e.target.value && setp('quiet', { end: e.target.value }) } })))) : null,
+        q.on ? toggle('Mute my voice', 'In quiet hours I answer in text only.', q.muteSpeech, () => setp('quiet', { muteSpeech: !q.muteSpeech }), 'quiet-mute') : null),
+      group('Ending a live conversation', 'Besides “bye” and the like, saying one of these ends it.', null,
+        el('label', { className: 'memf' }, el('span', {}, 'End phrases'),
+          el('span', { className: 'px field' }, el('textarea', { id: 'persona-end', rows: 3, value: ui.endDraft ??= (p.endPhrases ?? []).join('\n'), 'aria-label': 'End phrases', on: { input: (e) => { ui.endDraft = e.target.value; enable('persona-end-save', ui.endDraft !== (p.endPhrases ?? []).join('\n')); } } })),
+          el('small', { className: 'why wrap', textContent: 'One per line, up to 10. Only the whole of what you say counts.' })),
+        el('div', { className: 'links memacts' }, btn('Save', () => { setp('endPhrases', ui.endDraft ?? ''); ui.endDraft = null; note('Saved.'); }, { kind: 'primary', k: 'persona-end-save', disabled: (ui.endDraft ?? '') === (p.endPhrases ?? []).join('\n') }))),
+    ];
+  }
+  // CLU: pronunciation fixes ("word=say it like this", the original's SpeechTextPreprocessor) and the metallic tone (its
+  // VoiceEffect), for spoken replies only.
+  function voiceExtras() {
+    const p = state.personality;
+    if (!p) return null;
+    ui.pron ??= p.pronunciations.join('\n');
+    const changed = ui.pron !== p.pronunciations.join('\n');
+    return el('div', { className: 'reveal', 'data-anim': 'tts-extras' },
+      slider('Metallic tone', 'tts-metallic', { min: 0, max: 1, step: 0.05, value: p.metallic, fmt: (n) => (n ? `${Math.round(n * 100)}%` : 'Off'), hint: 'A ringing, synthetic edge on my voice.' }, (n) => send({ type: 'panel_persona', key: 'metallic', value: n })),
+      el('label', { className: 'memf' }, el('span', {}, 'Pronunciation fixes'),
+        el('span', { className: 'px field' }, el('textarea', { id: 'tts-pron', rows: 4, value: ui.pron, 'aria-label': 'Pronunciation fixes', placeholder: 'Ashutosh=Aa-shu-tosh', on: { input: (e) => { ui.pron = e.target.value; const b = document.querySelector('[data-k="tts-pron-save"]'); if (b) b.disabled = ui.pron === p.pronunciations.join('\n'); } } })),
+        el('small', { className: 'why wrap', textContent: 'One per line: the word, =, then how to say it. Only what I say changes, not what you read.' })),
+      el('div', { className: 'links memacts' }, btn('Save', () => { send({ type: 'panel_persona', key: 'pronunciations', value: ui.pron }); ui.pron = null; note('Saved.'); }, { kind: 'primary', k: 'tts-pron-save', disabled: !changed })));
+  }
   function speakingPage() {
     const t = state.tts ?? { model: { state: 'checking' } }, m = t.model ?? { state: 'checking' };
     const ready = m.state === 'ready' && !m.installing;
@@ -1201,6 +1252,7 @@
             el('select', { 'aria-label': 'Language I speak in', 'data-k': 'tts-lang', on: { change: (e) => act(`tts:lang:${e.target.value}`) } },
               (t.langs ?? []).map((l) => el('option', { value: l.code, textContent: `${l.name} (${l.code})`, selected: l.code === t.lang }))))) : null,
         ready ? slider('Speed', 'tts-speed', { min: t.limits.speed.min, max: t.limits.speed.max, step: 0.05, value: t.speed, fmt: (n) => `${n.toFixed(2)}×` }, (n) => act(`tts:speed:${n}`)) : null,
+        ready ? voiceExtras() : null,
         ready ? slider('Quality', 'tts-steps', { min: t.limits.steps.min, max: t.limits.steps.max, step: 1, value: t.steps, fmt: (n) => `${n} steps`, hint: 'More steps sound cleaner and take longer.' }, (n) => act(`tts:steps:${n}`)) : null),
       group('Voice files', 'Where the model is kept, and its licence.', null,
         el('div', { className: 'setting' },
@@ -1461,7 +1513,7 @@
   }
 
   // ---------------------------------------------------------------- render
-  const PANES = { home, memory, archive: archivePage, abilities: abilitiesPage, model: modelPage, appearance: appearancePage, speaking: speakingPage, listening: listeningPage, shortcuts: shortcutsPage, general: generalPage, about: aboutPage, whatsnew: whatsNewPage };
+  const PANES = { home, memory, archive: archivePage, abilities: abilitiesPage, model: modelPage, personality: personalityPage, appearance: appearancePage, speaking: speakingPage, listening: listeningPage, shortcuts: shortcutsPage, general: generalPage, about: aboutPage, whatsnew: whatsNewPage };
   // Pages by tab name, in a Map so no name can reach an object's built-in methods.
   const PAGES = new Map(Object.entries(PANES));
   // focusKey: what to focus after (a data-k, or an element id); otherwise whatever had focus keeps it.
@@ -1731,6 +1783,13 @@
           { seq: 3, ts: at - 3e6, actor: 'agent:Scout', kind: 'tool.ok', subject: 'web_fetch', text: 'Read example.com' },
           { seq: 2, ts: at - 4e6, actor: 'clu', kind: 'tool.failed', subject: 'run_command', text: 'Ran a command' },
           { seq: 1, ts: at - 5e6, actor: 'clu', kind: 'tool.refused', subject: 'run_command', text: '' }] },
+      personality: { character: 'clu', address: '', custom: '', limits: { address: 40, custom: 2000, pronunciations: 50, pronunciation: 120 }, pronunciations: ['Ashutosh=Aa-shu-tosh'], metallic: 0,
+        quiet: { on: true, start: '22:30', end: '07:00', muteSpeech: false, now: false }, endPhrases: ['end of the line'],
+        settings: [['responseLength', 'Response length', 'balanced', [['brief', 'Brief'], ['balanced', 'Balanced'], ['detailed', 'Detailed']]], ['formality', 'Formality', 'neutral', [['casual', 'Casual'], ['neutral', 'Neutral'], ['formal', 'Formal']]],
+          ['humor', 'Humour', 'dry', [['none', 'None'], ['dry', 'Dry, occasional'], ['frequent', 'Frequent']]], ['sarcasm', 'Sarcasm', 'light', [['off', 'Off'], ['light', 'Light'], ['sharp', 'Sharp']]],
+          ['directness', 'Directness', 'direct', [['diplomatic', 'Diplomatic'], ['direct', 'Direct'], ['blunt', 'Blunt']]], ['explanation', 'Explanations', 'balanced', [['minimal', 'Conclusions only'], ['balanced', 'Brief reasoning'], ['thorough', 'Step-by-step reasoning']]],
+          ['proactivity', 'Unprompted observations', 'occasional', [['off', 'Never'], ['occasional', 'When clearly useful'], ['active', 'Freely']]], ['language', 'Reply language', 'en', [['en', 'English'], ['hi', 'Hindi'], ['hinglish', 'Hinglish']]]]
+          .map(([key, label, def, choices]) => ({ key, label, value: def, def, choices })) },
       skills: [{ slug: 'export-figma-frames', name: 'Export Figma frames', description: 'When they want frames out of Figma as PNGs at 2x.' },
         { slug: 'weekly-invoice', name: 'Weekly invoice', description: 'When making the Friday invoice in Numbers from the hours sheet.' }], learnSkills: true, recentActivity: true,
       connections: [{ name: 'linear', remote: true, where: 'https://mcp.linear.app/mcp', enabled: true, state: 'connected', toolCount: 23, error: null, trust: 'always' },
@@ -1840,6 +1899,9 @@
       if (id.startsWith('arch:docq:')) { const q = decodeURIComponent(id.slice(10)); s.archive.documents.q = q; s.archive.documents.hits = /warranty|years/i.test(q) ? [{ document: 'Warranty.pdf', id: 'doc2', text: 'The warranty covers two years from the date of purchase.', chunk: 0 }] : []; setTimeout(() => window.__panel({ kind: 'state', state: s }), 60); }
       if (id.startsWith('arch:deldoc:')) { s.archive.documents.list = s.archive.documents.list.filter((d) => d.id !== id.slice(12)); setTimeout(() => window.__panel({ kind: 'state', state: s }), 60); }
       // CLU: the diary, as the sidecar answers it.
+      if (args.msg?.type === 'panel_persona') { const { key, value } = args.msg, P = s.personality; const st = P.settings.find((x) => x.key === key);
+        if (st) st.value = value; else if (key === 'address' || key === 'custom') P[key] = String(value).trim(); else if (key === 'metallic') P.metallic = value; else if (key === 'pronunciations') P.pronunciations = String(value).split('\n').map((x) => x.trim()).filter((x) => /^[^=]+=.+$/.test(x)); else if (key === 'quiet') Object.assign(P.quiet, value); else if (key === 'endPhrases') P.endPhrases = String(value).split('\n').map((x) => x.trim()).filter(Boolean);
+        P.sent = (P.sent ?? 0) + 1; setTimeout(() => window.__panel({ kind: 'state', state: s }), 40); }
       if (args.msg?.type === 'panel_diary') { const e = args.msg.entry, D = s.diary; const o = e.id && D.all.find((x) => x.id === e.id); const row = { date: e.date, title: e.title || e.body.split(/\s+/).slice(0, 8).join(' '), body: e.body };
         if (o) Object.assign(o, row); else D.all.push({ ...row, id: `d${Date.now()}`, source: 'manual', memoryId: null, kept: false, createdAt: Date.now() });
         setTimeout(() => { window.__panel({ kind: 'note', text: 'Saved to your diary.' }); window.__panel({ kind: 'state', state: s }); }, 60); }

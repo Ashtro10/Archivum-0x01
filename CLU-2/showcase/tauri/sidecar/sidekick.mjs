@@ -33,6 +33,7 @@ import { ImportError, SUPPORTED as DOC_TYPES, createDocuments } from './document
 import { label as dateLabel } from './historicaldate.mjs';
 import { SOURCES as DIARY_SOURCES, createDiary, lastExchange, route as diaryRoute } from './diary.mjs';
 import { KIND_LABELS as NOTE_KINDS, createWorkingNotes, findNotes, hoursOf, notesBlock } from './working.mjs';
+import { PERSONA, LIMITS as PERSONA_LIMITS, QUIET_DEFAULT, cleanPronunciations, inQuiet, personaBlock, personaOf as styleOf, quietOf } from './persona.mjs';
 import { CATEGORIES, CERTAINTY, IMPORTANCE, KINDS, SELECTABLE, instructionsBlock, isInstruction, promptText, view as memoryView } from './memorymodel.mjs';
 import { feedbackOf, foldInput, rateTarget, foldPrompt, lessonInput, lessonPrompt, memoryInput, memoryPrompt, oneShot, parseBrain, parseLesson, parseSkill, shouldLearn, skillInput, skillPrompt, soundsWrong, transcript } from './brain.mjs';
 import { briefNote } from './brief.mjs';
@@ -50,7 +51,7 @@ import { describeMarks } from './marks.mjs';
 import { faviconFor } from './draw.mjs';
 import { QUESTIONS, openNote, answerTurn, wantsSkip, endsChat, splitTurn, plain, stripNote, tourBeats, goalFrom, showcaseBeats } from './intro.mjs';
 import { SpeechText, CueFilter, VOICE_CUES, LISTEN_SECS, listenWait, listensAfter } from './speech.mjs';
-import { LIVE_IDLE, LIVE_WAIT, liveLine, saysGoodbye, wantsLive } from './live.mjs';
+import { END_PHRASES, LIVE_IDLE, LIVE_WAIT, cleanEndPhrases, liveLine, saysGoodbye, wantsLive } from './live.mjs';
 import { createSpeaker } from './speaker.mjs';
 import { LITE_BUDGET, LITE_TOOLS, LITE_TURNS, liteSystem } from './lite.mjs';
 import { handoffNote } from './quote.mjs';
@@ -140,6 +141,9 @@ const DEFAULT_KEYS = process.platform === 'win32'
   ? { talk: ['control', 'option'], summon: 'Control+Shift+KeyS', snap: 'Control+Shift+KeyA', list: 'Control+Shift+KeyL' }
   : { talk: ['control', 'option'], summon: 'Control+Alt+KeyS', snap: 'Control+Alt+KeyA', list: 'Control+Alt+KeyL' };
 const DEFAULTS = {
+  // CLU: the original's personality settings, reply language, form of address and custom instructions (persona.mjs);
+  // pronunciation fixes and the metallic tone for spoken replies; quiet hours (no proactive messages; speech muted if chosen).
+  persona: {}, pronunciations: [], metallic: 0, quiet: { ...QUIET_DEFAULT }, endPhrases: [...END_PHRASES],
   hermes: false, hermesBin: '', // CLU 2: background agents run on Hermes Agent when on and installed (hermes.mjs)
   keepModelMinutes: 30, // CLU 2: how long Ollama keeps the chat model loaded after it was last used (0: Ollama's own 5 minutes)
   companionChats: true, // CLU 2: CLU talks with MALVEX or ISHA now and then while they're away (companions.mjs)
@@ -256,6 +260,13 @@ function toolsState() {
   });
   return { list, activity: toolRecord.list({ limit: 150 }), verify: toolVerify, recording: config.recentActivity !== false };
 }
+/** The Personality page: each setting with its choices, and the voice and quiet-hours ones. */
+function personaState() {
+  const p = styleOf(config.persona);
+  return { settings: Object.entries(PERSONA).map(([key, d]) => ({ key, label: d.label, value: p[key], def: d.def, choices: d.choices })),
+    address: p.address, custom: p.custom, limits: PERSONA_LIMITS, pronunciations: cleanPronunciations(config.pronunciations), metallic: metallicNow(),
+    quiet: { ...quietOf(config.quiet), now: inQuiet(config.quiet) }, endPhrases: endPhrases(), character: persona() };
+}
 /** For about_roamies: what CLU can do right now, from the tools it has and how they have gone (no content). */
 function capabilityReport() {
   const st = toolsState().list;
@@ -354,10 +365,14 @@ async function checkTtsModel(deep = false) {
 }
 const ttsReady = () => ttsModel.state === 'ready' && !ttsModel.installing;
 const voiceEngine = createVoiceEngine({ dir: ttsDir, log: (kind, data) => logLine(kind, data) });
-const ttsSettings = () => ({ voice: config.ttsVoice, lang: config.ttsLang, speed: config.ttsSpeed, steps: config.ttsSteps });
+const ttsSettings = () => ({ voice: config.ttsVoice, lang: config.ttsLang, speed: config.ttsSpeed, steps: config.ttsSteps, pronunciations: cleanPronunciations(config.pronunciations), metallic: metallicNow() });
+const endPhrases = () => { const p = cleanEndPhrases(config.endPhrases); return p.length ? p : [...END_PHRASES]; };
+const metallicNow = () => Math.min(1, Math.max(0, Math.round((Number(config.metallic) || 0) * 100) / 100));
+// CLU: quiet hours with "mute speech" on: replies are text only inside the window (the original's quiet.muteSpeech).
+const quietMuted = () => { const q = quietOf(config.quiet); return q.muteSpeech && inQuiet(q); };
 let voiceProblemAt = 0;
 const speech = createSpeaker({
-  engine: voiceEngine, settings: ttsSettings, ready: ttsReady,
+  engine: voiceEngine, settings: ttsSettings, ready: ttsReady, muted: () => quietMuted(),
   emit: (m) => ui(m),
   log: (kind, data) => logLine(kind, data),
   // Once a minute at most: the text is there either way.
@@ -1056,7 +1071,7 @@ const litePrompt = () => liteSystem({ name: lookName(), body: LOOK_BODY[persona(
 // CLU: the user's standing instructions (memories in the category "Instruction for CLU") end CLU's system prompt, in
 // every mode (the full agent, Lite and Conversation Mode). Only CLU's: MALVEX and ISHA never get CLU's memory. They
 // sit in the part that stays the same from request to request, so the prompt cache only changes when they do.
-const standing = () => (persona() === 'clu' ? instructionsBlock(userName, instructionFacts().map(promptText)) : '');
+const standing = () => (persona() === 'clu' ? instructionsBlock(userName, instructionFacts().map(promptText)) + personaBlock(config.persona, { userName }) : '');
 const system = () => (config.lite ? litePrompt() : stablePrompt()) + standing();
 const LIVE_OPEN = '<live-state>', LIVE_CLOSE = '</live-state>';
 const stripLive = (text) => (typeof text === 'string' && text.startsWith(LIVE_OPEN) ? text.slice(text.indexOf(LIVE_CLOSE) + LIVE_CLOSE.length).replace(/^\n+/, '') : text);
@@ -2692,6 +2707,7 @@ function setLook(l) {
   if (changed && VOICE_ON() && !busy) {
     speech.stop();
     const v = speech.start();
+    if (!v) return;
     if (onboarding) guideVoices.add(v.id);
     v.say(LOOK_GREETINGS[l]); v.end();
   }
@@ -3120,6 +3136,7 @@ function panelState() {
     // CLU: working notes (all that haven't expired, newest first) and their settings.
     diary: diaryState(),
     archive: archiveState(),
+    personality: personaState(),
     workingNotes: { on: config.workingNotes !== false, hours: hoursOf(config.workingHours), notes: working.list().map((n) => ({ ...n, kindLabel: NOTE_KINDS[n.kind] ?? n.kind })) },
     memoryOpen: memOpen && getFact(memOpen) ? { id: memOpen, revisions: factRevisions(memOpen).map((r) => ({ ...r, categoryLabel: memoryView(r).categoryLabel })) } : null,
     // CLU 2: MALVEX's and ISHA's own memory (their notes, what CLU told ISHA, their talks with CLU), and the character now.
@@ -3215,7 +3232,7 @@ function onVoice(m) {
     if (typeof m.ms === 'number') logLine('voice_final', { ms: m.ms, via: String(m.via ?? ''), chars: m.text.trim().length });
     live.heard = true; live.waiting = false;
     if (!live.on && wantsLive(m.text)) startLive('asked');
-    else if (live.on && saysGoodbye(m.text)) live.ending = true;
+    else if (live.on && saysGoodbye(m.text, endPhrases())) live.ending = true;
     onSpoken(m.text.trim(), m.area);
   }
   else if (m.type === 'voice_state' && m.state === 'idle' && snap?.waitingVoice) snap.waitingVoice = false;
@@ -3808,6 +3825,16 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     diary.save({ id: typeof e.id === 'string' ? e.id : undefined, date: typeof e.date === 'string' ? e.date : undefined, title: String(e.title ?? ''), body: String(e.body ?? '') })
       .then((r) => { if (r.error) panelNote(r.error, true); else { if (!e.id) diaryView.month = r.entry.date.slice(0, 7); logLine('diary', { saved: e.id ? 'edit' : 'new' }); panelNote('Saved to your diary.'); panel(); } })
       .catch((err) => { console.error('panel_diary', err); panelNote("That entry didn't save. Try again.", true); });
+  } else if (m.type === 'panel_persona') { // CLU: Personality page (persona.mjs): one setting at a time, checked here
+    const k = String(m.key ?? '');
+    if (PERSONA[k]) { if (PERSONA[k].choices.some(([v]) => v === m.value)) config.persona = { ...config.persona, [k]: m.value }; }
+    else if (k === 'address' || k === 'custom') config.persona = { ...config.persona, [k]: styleOf({ [k]: m.value })[k] };
+    else if (k === 'pronunciations') config.pronunciations = cleanPronunciations(String(m.value ?? '').split('\n'));
+    else if (k === 'endPhrases') { const p = cleanEndPhrases(String(m.value ?? '').split('\n')); config.endPhrases = p.length ? p : [...END_PHRASES]; }
+    else if (k === 'metallic') config.metallic = Math.min(1, Math.max(0, Number(m.value) || 0));
+    else if (k === 'quiet') config.quiet = quietOf({ ...config.quiet, ...(m.value && typeof m.value === 'object' ? m.value : {}) });
+    else return;
+    saveConfig(); logLine('persona_set', { key: k }); panel();
   } else if (m.type === 'panel_working') { // CLU: a working note added by hand (it belongs to no conversation)
     working.add(String(m.text ?? ''), { kind: typeof m.kind === 'string' ? m.kind : 'note' })
       .then((r) => { if (r.error) panelNote(r.error, true); else { logLine('working_note', { added: 1, byHand: true }); panel(); } })

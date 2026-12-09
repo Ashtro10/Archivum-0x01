@@ -22,7 +22,7 @@ assert.ok(LIVE_WAIT >= 3 && LIVE_WAIT <= 15, 'within what the voice helper allow
   const side = rd('../sidekick.mjs'), rust = rd('../../src-tauri/src/voice.rs'), host = rd('../../../roamies/host.js'), agent = rd('../../../roamies/agent.js');
   assert.match(side, /m\.mode === 'wake'\) startLive\('wake'\)/, 'the wake word starts it');
   assert.match(side, /!live\.on && wantsLive\(m\.text\)\) startLive\('asked'\)/, "so does \"let's talk\"");
-  assert.match(side, /live\.on && saysGoodbye\(m\.text\)\) live\.ending = true/, 'goodbye ends it after one last reply');
+  assert.match(side, /live\.on && saysGoodbye\(m\.text, endPhrases\(\)\)\) live\.ending = true/, 'goodbye ends it after one last reply');
   assert.match(side, /const liveNext = live\.on && !live\.ending && byVoice/, 'it listens again after each spoken reply');
   assert.match(side, /wait: live\.on \? LIVE_WAIT/, 'for the live wait');
   assert.match(side, /endLive\('esc'\)/, 'Esc ends it');

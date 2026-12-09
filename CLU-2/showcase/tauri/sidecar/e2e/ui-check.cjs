@@ -8,7 +8,7 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 const { chromium } = require('playwright');
 const ROOT = `file://${path.resolve(__dirname, '../../..')}`;
-const PAGES = ['home', 'memory', 'archive', 'abilities', 'model', 'appearance', 'speaking', 'listening', 'shortcuts', 'general', 'about', 'whatsnew'];
+const PAGES = ['home', 'memory', 'archive', 'abilities', 'model', 'personality', 'appearance', 'speaking', 'listening', 'shortcuts', 'general', 'about', 'whatsnew'];
 const OLD = /Fish Audio|Gemini TTS|VoiceStudio|Voice provider|Fish|S2\.1|Drama 3/i;
 const ok = (m) => console.log(`  ok ${m}`);
 
@@ -184,6 +184,26 @@ const ok = (m) => console.log(`  ok ${m}`);
     await m.click('[data-k="tools:verify"]'); await m.waitForTimeout(400);
     assert.match(await m.innerText('#ab-panel'), /All 6 records are intact\./);
     ok('tools: usage, last result, always-on, switch, Off filter; activity: switch recorded, who/kind filters, search, check');
+    // Personality (the original CLU's General & personality settings) and the voice extras on Speaking.
+    await m.click('#nav-personality'); await m.waitForTimeout(400);
+    
+    assert.equal(await m.getAttribute('[data-k="persona-humor:dry"]', 'aria-checked'), 'true', 'the original default');
+    await m.click('[data-k="persona-humor:none"]'); await m.waitForTimeout(300);
+    assert.equal(await m.getAttribute('[data-k="persona-humor:none"]', 'aria-checked'), 'true', 'picked');
+    assert.ok(await m.isDisabled('[data-k="persona-save"]'), 'nothing to save yet');
+    await m.fill('#persona-address', 'boss'); await m.fill('#persona-custom', 'Metric units only.');
+    await m.dispatchEvent('#persona-custom', 'input'); await m.waitForTimeout(100);
+    await m.click('[data-k="persona-save"]'); await m.waitForTimeout(400);
+    assert.equal(await m.inputValue('#persona-address'), 'boss', 'kept after saving');
+    assert.equal(await m.inputValue('#persona-custom'), 'Metric units only.');
+    await m.click('[data-k="quiet-mute"]'); await m.waitForTimeout(300);
+    assert.equal(await m.getAttribute('[data-k="quiet-mute"]', 'aria-checked'), 'true', 'mute in quiet hours');
+    await m.fill('[data-k="quiet-start"]', '23:00'); await m.dispatchEvent('[data-k="quiet-start"]', 'change'); await m.locator('[data-k="quiet-start"]').blur(); await m.waitForTimeout(400);
+    assert.match(await m.innerText('#pane-personality'), /23:00 to 07:00/);
+    await m.fill('#persona-end', 'over and out'); await m.dispatchEvent('#persona-end', 'input');
+    await m.click('[data-k="persona-end-save"]'); await m.waitForTimeout(300);
+    assert.equal(await m.inputValue('#persona-end'), 'over and out');
+    ok('personality: original defaults; a pick; address and instructions saved; quiet hours (mute, start); end phrases');
     await m.close();
   }
   // CLU's talks with ISHA and MALVEX (Memory → Companions): listed, searched, opened word for word with who and when.

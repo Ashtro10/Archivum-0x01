@@ -16,7 +16,16 @@ export const wantsLive = (text) => START.test(clean(text));
 // The whole of what they said is a goodbye: "bye", "ok thanks bye", "that's all for now", "stop talking", "we're done".
 // Not "bye" inside a sentence ("how do I say bye in French").
 const END = /^(?:(?:ok|okay|alright|right|thanks|thank you|cool|great|perfect|awesome|nice|that's it|yeah|yes|no|nope)\s+)*(?:bye|goodbye|good bye|bye bye|see you|see ya|see you later|talk later|talk to you later|later|that's all|that's all for now|that's it for now|that's everything|i'm done|we're done|done for now|end (?:the )?(?:conversation|chat|live mode)|stop (?:talking|listening|live mode)|exit live mode|good night|goodnight|cheers)(?:\s+(?:for now|then|now|thanks|thank you|bye|buddy|jarvis|mate))*$/;
-export const saysGoodbye = (text) => END.test(clean(text));
+// CLU: plus the owner's own end phrases (the original's wake.terminationPhrases, "end of the line" by default): what
+// they say is that phrase, alone or after a filler word ("ok, end of the line").
+export const END_PHRASES = Object.freeze(['end of the line']);
+const FILLER = /^(?:(?:ok|okay|alright|right|thanks|thank you|so|well)\s+)*/;
+export function cleanEndPhrases(list) {
+  const out = [];
+  for (const p of Array.isArray(list) ? list : String(list ?? '').split('\n')) { const c = clean(p).slice(0, 60); if (c && !out.includes(c)) out.push(c); if (out.length >= 10) break; }
+  return out;
+}
+export const saysGoodbye = (text, extra = END_PHRASES) => { const t = clean(text); return END.test(t) || cleanEndPhrases(extra).includes(t.replace(FILLER, '')); };
 
 /** The live-state line while a live conversation is on (empty otherwise). */
 export function liveLine(live) {

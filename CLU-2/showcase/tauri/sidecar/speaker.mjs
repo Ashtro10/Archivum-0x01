@@ -10,6 +10,7 @@
 // - Beats: when something slow starts and nothing's been said, a short line ("One sec.") so it's never silent; made
 //   once per voice and kept in memory.
 // - It never falls back to anything else: a sentence that fails is reported once (onProblem) and the reply stays text.
+import { metallic, pronounce } from './persona.mjs';
 import { cueFeel } from './speech.mjs';
 
 export const BEATS = ['One sec.', 'On it.', 'Let me check.', 'Give me a moment.', 'Looking now.', 'Hang on.', 'Just a second.', 'Checking.'];
@@ -43,7 +44,7 @@ const b64 = (pcm) => Buffer.from(pcm.buffer, pcm.byteOffset, pcm.byteLength).toS
  * engine: supertonic.mjs createVoiceEngine(); settings(): { voice, lang, speed, steps }; ready(): the model is
  * installed and checked. emit(message) to the overlay; log(kind, data); onProblem({ reason, message }).
  */
-export function createSpeaker({ engine, settings, ready, emit, log = () => {}, onProblem = () => {}, beatPhrases = BEATS, now = () => Date.now() }) {
+export function createSpeaker({ engine, settings, ready, muted = () => false, emit, log = () => {}, onProblem = () => {}, beatPhrases = BEATS, now = () => Date.now() }) {
   let seq = 0, current = null;
   const beats = new Map(); // voice → Map(phrase → { pcm, rate })
 
@@ -56,15 +57,15 @@ export function createSpeaker({ engine, settings, ready, emit, log = () => {}, o
     warming = true;
     const s = settings(), t0 = now();
     try {
-      if (!beats.has(s.voice)) beats.set(s.voice, new Map());
+      if (!beats.has(keyOf(s))) beats.set(keyOf(s), new Map());
       for (const phrase of beatPhrases) {
         if (current) break;
-        if (beats.get(s.voice).has(phrase)) continue;
+        if (beats.get(keyOf(s)).has(phrase)) continue;
         const r = await make(phrase, 'warm', s);
         if (!r) break;
-        beats.get(s.voice).set(phrase, r);
+        beats.get(keyOf(s)).set(phrase, r);
       }
-      log('voice_warm', { ms: now() - t0, beats: beats.get(s.voice).size });
+      log('voice_warm', { ms: now() - t0, beats: beats.get(keyOf(s)).size });
     } catch { /* cancelled, or the voice failed: a reply says so itself */ }
     finally { warming = false; }
   }
@@ -75,13 +76,18 @@ export function createSpeaker({ engine, settings, ready, emit, log = () => {}, o
   }
 
   /** One sentence in the voice picked now: { pcm (Int16Array), rate } or null (cancelled). */
-  function make(text, tag, s = settings()) {
-    return engine.synth({ text, lang: langFor(text, s.lang), voice: s.voice, speed: s.speed, steps: s.steps, tag });
+  // CLU: the owner's pronunciation fixes go into what is read (never what is shown), and the metallic tone, if any,
+  // onto the sound (persona.mjs, the original's SpeechTextPreprocessor and VoiceEffect).
+  async function make(text, tag, s = settings()) {
+    const r = await engine.synth({ text: pronounce(text, s.pronunciations), lang: langFor(text, s.lang), voice: s.voice, speed: s.speed, steps: s.steps, tag });
+    return r && s.metallic > 0 ? { ...r, pcm: metallic(r.pcm, r.rate, s.metallic) } : r;
   }
+  // The beats made ahead are kept per voice and per sound (a changed tone or pronunciation makes them anew).
+  const keyOf = (s) => `${s.voice}|${s.metallic ?? 0}|${(s.pronunciations ?? []).join('\n')}`;
 
   /** A new reply's voice. say(sentence) as they come, then end(); abort() stops it. Null when the model isn't ready. */
   function start({ voice: forVoice = null } = {}) {
-    if (!ready()) return null;
+    if (!ready() || muted()) return null; // CLU: quiet hours with speech muted: text only
     stopAll();
     engine.cancel('warm'); // the warm-up gives way to a reply
     const id = `s${++seq}`, t0 = now(), s = { ...settings(), ...(forVoice ? { voice: forVoice } : {}) };
@@ -128,13 +134,13 @@ export function createSpeaker({ engine, settings, ready, emit, log = () => {}, o
       beat() {
         if (done || queued || heard) return false;
         const phrase = beatPhrases[Math.floor(Math.random() * beatPhrases.length)];
-        const have = beats.get(s.voice)?.get(phrase);
+        const have = beats.get(keyOf(s))?.get(phrase);
         if (have) { play(have.pcm, have.rate, PAUSES.other); return true; }
         // Not made yet in this voice: made now (and kept), played if the reply hasn't started talking by then.
         make(phrase, `${id}-beat`, s).then((r) => {
           if (!r) return;
-          if (!beats.has(s.voice)) beats.set(s.voice, new Map());
-          beats.get(s.voice).set(phrase, r);
+          if (!beats.has(keyOf(s))) beats.set(keyOf(s), new Map());
+          beats.get(keyOf(s)).set(phrase, r);
           if (!queued && !heard) play(r.pcm, r.rate, PAUSES.other);
         }).catch(() => {});
         return true;

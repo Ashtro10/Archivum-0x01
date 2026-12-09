@@ -204,6 +204,13 @@ const ok = (m) => console.log(`  ok ${m}`);
     await m.click('[data-k="persona-end-save"]'); await m.waitForTimeout(300);
     assert.equal(await m.inputValue('#persona-end'), 'over and out');
     ok('personality: original defaults; a pick; address and instructions saved; quiet hours (mute, start); end phrases');
+    // Hand tracking (General): not installed until they press Download; the size, sources, licence and pins are said.
+    await m.click('#nav-general'); await m.waitForTimeout(400);
+    const hg = await m.innerText('#pane-general');
+    assert.match(hg, /Hand tracking[^]*Not installed[^]*17\.6 MB from npm and Google \(MediaPipe 0\.10\.14, Apache-2\.0 \(Google MediaPipe\)\), every file checked against a pinned SHA-256/);
+    assert.equal((await m.innerText('[data-k="hands:install"]')).toLowerCase(), 'download 17.6 mb');
+    assert.ok(!(await m.$('[data-k="hands:open"]')), 'no Open Hands before it is installed');
+    ok('hand tracking: a one-time download, said in full, before anything installs');
     await m.close();
   }
   // CLU's talks with ISHA and MALVEX (Memory → Companions): listed, searched, opened word for word with who and when.

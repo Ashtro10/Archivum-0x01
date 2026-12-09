@@ -25,9 +25,11 @@ const NEEDS_AGENT = [
   /\b(plan (my|a|the|out)|step by step|calculate|compute|solve|prove|derive|convert)\b/i,
   /\b(forget|delete|remove|change|update|set|turn (on|off)|enable|disable|settings?)\b/i,
   /https?:\/\/|www\./,
+  // CLU: this computer's state (device.mjs: device_status, open_settings).
+  /\b(battery|charging|wi-?fi|bluetooth|brightness|disk space|free space|storage space|cpu|processors?|ram|memory usage|uptime)\b/i,
 ];
-// The rules above that are about this computer (the screen and apps, files and code, reminders, settings).
-const LOCAL = [NEEDS_AGENT[0], NEEDS_AGENT[1], NEEDS_AGENT[2], NEEDS_AGENT[8]];
+// The rules above that are about this computer (the screen and apps, files and code, reminders, settings, its state).
+const LOCAL = [NEEDS_AGENT[0], NEEDS_AGENT[1], NEEDS_AGENT[2], NEEDS_AGENT[8], NEEDS_AGENT[10]];
 
 /**
  * Conversation or Thinking Mode for a request: { mode, why }. Opts: image (an area snap), agentish (asked for an

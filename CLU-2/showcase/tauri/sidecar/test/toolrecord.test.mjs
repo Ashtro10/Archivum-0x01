@@ -112,7 +112,7 @@ const ts = createToolSet(fake, { hidden: (n) => offSet.has(n) });
 for (const local of [false, true]) { ts.set({ words: 'draw me a chart and run a command', messages: [], local }); assert(!ts.tools.some((t) => offSet.has(t.name)), `local=${local}`); }
 const side = src('sidekick.mjs');
 assert.match(side, /if \(!toolRecord\.isOn\(t\.name\)\) \{[^\n]*throw new Error\(toolOffText\(t\.name\)\)/, 'the guard refuses a switched-off tool');
-assert.match(side, /hidden: \(name\) => [^\n]*\|\| !toolRecord\.isOn\(name\)/);
+assert.match(side, /hidden: \(name, words = '', msgs = \[\]\) => [^\n]*\|\| !toolRecord\.isOn\(name\)/);
 assert.match(side, /LITE_TOOLS\.has\(t\.name\) && toolRecord\.isOn\(t\.name\)/);
 assert.match(side, /const toolsShown = \(\) => `[^`]*toolRecord\.off\(\)/, 'a switch change rebuilds the cached agent');
 assert.match(src('agentrun.mjs'), /\.filter\(\(t\) => !off\.has\(t\.name\)\)/);

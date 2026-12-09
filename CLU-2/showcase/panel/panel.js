@@ -1422,6 +1422,21 @@
     };
   }
   // What I may do, and when I start.
+  // CLU: hand tracking (the original CLU's Hands): MediaPipe's hand landmarker, a one-time verified download, then a
+  // camera page in the browser where pointing, pinching and dragging move CLU's widgets. Nothing installs on its own.
+  function handsGroup() {
+    const h = state.hands;
+    if (!h) return null;
+    const mb = (h.bytes / 1e6).toFixed(1);
+    return group('Hand tracking', 'Point, pinch and drag in the air in front of your camera.', null,
+      el('div', { className: 'setting' },
+        el('span', {}, h.installed ? 'Installed' : h.installing ? 'Downloading…' : 'Not installed',
+          el('small', { className: 'wrap', textContent: h.installing ? h.progress : h.installed ? `MediaPipe ${h.version}, checked by SHA-256. Works offline. ${h.licence}.` : `A one-time download of ${mb} MB from npm and Google (MediaPipe ${h.version}, ${h.licence}), every file checked against a pinned SHA-256. The camera picture never leaves this computer.${/^Failed/.test(h.progress) ? ` ${h.progress}` : ''}` })),
+        el('span', { className: 'row-btns' },
+          h.installed ? btn('Open Hands', () => act('hands:open'), { kind: 'primary', k: 'hands:open' }) : btn(h.installing ? 'Downloading…' : `Download ${mb} MB`, () => act('hands:install'), { kind: 'primary', k: 'hands:install', disabled: h.installing }),
+          h.installed ? armed('Remove', 'Confirm', 'hands:remove', 'hands:remove', 'Remove the hand-tracking files') : null)),
+      h.running ? el('p', { className: 'why wrap', textContent: 'Hands is open in your browser. It stops by itself after 30 minutes unused.' }) : null);
+  }
   function generalPage() {
     return [
       group('General', 'What I may do, and when I start.', null,
@@ -1439,6 +1454,7 @@
           el('span', {}, 'Sync memory', el('small', { title: state.sync.dir, textContent: !state.sync.dir ? 'Share reminders and memory with your other computer' : state.sync.error ? `Not syncing: ${state.sync.error}` : `Via ${state.sync.dir.split(/[\\/]/).filter(Boolean).pop()}${state.sync.at ? ` · ${new Date(state.sync.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : ''}` })),
           state.sync.dir ? [state.sync.paused ? link('Sync anyway', () => act('syncallow'), { k: 'syncallow', danger: true, aria: 'Sync anyway, removing those items on every computer' }) : null,
             link('Stop', () => act('syncstop'), { k: 'syncstop', aria: 'Stop syncing memory' })] : link('Set up', () => act('syncsetup'), { k: 'syncsetup', aria: 'Set up memory sync' })) : null),
+      handsGroup(),
     ];
   }
   // Who made CLU 2 (creator.js: the name, the picture and the link, kept in one place) and where its source is.
@@ -1783,6 +1799,7 @@
           { seq: 3, ts: at - 3e6, actor: 'agent:Scout', kind: 'tool.ok', subject: 'web_fetch', text: 'Read example.com' },
           { seq: 2, ts: at - 4e6, actor: 'clu', kind: 'tool.failed', subject: 'run_command', text: 'Ran a command' },
           { seq: 1, ts: at - 5e6, actor: 'clu', kind: 'tool.refused', subject: 'run_command', text: '' }] },
+      hands: { installed: false, installing: false, version: '0.10.14', bytes: 17589787, progress: '', licence: 'Apache-2.0 (Google MediaPipe)', running: false },
       personality: { character: 'clu', address: '', custom: '', limits: { address: 40, custom: 2000, pronunciations: 50, pronunciation: 120 }, pronunciations: ['Ashutosh=Aa-shu-tosh'], metallic: 0,
         quiet: { on: true, start: '22:30', end: '07:00', muteSpeech: false, now: false }, endPhrases: ['end of the line'],
         settings: [['responseLength', 'Response length', 'balanced', [['brief', 'Brief'], ['balanced', 'Balanced'], ['detailed', 'Detailed']]], ['formality', 'Formality', 'neutral', [['casual', 'Casual'], ['neutral', 'Neutral'], ['formal', 'Formal']]],

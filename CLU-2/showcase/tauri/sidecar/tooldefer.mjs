@@ -49,7 +49,7 @@ export function createToolSet(all, { guard = (fn) => fn, log = () => {}, deferre
   const rest = all.filter((t) => !fullOf.has(t));
   const list = [];
   const loaded = new Set(), want = new Set();
-  let local = false;
+  let local = false, words = '', messages = [];
   const shortOf = (d) => ({
     name: d.name,
     label: d.full.label,
@@ -66,16 +66,19 @@ export function createToolSet(all, { guard = (fn) => fn, log = () => {}, deferre
   function fill() {
     list.length = 0;
     // CLU: a tool with nothing to work on yet (search_documents with no documents) isn't offered at all.
-    if (!local) { list.push(...all.filter((t) => !hidden(t.name))); return; }
-    list.push(...rest.filter((t) => !hidden(t.name)));
-    for (const d of defs) if (!hidden(d.name)) list.push(want.has(d.name) ? d.full : shorts.get(d.name));
+    // CLU: hidden(name, words, messages): also told this request's words (the device tools are offered only when it's
+    // about this computer).
+    const hide = (n) => hidden(n, words, messages);
+    if (!local) { list.push(...all.filter((t) => !hide(t.name))); return; }
+    list.push(...rest.filter((t) => !hide(t.name)));
+    for (const d of defs) if (!hide(d.name)) list.push(want.has(d.name) ? d.full : shorts.get(d.name));
   }
   fill();
   return {
     tools: list,
     /** For this request: each deferred tool in full when it's wanted (or not on this computer), else its short form. */
-    set({ words = '', messages = [], local: here = false } = {}) {
-      local = here; loaded.clear(); want.clear();
+    set({ words: w = '', messages: ms = [], local: here = false } = {}) {
+      local = here; words = w; messages = ms; loaded.clear(); want.clear();
       for (const d of defs) if (!local || d.words.test(words) || usedLately(messages, d)) want.add(d.name);
       fill();
       return { full: defs.filter((d) => want.has(d.name)).map((d) => d.name), short: defs.filter((d) => !want.has(d.name)).map((d) => d.name) };

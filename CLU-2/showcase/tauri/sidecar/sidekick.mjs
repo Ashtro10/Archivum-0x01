@@ -65,6 +65,10 @@ import { createSecrets, retryLoad, runInput } from './secrets.mjs';
 import { showTrayIcon } from './wintray.mjs';
 import { createActivity, describe as describeTool } from './activity.mjs';
 import { ALWAYS_ON, createToolRecord } from './toolrecord.mjs';
+import { DEVICE_WORDS, PANELS, describeSnapshot, opener, panelOf, snapshot as deviceSnapshot } from './device.mjs';
+import { createGesturePack } from './gesturepack.mjs';
+import { agendaOf, createHandsServer } from './hands.mjs';
+import { usedLately } from './tooldefer.mjs';
 import { canCircle, canSnap, cleanMics, talkChords, hasHands, hasHotkeys, hasVoice, hasWakeWord, linuxSession, micTrouble, needsVoiceModel, platformLine, samePair, seesPointer, writeChord, writeChords } from './platform.mjs';
 import { openAuth, accountKeys, fallbackModel, keyCards, keyKinds, seesImages, signInCards } from './providers.mjs';
 import { FCC, FCC_ADMIN_URL, OLLAMA, connectLocal, fccDefaultModel, isFccShortcut, contextNote, downNote, forgetLocal, isSmallModel, newServer, noModelsNote, ollamaKeepWarm, serverFor, serverList, syncLocal as syncServers, withWindow } from './local.mjs';
@@ -247,6 +251,19 @@ const toolRecord = createToolRecord({
 });
 function toolOffText(name) { return `The ${name} tool is switched off in Abilities → Tools. Tell the user that, and that they can switch it back on there; don't try to do it another way.`; }
 let toolVerify = null; // the last "Check the record" result, for the panel
+const DEVICE_TOOLS = new Set(['device_status', 'open_settings']);
+const DEVICE_TOOL_LIST = [...DEVICE_TOOLS].map((name) => ({ name, words: DEVICE_WORDS }));
+// CLU: the hand-tracking runtime (gesturepack.mjs), downloaded only when they press Download, kept in Data/Gesture.
+const gesturePack = createGesturePack({ dir: () => path.join(STORE_DIR, 'Gesture'), log: (k, d) => logLine(k, d) });
+// The Hands page's server (hands.mjs): only while it's open; its widgets read CLU's state, agenda and this computer.
+const handsServer = createHandsServer({
+  dir: new URL('./hands/', import.meta.url), pack: gesturePack, log: (k, d) => logLine(k, d),
+  views: {
+    status: () => ({ state: busy ? 'working' : 'ready', model: config.model ?? '', character: persona().toUpperCase(), agents: agents.list().filter((a) => a.state === 'working').length, open: openCommitments().length }),
+    agenda: () => agendaOf(openCommitments()),
+    device: () => deviceSnapshot({ dataDir: STORE_DIR }),
+  },
+});
 // Who uses each tool: CLU itself (in a chat) and which agent types (agents.mjs TYPE_TOOLS).
 const AGENT_LABEL = { maker: 'Builder, Writer', researcher: 'Scout, Reviewer', organizer: 'Tidier' };
 const firstSentence = (d) => String(d ?? '').replace(/\s+/g, ' ').split(/(?<=\.)\s/)[0].slice(0, 200);
@@ -810,6 +827,27 @@ tools.push({
   parameters: z.object({}),
   execute: async () => `${aboutRoamies({ name: lookName(), looks: LOOKS.map(([, label]) => label), mac: MAC, linux: LINUX, snap: SNAP_OK, pointer: POINTER_OK, voice: VOICE_OK, hotkeys: HOTKEYS_OK, wake: VOICE_OK && WAKE_OK })}\n\n## What CLU can do now\n${capabilityReport()}`,
 });
+// CLU: this computer (device.mjs, the original's device snapshot and device.settings): its state, and opening a system
+// settings panel (never changing a setting). Offered only when the request is about this computer (toolSet hidden).
+tools.push({
+  name: 'device_status',
+  description: "This computer's state: battery (level, charging), free memory and storage, processors, uptime. Call it for questions about the battery, memory, disk space or the computer itself.",
+  parameters: z.object({}),
+  execute: async () => describeSnapshot(await deviceSnapshot({ dataDir: STORE_DIR })),
+});
+tools.push({
+  name: 'open_settings',
+  description: `Open a system settings panel for them to change something themselves (you can't switch Wi-Fi, Bluetooth, sound or the display yourself; say they switch it there). panel: ${Object.keys(PANELS).join(', ')}.`,
+  parameters: z.object({ panel: z.string().min(1).max(40).describe('Which panel') }),
+  execute: async ({ panel }) => {
+    const name = panelOf(panel), how = opener(panel);
+    if (!name || !how) throw new Error(`There is no "${panel}" settings panel. Choose one of: ${Object.keys(PANELS).join(', ')}.`);
+    const { execFile } = await import('node:child_process');
+    await new Promise((resolve, reject) => { const c = execFile(how[0], how[1], { windowsHide: true }, () => {}); c.on('error', reject); c.on('spawn', resolve); });
+    logLine('settings_opened', { panel: name });
+    return `Opened the ${PANELS[name].label} settings for them. Tell them to make the change there; you can't switch it yourself.`;
+  },
+});
 // CLU: the user's imported documents (documents.mjs), searched only when the request is about them (offered only once
 // there is at least one; deferred like draw on a model on this computer).
 tools.push({
@@ -926,7 +964,8 @@ for (const t of tools) {
 // a few large tools used only when asked for (draw, connections, scheduling, pinning, skills) in full only when the
 // request is about them; a short version that loads the full one otherwise).
 const toolSet = createToolSet(tools, {
-  hidden: (name) => (name === 'search_documents' && documents.list().length === 0) || !toolRecord.isOn(name),
+  hidden: (name, words = '', msgs = []) => (name === 'search_documents' && documents.list().length === 0) || !toolRecord.isOn(name)
+    || (DEVICE_TOOLS.has(name) && !DEVICE_WORDS.test(words) && !DEVICE_TOOL_LIST.some((d) => usedLately(msgs, d))),
   guard: (fn) => function guarded(...args) { if (companionOn()) { logLine('companion_tool_refused', { tool: 'deferred', persona: persona() }); throw new Error(COMPANION_REFUSAL); } return fn.apply(this, args); },
   log: (k, d) => logLine(k, d),
 });
@@ -3137,6 +3176,7 @@ function panelState() {
     diary: diaryState(),
     archive: archiveState(),
     personality: personaState(),
+    hands: { ...gesturePack.status(), running: handsServer.running },
     workingNotes: { on: config.workingNotes !== false, hours: hoursOf(config.workingHours), notes: working.list().map((n) => ({ ...n, kindLabel: NOTE_KINDS[n.kind] ?? n.kind })) },
     memoryOpen: memOpen && getFact(memOpen) ? { id: memOpen, revisions: factRevisions(memOpen).map((r) => ({ ...r, categoryLabel: memoryView(r).categoryLabel })) } : null,
     // CLU 2: MALVEX's and ISHA's own memory (their notes, what CLU told ISHA, their talks with CLU), and the character now.
@@ -3496,6 +3536,13 @@ async function onMenu(id, via) {
     if (tools.some((t) => t.name === name) && !ALWAYS_ON.has(name)) { toolRecord.set(name, on); logLine('tool_switch', { tool: name, on }); }
     panel();
   }
+  else if (id === 'hands:install') { gesturePack.install().then(() => panel()); panel(); }
+  else if (id === 'hands:remove') { gesturePack.remove(); logLine('gesture_pack_removed', {}); panel(); }
+  else if (id === 'hands:open') {
+    // The Hands page in their browser, from CLU's own server on 127.0.0.1 (hands.mjs), with a one-time code.
+    handsServer.start().then(({ url }) => { openUrl(url); logLine('hands_open', {}); }).catch((e) => { logLine('hands_error', { error: String(e?.message ?? e).slice(0, 200) }); say("Hands couldn't start.", 'sad'); });
+  }
+  else if (id === 'hands:stop') { handsServer.stop(); panel(); }
   else if (id === 'tools:verify') { toolVerify = { ...toolRecord.verify(), at: Date.now() }; logLine('record_verify', { ok: toolVerify.ok, records: toolVerify.records }); panel(); }
   else if (id === 'recentactivity') { config.recentActivity = config.recentActivity === false; saveConfig(); if (!config.recentActivity) activity.clear(); menu(); }
   else if (id === 'learnskills') { config.learnSkills = config.learnSkills === false; saveConfig(); if (!config.learnSkills) dropLearn(); menu(); }

@@ -1,0 +1,6 @@
+# CLU: the sources check out with LF everywhere, so tests that read them (looking for "\n}\n" at the end of a
+# function) see the same text on Windows (where git would otherwise write CRLF) as on macOS and Linux.
+*.mjs text eol=lf
+*.cjs text eol=lf
+*.js text eol=lf
+*.json text eol=lf

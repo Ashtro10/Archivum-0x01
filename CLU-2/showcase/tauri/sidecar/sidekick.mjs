@@ -28,6 +28,9 @@ import {
   addFact, applySynced, syncSnapshot, DIR as STORE_DIR, repeatLabel, startOfDay, applyFold, approxTokens, archiveFolded, clearFacts, clearFinished, compactTrigger, fitContext, flushWrites, forgetFact, isSummary, listItems, listFacts, nextDue, pickFacts, planFold,
   touchFacts, createFact, factRevisions, factsForPass, getFact, instructionFacts, pinFact, updateFact, forDisk, forProvider, loadLatestSession, newSession, openCommitments, pruneSessions, readJson, recentSessions, saveSession, takeDueReminders, updateCommitment, writeJson,
 } from './store.mjs';
+import { allNames, createPeople, memoriesOf, timeline as timelineOf, dateOf } from './archive.mjs';
+import { ImportError, SUPPORTED as DOC_TYPES, createDocuments } from './documents.mjs';
+import { label as dateLabel } from './historicaldate.mjs';
 import { SOURCES as DIARY_SOURCES, createDiary, lastExchange, route as diaryRoute } from './diary.mjs';
 import { KIND_LABELS as NOTE_KINDS, createWorkingNotes, findNotes, hoursOf, notesBlock } from './working.mjs';
 import { CATEGORIES, CERTAINTY, IMPORTANCE, KINDS, SELECTABLE, instructionsBlock, isInstruction, promptText, view as memoryView } from './memorymodel.mjs';
@@ -229,6 +232,26 @@ const transcripts = createTranscripts({ dir: path.join(STORE_DIR, 'Companions') 
 const working = createWorkingNotes({ read: () => readJson(path.join(STORE_DIR, 'working.json'), { backup: true }), write: (d) => writeJson(path.join(STORE_DIR, 'working.json'), d, { backup: true }), hours: () => hoursOf(config.workingHours) });
 // CLU: the diary (diary.mjs): the user's own entries, apart from memory; never in any request to a model.
 const diary = createDiary({ read: () => readJson(path.join(STORE_DIR, 'diary.json'), { backup: true }), write: (d) => writeJson(path.join(STORE_DIR, 'diary.json'), d, { backup: true }) });
+// CLU: people, the timeline and documents (archive.mjs, documents.mjs): the user's own archive, on this computer only.
+const people = createPeople({ read: () => readJson(path.join(STORE_DIR, 'people.json'), { backup: true }), write: (d) => writeJson(path.join(STORE_DIR, 'people.json'), d, { backup: true }) });
+const DOCS_DIR = path.join(STORE_DIR, 'Documents');
+const documents = createDocuments({ read: () => readJson(path.join(STORE_DIR, 'documents.json'), { backup: true }), write: (d) => writeJson(path.join(STORE_DIR, 'documents.json'), d, { backup: true }),
+  files: { put: async (name, bytes) => { await fs.mkdir(DOCS_DIR, { recursive: true }); await fs.writeFile(path.join(DOCS_DIR, name), bytes, { mode: 0o600 }); }, remove: (name) => fs.rm(path.join(DOCS_DIR, name), { force: true }) } });
+/** What the panel's Archive page shows: people (one open, with their memories), the timeline (filtered), documents. */
+const archiveView = { person: null, tlQ: '', tlPerson: '', docQ: '' };
+function archiveState() {
+  const facts = listFacts(), view = (f) => ({ id: f.id, title: f.title ?? '', text: f.text, category: f.category ?? 'core_fact', when: f.when ?? '', whenLabel: dateOf(f) ? dateLabel(dateOf(f)) : '', start: dateOf(f)?.start ?? null });
+  const list = people.list(), open = archiveView.person ? people.get(archiveView.person) : null;
+  const tlPerson = archiveView.tlPerson ? people.get(archiveView.tlPerson) : null;
+  return {
+    people: list.map((p) => ({ ...p, memories: memoriesOf(p, facts).length })),
+    person: open ? { ...open, memories: memoriesOf(open, facts).map(view) } : null,
+    timeline: { q: archiveView.tlQ, person: tlPerson?.id ?? '', items: timelineOf(facts, { person: tlPerson, keyword: archiveView.tlQ }).map(view), undated: facts.filter((f) => f.category !== 'instruction' && !dateOf(f)).length },
+    documents: { list: documents.list(), q: archiveView.docQ, hits: archiveView.docQ ? documents.search(archiveView.docQ, { limit: 8 }).map((h) => ({ document: h.document.name, id: h.document.id, text: h.text, chunk: h.chunk })) : [], types: DOC_TYPES },
+  };
+}
+/** Documents sent from the panel, in pieces (base64), put together here. */
+const uploads = new Map();
 /** What the panel's Diary tab shows: a month (the newest with entries, unless one is picked) or a search. */
 const diaryView = { month: null, q: '', open: null };
 function diaryState() {
@@ -738,6 +761,19 @@ tools.push({
   parameters: z.object({}),
   execute: async () => aboutRoamies({ name: lookName(), looks: LOOKS.map(([, label]) => label), mac: MAC, linux: LINUX, snap: SNAP_OK, pointer: POINTER_OK, voice: VOICE_OK, hotkeys: HOTKEYS_OK, wake: VOICE_OK && WAKE_OK }),
 });
+// CLU: the user's imported documents (documents.mjs), searched only when the request is about them (offered only once
+// there is at least one; deferred like draw on a model on this computer).
+tools.push({
+  name: 'search_documents',
+  description: 'Search the documents the user imported into CLU (Archive → Documents: their PDFs, Word files, notes, code) for the passages that answer a question. Answer from the passages, naming the document; if nothing relevant is found, say so instead of guessing.',
+  parameters: z.object({ query: z.string().min(1).max(300).describe('What to look for, in a few words'), limit: z.number().int().min(1).max(10).optional() }),
+  execute: async ({ query, limit = 5 }) => {
+    const hits = documents.search(query, { limit });
+    logLine('documents_search', { hits: hits.length });
+    if (!hits.length) return `No passage in the user's ${documents.list().length} imported documents matches "${query}".`;
+    return hits.map((h, i) => `[${i + 1}] ${h.document.name} (passage ${h.chunk + 1}):\n${h.text}`).join('\n\n');
+  },
+});
 // Background agents (agents.mjs): each runs in its own process on the model picked when it starts.
 let turnImage = null; // the picture sent with the request being answered, for send_agent's "snap"
 const skillsUsed = new Set(); // skills followed during the request being answered (the learning pass may improve one)
@@ -834,6 +870,7 @@ for (const t of tools) {
 // a few large tools used only when asked for (draw, connections, scheduling, pinning, skills) in full only when the
 // request is about them; a short version that loads the full one otherwise).
 const toolSet = createToolSet(tools, {
+  hidden: (name) => name === 'search_documents' && documents.list().length === 0,
   guard: (fn) => function guarded(...args) { if (companionOn()) { logLine('companion_tool_refused', { tool: 'deferred', persona: persona() }); throw new Error(COMPANION_REFUSAL); } return fn.apply(this, args); },
   log: (k, d) => logLine(k, d),
 });
@@ -1110,8 +1147,10 @@ function thinkingFor(slot, provider, model) {
   return resolveEffort(setting, supported, CHAT_THINKING) ?? undefined;
 }
 let agentInstructions = null; // the standing instructions the current agent was made with
+let agentTools = null; // which hidden-unless-useful tools were shown when it was made
+const toolsShown = () => (documents.list().length ? 'documents' : '');
 function makeAgent(cc) {
-  agentInstructions = standing();
+  agentInstructions = standing(); agentTools = toolsShown();
   const m = getModel(config.model);
   controller = new AbortController();
   const prior = forProvider(session?.messages ?? [], session?.provider, config.provider);
@@ -1682,6 +1721,9 @@ async function readyAgent() {
   // CLU: its standing instructions changed since it was made (the memory editor, pinning, forgetting, another computer
   // through sync): a new one, so they're in its instructions from this request on. The conversation is kept.
   if (agent && agentInstructions !== standing()) { agent = null; logLine('instructions_changed', {}); }
+  // CLU: a tool became available or went (search_documents with the first document, or the last one deleted): the agent
+  // knows its tools by name from when it was made, so a new one is made (the conversation is kept).
+  if (agent && agentTools !== toolsShown()) { agent = null; logLine('tools_changed', {}); }
   if (!agent) {
     try { const c = await credsFor(); credsBaseUrl = config.provider === GLM && config.glmEndpoint ? config.glmEndpoint : c.baseUrl; credsAccountId = c.accountId; } catch { credsBaseUrl = undefined; credsAccountId = undefined; }
     makeAgent(cc);
@@ -2168,12 +2210,15 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     const retries = retryBudget();
     logLine('model', { turn, model: config.model, slot: routed?.slot ?? 'default' });
     logLine('mode', { turn, mode: mode.mode, why: mode.why, ...(convo ? { history: convo.base, recall: convo.recall, chars: convo.content.length } : {}) });
+    // CLU 2 latency: draw's full definition only when this request may draw (tooldefer.mjs), on a model on this computer.
+    // CLU: set before the request starts: the agent makes its map of tools as prompt() begins, and the request's list a
+    // moment later, so setting it after offered the model tools the agent couldn't run ("Unknown tool") or ran the short
+    // form of one offered in full.
+    if (!convo?.companion && agentRoute === 'api' && !config.lite) use.draw = toolSet.set({ words: turnWords ?? '', messages: session?.messages ?? [], local: onThisComputer() });
     const stream = convo?.companion ? convo.agent.prompt(convo.content)
       : convo
       ? handoffStream(convo.agent.prompt(convo.content), () => agent.prompt(content), () => { convo.handedOff = true, lastMode = 'thinking'; logLine('handoff', { turn, ms: Date.now() - use.t }); })
       : agent.prompt(content);
-    // CLU 2 latency: draw's full definition only when this request may draw (tooldefer.mjs), on a model on this computer.
-    if (!convo?.companion && agentRoute === 'api' && !config.lite) use.draw = toolSet.set({ words: turnWords ?? '', messages: session?.messages ?? [], local: onThisComputer() });
     mark('sent');
     for await (const e of agentEvents(stream)) {
       watch.event(e);
@@ -3028,10 +3073,11 @@ function panelState() {
     usageTotals: { week: usage.total(7), month: usage.total(30) },
     // CLU: every memory as the browser shows it (memorymodel.mjs view), newest first; and the one open in the editor,
     // with its earlier versions.
-    facts: listFacts().slice().reverse().map(memoryView),
+    facts: listFacts().slice().reverse().map((f) => ({ ...memoryView(f), whenLabel: f.when ? (dateOf(f) ? dateLabel(dateOf(f)) : 'not read as a date') : '' })),
     memoryKinds: { categories: SELECTABLE.map(({ id, label, kind }) => ({ id, label, kind })), allCategories: CATEGORIES.map(({ id, label, kind, legacy }) => ({ id, label, kind, legacy: !!legacy })), kinds: KINDS, certainty: CERTAINTY, importance: IMPORTANCE },
     // CLU: working notes (all that haven't expired, newest first) and their settings.
     diary: diaryState(),
+    archive: archiveState(),
     workingNotes: { on: config.workingNotes !== false, hours: hoursOf(config.workingHours), notes: working.list().map((n) => ({ ...n, kindLabel: NOTE_KINDS[n.kind] ?? n.kind })) },
     memoryOpen: memOpen && getFact(memOpen) ? { id: memOpen, revisions: factRevisions(memOpen).map((r) => ({ ...r, categoryLabel: memoryView(r).categoryLabel })) } : null,
     // CLU 2: MALVEX's and ISHA's own memory (their notes, what CLU told ISHA, their talks with CLU), and the character now.
@@ -3222,6 +3268,13 @@ async function onMenu(id, via) {
   else if (id.startsWith('fact:open:')) { memOpen = getFact(id.slice(10)) ? id.slice(10) : null; panel(); }
   else if (id === 'fact:close') { memOpen = null; panel(); }
   // CLU: working notes (panel → Memory → Working notes): dismiss one; notice them or not; how long they last.
+  // CLU: the archive (panel → Archive): open a person, delete one; the timeline's filters; documents' search, delete.
+  else if (id.startsWith('arch:person:')) { archiveView.person = id.slice(12) || null; panel(); }
+  else if (id.startsWith('arch:delperson:')) { if (await people.remove(id.slice(15))) { logLine('people', { deleted: 1 }); if (archiveView.person === id.slice(15)) archiveView.person = null; } panel(); }
+  else if (id.startsWith('arch:tlq:')) { archiveView.tlQ = decodeURIComponent(id.slice(9)).slice(0, 200); panel(); }
+  else if (id.startsWith('arch:tlperson:')) { archiveView.tlPerson = id.slice(14); panel(); }
+  else if (id.startsWith('arch:docq:')) { archiveView.docQ = decodeURIComponent(id.slice(10)).slice(0, 300); panel(); }
+  else if (id.startsWith('arch:deldoc:')) { if (await documents.remove(id.slice(12))) logLine('documents', { deleted: 1 }); panel(); }
   // CLU: the diary (panel → Memory → Diary): a month, a search, delete (erases the entry).
   else if (id.startsWith('diary:month:')) { diaryView.month = id.slice(12) || null; diaryView.q = ''; panel(); }
   else if (id.startsWith('diary:q:')) { diaryView.q = decodeURIComponent(id.slice(8)).slice(0, 200); panel(); }
@@ -3687,6 +3740,21 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     if (storageKeyProvider(id) !== m.provider) return;
     apiKeyLogin(id, m.key.slice(0, 1000)).then(() => panelNote(signedIn.get(m.provider) ? `${label} is connected.` : `That ${label} key didn't work.`, !signedIn.get(m.provider)))
       .catch((e) => { const p = problem('key', e, { store: KEY_STORE }); panelNote(p.text, true, p); });
+  } else if (m.type === 'panel_person') { // CLU: a person added or edited in Archive → People
+    people.save(m.person && typeof m.person === 'object' ? m.person : {})
+      .then((r) => { if (r.error) return panelNote(r.error, true); logLine('people', { saved: m.person?.id ? 'edit' : 'new', duplicates: r.possibleDuplicates.length });
+        panelNote(r.possibleDuplicates.length ? `Saved. Already in People: ${r.possibleDuplicates.join(', ')}. Kept as a separate person.` : 'Saved.'); panel(); })
+      .catch((e) => { console.error('panel_person', e); panelNote("That person didn't save. Try again.", true); });
+  } else if (m.type === 'panel_doc' && typeof m.id === 'string') { // CLU: a document from Archive → Documents, in pieces
+    const u = uploads.get(m.id) ?? { name: String(m.name ?? 'document').slice(0, 200), parts: [], size: 0 };
+    if (m.op === 'chunk' && typeof m.data === 'string') { const b = Buffer.from(m.data, 'base64'); u.size += b.length; if (u.size <= 50 * 1024 * 1024 + 1) u.parts.push(b); uploads.set(m.id, u); }
+    else if (m.op === 'end') {
+      uploads.delete(m.id);
+      const bytes = Buffer.concat(u.parts);
+      documents.import(u.name, u.size > 50 * 1024 * 1024 ? Buffer.alloc(50 * 1024 * 1024 + 1) : bytes)
+        .then((d) => { logLine('documents', { imported: d.type, chars: d.chars }); panelNote(`${d.name}: imported (${d.chars.toLocaleString()} characters searchable).`); panel(); })
+        .catch((e) => { if (!(e instanceof ImportError)) console.error('panel_doc', e); panelNote(`${u.name}: ${e instanceof ImportError ? e.message : "it couldn't be imported."}`, true); panel(); });
+    }
   } else if (m.type === 'panel_diary') { // CLU: a diary entry written or edited in the panel (its date included)
     const e = m.entry && typeof m.entry === 'object' ? m.entry : {};
     diary.save({ id: typeof e.id === 'string' ? e.id : undefined, date: typeof e.date === 'string' ? e.date : undefined, title: String(e.title ?? ''), body: String(e.body ?? '') })

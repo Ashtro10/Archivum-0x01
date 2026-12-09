@@ -571,6 +571,7 @@
       input('title', 'Title', { placeholder: 'e.g. Met Riya at the college fest' }),
       input('text', 'What happened (your words)', { area: true, max: 4000 }),
       input('when', 'When did it happen?', { placeholder: 'e.g. March 2018, around 2019, or leave empty', max: 80 }),
+      x?.when ? el('p', { className: 'why wrap', textContent: x.whenLabel === 'not read as a date' ? 'Saved as written; not read as a date, so it isn\'t on the timeline.' : `Read as ${x.whenLabel}.` }) : null,
       input('people', 'People', { placeholder: 'comma separated', max: 600 }),
       input('places', 'Places', { placeholder: 'comma separated', max: 600 }),
       select('category', 'Category', meta.categories),
@@ -590,6 +591,79 @@
         open?.revisions.length ? el('ol', { className: 'list' }, ...open.revisions.map((r) => el('li', { className: 'item mem' },
           el('span', { className: 'text', dir: 'auto' }, memText(r), el('small', { textContent: `${when(r.at)} · ${r.categoryLabel}${r.pinned ? ' · pinned' : ''} · ${r.reason === 'memory pass' ? 'changed by CLU after a conversation' : r.reason}` })))))
           : el('p', { className: 'empty', textContent: 'None: it hasn\'t been changed.' })) : null);
+  }
+  // CLU: the archive (the original CLU's People, Timeline and Documents views). People: who you know, as you describe
+  // them; each with the memories that name them. Timeline: dated memories, oldest first, by year. Documents: your files,
+  // imported and searchable (a private copy; the original file is never changed).
+  const ARCHIVE_TABS = [['people', 'People'], ['timeline', 'Timeline'], ['documents', 'Documents']];
+  const enterSearch = (id, q, key) => (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); ui[`${id}Focus`] = ev.target.value.trim(); act(`${key}${encodeURIComponent(ev.target.value.trim())}`); ev.target.blur(); }
+    else if (ev.key === 'Escape' && ev.target.value) { ev.preventDefault(); ev.stopPropagation(); ev.target.value = ''; ui[`${id}Focus`] = ''; act(key); ev.target.blur(); } };
+  const refocus = (id, q) => { if (ui[`${id}Focus`] != null && q === ui[`${id}Focus`]) setTimeout(() => { const f = $(id); if (f && document.activeElement !== f) { ui[`${id}Focus`] = null; f.focus(); f.setSelectionRange(f.value.length, f.value.length); } }, 0); };
+  function archivePage() {
+    const t = pageTab('archive', ARCHIVE_TABS), a = state.archive ?? { people: [], person: null, timeline: { items: [], undated: 0, q: '', person: '' }, documents: { list: [], hits: [], q: '', types: '' } };
+    const head = el('div', { className: 'mhead' }, tabRow('Archive', 'arch-panel', ARCHIVE_TABS, t, (id) => { ui.tabs.archive = id; }));
+    const memLine = (m) => el('li', { className: 'item mem' }, el('span', { className: 'text', dir: 'auto', title: m.text }, m.title ? `${m.title}: ${m.text}` : m.text, el('small', { textContent: m.whenLabel || 'date unknown' })));
+    let body;
+    if (t === 'people') {
+      const P = (ui.pDraft ??= { id: undefined, name: '', relation: '', aliases: '', notes: '', howWeMet: '', firstKnown: '' });
+      const field = (k, label, o = {}) => el('label', { className: 'memf' }, el('span', {}, label), el('span', { className: 'px field' },
+        el(o.area ? 'textarea' : 'input', { id: `person-${k}`, value: P[k], 'aria-label': label, placeholder: o.placeholder ?? '', rows: o.area ? 3 : undefined, maxLength: o.max ?? 120, autocomplete: 'off', on: { input: (e) => { P[k] = e.target.value; } } })));
+      const savePerson = () => { if (!P.name.trim()) { note('A person needs a name.', true); return $('person-name')?.focus(); } send({ type: 'panel_person', person: { ...P } }); ui.pDraft = null; ui.pEdit = false; render('person-add'); };
+      const open = a.person;
+      body = [
+        el('p', { className: 'why wrap', textContent: 'Who you know, as you describe them. Only what you write is kept; nothing is worked out about anyone.' }),
+        ui.pEdit ? el('div', { className: 'group memedit' }, field('name', 'Name'), field('relation', 'Relationship (optional)'), field('aliases', 'Other names (comma separated)', { max: 600 }),
+          field('howWeMet', 'How you met (optional)', { max: 2000 }), field('firstKnown', 'Known since (optional)', { placeholder: 'e.g. 2015, around March 2018', max: 80 }), field('notes', 'Notes (optional)', { area: true, max: 4000 }),
+          el('div', { className: 'links memacts' }, btn('Save', savePerson, { kind: 'primary', k: 'person-save' }), link('Cancel', () => { ui.pDraft = null; ui.pEdit = false; render('person-add'); }, { k: 'person-cancel' })))
+          : el('div', { className: 'memrow' }, link('Add person', () => { ui.pDraft = null; ui.pEdit = true; render('person-save'); }, { k: 'person-add' })),
+        a.people.length ? el('ul', { className: 'list' }, ...a.people.map((p) => el('li', { className: 'item mem' },
+          el('span', { className: 'text', dir: 'auto' }, `${p.name}${p.aliases.length ? ` (${p.aliases.join(', ')})` : ''}`, el('small', { textContent: [p.relation, `${p.memories} ${p.memories === 1 ? 'memory' : 'memories'}`].filter(Boolean).join(' · ') })),
+          el('span', { className: 'row-btns' },
+            link(open?.id === p.id ? 'Close' : 'Open', () => act(`arch:person:${open?.id === p.id ? '' : p.id}`), { k: `popen:${p.id}`, aria: `Open ${p.name}` }),
+            link('Edit', () => { ui.pDraft = { id: p.id, name: p.name, relation: p.relation, aliases: p.aliases.join(', '), notes: p.notes, howWeMet: p.howWeMet, firstKnown: p.firstKnown }; ui.pEdit = true; render('person-save'); }, { k: `pedit:${p.id}`, aria: `Edit ${p.name}` }),
+            armed('Delete', 'Confirm', `pdel:${p.id}`, `arch:delperson:${p.id}`, `Delete ${p.name} (their memories stay)`)))))
+          : el('p', { className: 'empty', textContent: 'Nobody yet.' }),
+        open ? group(`${open.name}'s memories`, [open.relation, open.howWeMet && `Met: ${open.howWeMet}`, open.firstKnown && `Known since ${open.firstKnown}`].filter(Boolean).join(' · ') || null, null,
+          open.memories.length ? el('ul', { className: 'list', id: 'person-memories' }, ...open.memories.map(memLine)) : el('p', { className: 'empty', textContent: 'No memory names them yet.' })) : null,
+      ];
+    } else if (t === 'timeline') {
+      const T = a.timeline;
+      const years = [];
+      for (const m of T.items) { const y = m.start?.slice(0, 4) ?? '?'; const g = years.at(-1); if (g?.y === y) g.items.push(m); else years.push({ y, items: [m] }); }
+      refocus('find-timeline', T.q);
+      body = [
+        el('p', { className: 'why wrap', textContent: 'Memories with a date you gave them ("When did it happen?"), oldest first.' }),
+        el('div', { className: 'find' }, el('span', { className: 'px field' }, el('input', { type: 'search', id: 'find-timeline', value: T.q, placeholder: 'Search the timeline', 'aria-label': 'Search the timeline', autocomplete: 'off', on: { keydown: enterSearch('find-timeline', T.q, 'arch:tlq:') } }))),
+        a.people.length ? el('span', { className: 'px field select' }, el('select', { 'aria-label': 'Person', 'data-k': 'tlperson', on: { change: (e) => act(`arch:tlperson:${e.target.value}`) } },
+          el('option', { value: '', textContent: 'Everyone', selected: !T.person }), ...a.people.map((p) => el('option', { value: p.id, textContent: p.name, selected: T.person === p.id })))) : null,
+        T.items.length ? el('div', { className: 'timeline' }, ...years.map((g) => el('section', { className: 'dday' }, el('h4', { textContent: g.y }), el('ul', { className: 'list' }, ...g.items.map(memLine)))))
+          : el('p', { className: 'empty', textContent: T.q || T.person ? 'No dated memory matches.' : 'No dated memories yet. Give a memory a date in What I remember → Edit → When did it happen?' }),
+        T.undated ? el('p', { className: 'usage', textContent: `${T.undated} ${T.undated === 1 ? 'memory has' : 'memories have'} no date, so ${T.undated === 1 ? 'it isn\'t' : 'they aren\'t'} on the timeline.` }) : null,
+      ];
+    } else {
+      const D = a.documents;
+      refocus('find-docs', D.q);
+      const pick = el('input', { type: 'file', id: 'doc-file', multiple: true, className: 'sr-only', 'aria-label': 'Import files', on: { change: async (e) => {
+        for (const f of e.target.files) {
+          const id = `u${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, buf = new Uint8Array(await f.arrayBuffer()), STEP = 512 * 1024;
+          for (let i = 0; i < buf.length; i += STEP) { let s2 = ''; const part = buf.subarray(i, i + STEP); for (let j = 0; j < part.length; j += 0x8000) s2 += String.fromCharCode(...part.subarray(j, j + 0x8000)); send({ type: 'panel_doc', op: 'chunk', id, name: f.name, data: btoa(s2) }); }
+          send({ type: 'panel_doc', op: 'end', id, name: f.name });
+        }
+        e.target.value = '';
+      } } });
+      body = [
+        el('p', { className: 'why wrap', textContent: `${D.types}. Kept privately on this computer; the original is never changed. No OCR: scanned pages have no searchable text.` }),
+        el('div', { className: 'memrow' }, pick, link('Import files', () => $('doc-file')?.click(), { k: 'doc-import' })),
+        D.list.length ? el('div', { className: 'find' }, el('span', { className: 'px field' }, el('input', { type: 'search', id: 'find-docs', value: D.q, placeholder: 'Search inside documents', 'aria-label': 'Search inside documents', autocomplete: 'off', on: { keydown: enterSearch('find-docs', D.q, 'arch:docq:') } }))) : null,
+        D.q ? (D.hits.length ? el('ul', { className: 'list', id: 'doc-hits' }, ...D.hits.map((h) => el('li', { className: 'item mem' }, el('span', { className: 'text', dir: 'auto' }, h.document, el('small', { className: 'wrap', textContent: h.text.replace(/\s+/g, ' ').slice(0, 300) })))))
+          : el('p', { className: 'empty', textContent: 'Nothing found in your documents.' })) : null,
+        D.list.length ? el('ul', { className: 'list', id: 'doc-list' }, ...D.list.map((d) => el('li', { className: 'item mem' },
+          el('span', { className: 'text', dir: 'auto' }, d.name, el('small', { textContent: [d.type.toUpperCase(), `${Math.max(1, Math.round(d.sizeBytes / 1024))} KB`, `${d.chars.toLocaleString()} characters`].join(' · ') })),
+          el('span', { className: 'row-btns' }, armed('Delete', 'Confirm', `ddoc:${d.id}`, `arch:deldoc:${d.id}`, `Delete ${d.name} from your documents`)))))
+          : el('p', { className: 'empty', textContent: 'No documents yet.' }),
+      ];
+    }
+    return [head, tabPanel('arch-panel', t, ...body.filter(Boolean))];
   }
   // CLU: working notes (the original CLU's Working notes tab): short-lived details, expiring on their own; Keep as a
   // memory opens the memory editor with one (the note goes once that's saved), Dismiss removes it; add one by hand.
@@ -1339,7 +1413,7 @@
   }
 
   // ---------------------------------------------------------------- render
-  const PANES = { home, memory, abilities: abilitiesPage, model: modelPage, appearance: appearancePage, speaking: speakingPage, listening: listeningPage, shortcuts: shortcutsPage, general: generalPage, about: aboutPage, whatsnew: whatsNewPage };
+  const PANES = { home, memory, archive: archivePage, abilities: abilitiesPage, model: modelPage, appearance: appearancePage, speaking: speakingPage, listening: listeningPage, shortcuts: shortcutsPage, general: generalPage, about: aboutPage, whatsnew: whatsNewPage };
   // Pages by tab name, in a Map so no name can reach an object's built-in methods.
   const PAGES = new Map(Object.entries(PANES));
   // focusKey: what to focus after (a data-k, or an element id); otherwise whatever had focus keeps it.
@@ -1569,6 +1643,17 @@
           importance: [[0, 'Normal'], [1, 'Important'], [2, 'Very important']].map(([id, label]) => ({ id, label })) };
       })(),
       memoryOpen: null,
+      // CLU: the archive, as the sidecar sends it (archiveState).
+      archive: {
+        people: [{ id: 'p1', name: 'Riya Sharma', aliases: ['Riya'], relation: 'friend from college', notes: '', howWeMet: 'College fest', firstKnown: '2015', memories: 1 },
+          { id: 'p2', name: 'Sam', aliases: [], relation: 'colleague', notes: '', howWeMet: '', firstKnown: '', memories: 0 }],
+        person: null,
+        timeline: { q: '', person: '', undated: 3, items: [
+          { id: 'f2', title: 'CLU launch', text: 'Working on the CLU 1.0 launch, due end of month', category: 'project', when: 'November 2026', whenLabel: 'November 2026', start: '2026-11-01' },
+          { id: 'f9', title: 'Riya', text: 'Met Riya at the college fest', category: 'experience', when: 'March 2015', whenLabel: 'March 2015', start: '2015-03-01' }].sort((a, b) => (a.start < b.start ? -1 : 1)) },
+        documents: { q: '', hits: [], types: 'text, Markdown, CSV, HTML, JSON, source code and config files, PDF and Word (.docx)',
+          list: [{ id: 'doc1', name: 'Battery report.docx', type: 'docx', sizeBytes: 18200, chars: 5230 }, { id: 'doc2', name: 'Warranty.pdf', type: 'pdf', sizeBytes: 220000, chars: 14800 }] },
+      },
       // CLU: the diary, as the sidecar sends it (diaryState).
       diary: (() => {
         const day = (n) => { const d = new Date(at - n * 864e5); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
@@ -1685,6 +1770,16 @@
         const tick = setInterval(() => { const p = s.tts.model.progress; p.done = Math.min(p.total, p.done + p.total / 8); if (p.done >= p.total) { clearInterval(tick); Object.assign(s.tts.model, { installing: false, progress: null, state: 'ready', missing: 0, bad: 0 }); } window.__panel({ kind: 'state', state: s }); }, 300);
       }
       // CLU: the memory browser's actions, as the sidecar answers them (pin, open with revisions, add, edit).
+      // CLU: the archive, as the sidecar answers it.
+      if (id.startsWith('arch:person:')) { const pid = id.slice(12); s.archive.person = pid ? { ...s.archive.people.find((p) => p.id === pid), memories: pid === 'p1' ? [s.archive.timeline.items.find((m) => m.id === 'f9')] : [] } : null; setTimeout(() => window.__panel({ kind: 'state', state: s }), 60); }
+      if (id.startsWith('arch:delperson:')) { s.archive.people = s.archive.people.filter((p) => p.id !== id.slice(15)); setTimeout(() => window.__panel({ kind: 'state', state: s }), 60); }
+      if (args.msg?.type === 'panel_person') { const P = args.msg.person, row = { id: P.id ?? `p${Date.now()}`, name: P.name.trim(), aliases: P.aliases ? P.aliases.split(',').map((x) => x.trim()).filter(Boolean) : [], relation: P.relation, notes: P.notes, howWeMet: P.howWeMet, firstKnown: P.firstKnown, memories: 0 };
+        const o = s.archive.people.find((p) => p.id === row.id); if (o) Object.assign(o, row); else s.archive.people.push(row);
+        const dup = !P.id && s.archive.people.some((p) => p.id !== row.id && p.name.toLowerCase().split(' ').includes(row.name.toLowerCase()));
+        setTimeout(() => { window.__panel({ kind: 'note', text: dup ? `Saved. Already in People: Riya Sharma. Kept as a separate person.` : 'Saved.' }); window.__panel({ kind: 'state', state: s }); }, 60); }
+      if (id.startsWith('arch:tlq:')) { const q = decodeURIComponent(id.slice(9)).toLowerCase(); s.archive.timeline.q = q; s.archive.timeline.items = s.archive.timeline.items.filter((m) => !q || `${m.title} ${m.text}`.toLowerCase().includes(q)); setTimeout(() => window.__panel({ kind: 'state', state: s }), 60); }
+      if (id.startsWith('arch:docq:')) { const q = decodeURIComponent(id.slice(10)); s.archive.documents.q = q; s.archive.documents.hits = /warranty|years/i.test(q) ? [{ document: 'Warranty.pdf', id: 'doc2', text: 'The warranty covers two years from the date of purchase.', chunk: 0 }] : []; setTimeout(() => window.__panel({ kind: 'state', state: s }), 60); }
+      if (id.startsWith('arch:deldoc:')) { s.archive.documents.list = s.archive.documents.list.filter((d) => d.id !== id.slice(12)); setTimeout(() => window.__panel({ kind: 'state', state: s }), 60); }
       // CLU: the diary, as the sidecar answers it.
       if (args.msg?.type === 'panel_diary') { const e = args.msg.entry, D = s.diary; const o = e.id && D.all.find((x) => x.id === e.id); const row = { date: e.date, title: e.title || e.body.split(/\s+/).slice(0, 8).join(' '), body: e.body };
         if (o) Object.assign(o, row); else D.all.push({ ...row, id: `d${Date.now()}`, source: 'manual', memoryId: null, kept: false, createdAt: Date.now() });

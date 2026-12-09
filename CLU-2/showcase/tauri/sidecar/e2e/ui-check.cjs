@@ -8,7 +8,7 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 const { chromium } = require('playwright');
 const ROOT = `file://${path.resolve(__dirname, '../../..')}`;
-const PAGES = ['home', 'memory', 'abilities', 'model', 'appearance', 'speaking', 'listening', 'shortcuts', 'general', 'about', 'whatsnew'];
+const PAGES = ['home', 'memory', 'archive', 'abilities', 'model', 'appearance', 'speaking', 'listening', 'shortcuts', 'general', 'about', 'whatsnew'];
 const OLD = /Fish Audio|Gemini TTS|VoiceStudio|Voice provider|Fish|S2\.1|Drama 3/i;
 const ok = (m) => console.log(`  ok ${m}`);
 
@@ -140,6 +140,25 @@ const ok = (m) => console.log(`  ok ${m}`);
     await m.click('[data-k="ddel:d2"]'); await m.waitForTimeout(150); await m.click('[data-k="ddel:d2"]'); await m.waitForTimeout(300);
     assert.ok(!(await titles()).some((t) => t.startsWith('Me: How was the demo')), 'deleted');
     ok('diary: by day; every-word search; written (empty refused); kept as a memory (editor, then marked); deleted');
+    // The archive (Archive: the original CLU's People, Timeline and Documents views).
+    await m.click('#nav-archive'); await m.waitForTimeout(400);
+    await m.click('[data-k="popen:p1"]'); await m.waitForTimeout(300);
+    assert.match(await m.innerText('#person-memories'), /Met Riya at the college fest\s+March 2015/, 'a person\'s memories, with when');
+    await m.click('[data-k="person-add"]'); await m.waitForTimeout(250);
+    await m.click('[data-k="person-save"]'); await m.waitForTimeout(150);
+    assert.ok(await m.$('#person-name'), 'no name: refused, the form stays');
+    await m.fill('#person-name', 'Riya'); await m.click('[data-k="person-save"]'); await m.waitForTimeout(400);
+    assert.ok((await m.innerText('#arch-panel')).includes('Riya\n'), 'kept as a separate person');
+    await m.click('#tab-timeline'); await m.waitForTimeout(300);
+    const years = await m.$$eval('#arch-panel .dday h4', (h) => h.map((x) => x.textContent));
+    assert.deepEqual(years, ['2015', '2026'], 'by year, oldest first');
+    assert.match(await m.innerText('#arch-panel'), /3 memories have no date/);
+    await m.click('#tab-documents'); await m.waitForTimeout(300);
+    await m.fill('#find-docs', 'warranty years'); await m.press('#find-docs', 'Enter'); await m.waitForTimeout(300);
+    assert.match(await m.innerText('#doc-hits'), /Warranty\.pdf\s+The warranty covers two years/);
+    await m.click('[data-k="ddoc:doc1"]'); await m.waitForTimeout(150); await m.click('[data-k="ddoc:doc1"]'); await m.waitForTimeout(300);
+    assert.ok(!(await m.innerText('#doc-list')).includes('Battery report.docx'), 'deleted');
+    ok('archive: a person\'s memories; add (no name refused); timeline by year with undated counted; document search; delete');
     await m.close();
   }
   // CLU's talks with ISHA and MALVEX (Memory → Companions): listed, searched, opened word for word with who and when.

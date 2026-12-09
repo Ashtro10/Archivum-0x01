@@ -21,6 +21,7 @@ export const DEFERRED = [
   { name: 'pin_avatar', words: /\b(pin|unpin|stay (here|there|put|in|at)|corner|move (yourself|over|away|aside|left|right|up|down)|out of the way|stop following|follow (me|the (cursor|mouse))|where you (sit|stay))\b/i, what: 'Pin CLU\'s avatar to a place on screen, or let it follow the cursor again.' },
   { name: 'install_skill', words: /\bskills?\b/i, what: 'Install a skill from a link or file.' },
   { name: 'save_skill', words: /\bskills?\b|\b(remember how|learn (how|this|to)|next time do)\b/i, what: 'Save a reusable skill: how to do something, for next time.' },
+  { name: 'search_documents', words: /\b(documents?|docs?|pdfs?|my (files?|notes|report|papers?|contract|manual|warranty)|imported|the (report|contract|manual|warranty|paper))\b/i, what: 'Search the documents the user imported into CLU (their PDFs, Word files, notes) for passages.' },
   { name: 'draw', words: DRAW_WORDS, what: 'Draw on screen: diagrams, charts, maps, timelines, sketches, explanations with pictures.' },
 ];
 
@@ -42,7 +43,7 @@ export const drewLately = (messages = [], n = 6) => usedLately(messages, DEFERRE
  * set({ words, messages, local }): fills the array for this request; returns { full: [...], short: [...] } names.
  * A call to a short tool loads the full one.
  */
-export function createToolSet(all, { guard = (fn) => fn, log = () => {}, deferred = DEFERRED } = {}) {
+export function createToolSet(all, { guard = (fn) => fn, log = () => {}, deferred = DEFERRED, hidden = () => false } = {}) {
   const defs = deferred.map((d) => ({ ...d, full: all.find((t) => t.name === d.name) })).filter((d) => d.full);
   const fullOf = new Set(defs.map((d) => d.full));
   const rest = all.filter((t) => !fullOf.has(t));
@@ -64,9 +65,10 @@ export function createToolSet(all, { guard = (fn) => fn, log = () => {}, deferre
   const shorts = new Map(defs.map((d) => [d.name, shortOf(d)]));
   function fill() {
     list.length = 0;
-    if (!local) { list.push(...all); return; }
-    list.push(...rest);
-    for (const d of defs) list.push(want.has(d.name) ? d.full : shorts.get(d.name));
+    // CLU: a tool with nothing to work on yet (search_documents with no documents) isn't offered at all.
+    if (!local) { list.push(...all.filter((t) => !hidden(t.name))); return; }
+    list.push(...rest.filter((t) => !hidden(t.name)));
+    for (const d of defs) if (!hidden(d.name)) list.push(want.has(d.name) ? d.full : shorts.get(d.name));
   }
   fill();
   return {

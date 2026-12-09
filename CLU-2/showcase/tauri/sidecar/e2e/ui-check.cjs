@@ -211,6 +211,17 @@ const ok = (m) => console.log(`  ok ${m}`);
     assert.equal((await m.innerText('[data-k="hands:install"]')).toLowerCase(), 'download 17.6 mb');
     assert.ok(!(await m.$('[data-k="hands:open"]')), 'no Open Hands before it is installed');
     ok('hand tracking: a one-time download, said in full, before anything installs');
+    // Health and backups (General).
+    assert.match(await m.innerText('#pane-general'), /Health and backups[^]*Needs a repair[^]*2 earlier versions of memories that no longer exist/);
+    await m.click('[data-k="care:repair"]'); await m.waitForTimeout(400);
+    assert.match(await m.innerText('#pane-general'), /Healthy[^]*All good: 42 memories[^]*Repaired: 2 old versions of forgotten memories removed/);
+    assert.ok(!(await m.$('[data-k="care:repair"]')), 'nothing left to repair');
+    await m.click('[data-k="care:r:clu-20261208-191500-manual"]'); await m.waitForTimeout(150);
+    await m.click('[data-k="care:r:clu-20261208-191500-manual"]'); await m.waitForTimeout(400);
+    assert.match(await m.innerText('#pane-general'), /Restore waiting[^]*Quit CLU and open it again to restore clu-20261208-191500-manual/);
+    await m.click('[data-k="care:cancel"]'); await m.waitForTimeout(400);
+    assert.ok(!(await m.innerText('#pane-general')).includes('Restore waiting'), 'cancelled');
+    ok('health: check result, repair; backups listed, restore confirmed then waiting for a restart, cancelled');
     await m.close();
   }
   // CLU's talks with ISHA and MALVEX (Memory → Companions): listed, searched, opened word for word with who and when.

@@ -1437,6 +1437,28 @@
           h.installed ? armed('Remove', 'Confirm', 'hands:remove', 'hands:remove', 'Remove the hand-tracking files') : null)),
       h.running ? el('p', { className: 'why wrap', textContent: 'Hands is open in your browser. It stops by itself after 30 minutes unused.' }) : null);
   }
+  // CLU: the health of my data and its backups (the original CLU's MemoryHealth and DatabaseBackup).
+  const KB = (n) => (n == null ? '' : n > 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1e3))} KB`);
+  function careGroup() {
+    const c = state.care;
+    if (!c) return null;
+    const h = c.health, fixable = h?.issues.some((i) => i.repairable);
+    const label = { auto: 'Daily', manual: 'Made by you', 'before-restore': 'Before a restore' };
+    return group('Health and backups', 'A check of my data, and copies of it to go back to. Restoring never deletes: what you have now is backed up first.', null,
+      c.restored ? el('p', { className: c.restored.restored ? 'why wrap' : 'late wrap', role: 'status', textContent: c.restored.restored ? `Restored from ${c.restored.from}. What you had before is kept as ${c.restored.aside}.` : `The restore didn't happen: ${c.restored.problem}` }) : null,
+      el('div', { className: 'setting' },
+        el('span', {}, h ? (h.issues.length ? (h.ok ? 'Needs a repair' : 'Problems found') : 'Healthy') : 'Not checked yet',
+          el('small', { className: `wrap${h && !h.ok ? ' late' : ''}`, textContent: h ? `${h.line}${h.repaired?.length ? ` Repaired: ${h.repaired.join('; ')}.` : ''} (checked ${stamp(h.checkedAt)})` : 'Checked once a day, or now.' })),
+        el('span', { className: 'row-btns' },
+          link(c.busy === 'check' ? 'Checking…' : 'Check now', () => act('care:check'), { k: 'care:check', disabled: !!c.busy }),
+          fixable ? link(c.busy === 'repair' ? 'Repairing…' : 'Repair', () => act('care:repair'), { k: 'care:repair', disabled: !!c.busy, aria: 'Repair: only derived data and broken links, never your records' }) : null)),
+      c.pending ? el('div', { className: 'setting' }, el('span', {}, 'Restore waiting', el('small', { className: 'wrap', textContent: `Quit CLU and open it again to restore ${c.pending}.` })),
+        link('Cancel', () => act('care:cancel'), { k: 'care:cancel', aria: 'Cancel the restore' })) : null,
+      el('ul', { className: 'list', 'aria-label': 'Backups' }, ...(c.backups.length ? c.backups.map((b) => el('li', { className: 'item mem' },
+        el('span', { className: 'text' }, stamp(b.createdAt), el('small', { textContent: [label[b.label] ?? b.label, b.memories != null ? `${b.memories} memories` : '', b.files != null ? `${b.files} files` : '', KB(b.bytes)].filter(Boolean).join(' · ') })),
+        el('span', { className: 'row-btns' }, armed('Restore', 'Confirm', `care:r:${b.name}`, `care:restore:${b.name}`, `Restore the backup of ${stamp(b.createdAt)}`)))) : [el('p', { className: 'empty', textContent: 'No backups yet. One is made each day.' })])),
+      el('div', { className: 'links memacts' }, btn(c.busy === 'backup' ? 'Backing up…' : 'Back up now', () => act('care:backup'), { kind: 'primary', k: 'care:backup', disabled: !!c.busy })));
+  }
   function generalPage() {
     return [
       group('General', 'What I may do, and when I start.', null,
@@ -1455,6 +1477,7 @@
           state.sync.dir ? [state.sync.paused ? link('Sync anyway', () => act('syncallow'), { k: 'syncallow', danger: true, aria: 'Sync anyway, removing those items on every computer' }) : null,
             link('Stop', () => act('syncstop'), { k: 'syncstop', aria: 'Stop syncing memory' })] : link('Set up', () => act('syncsetup'), { k: 'syncsetup', aria: 'Set up memory sync' })) : null),
       handsGroup(),
+      careGroup(),
     ];
   }
   // Who made CLU 2 (creator.js: the name, the picture and the link, kept in one place) and where its source is.
@@ -1799,6 +1822,8 @@
           { seq: 3, ts: at - 3e6, actor: 'agent:Scout', kind: 'tool.ok', subject: 'web_fetch', text: 'Read example.com' },
           { seq: 2, ts: at - 4e6, actor: 'clu', kind: 'tool.failed', subject: 'run_command', text: 'Ran a command' },
           { seq: 1, ts: at - 5e6, actor: 'clu', kind: 'tool.refused', subject: 'run_command', text: '' }] },
+      care: { busy: null, pending: null, restored: null, health: { ok: true, checkedAt: at - 36e5, counts: { memories: 42, diary: 3, documents: 2 }, line: 'Needs a repair: 2 earlier versions of memories that no longer exist', issues: [{ code: 'orphan_revisions', count: 2, detail: 'earlier versions of memories that no longer exist', repairable: true }] },
+        backups: [{ name: 'clu-20261209-020000-auto', label: 'auto', createdAt: at - 5e6, files: 31, bytes: 482000, memories: 42 }, { name: 'clu-20261208-191500-manual', label: 'manual', createdAt: at - 3e7, files: 30, bytes: 470000, memories: 41 }] },
       hands: { installed: false, installing: false, version: '0.10.14', bytes: 17589787, progress: '', licence: 'Apache-2.0 (Google MediaPipe)', running: false },
       personality: { character: 'clu', address: '', custom: '', limits: { address: 40, custom: 2000, pronunciations: 50, pronunciation: 120 }, pronunciations: ['Ashutosh=Aa-shu-tosh'], metallic: 0,
         quiet: { on: true, start: '22:30', end: '07:00', muteSpeech: false, now: false }, endPhrases: ['end of the line'],
@@ -1943,6 +1968,9 @@
       if (id.startsWith('fact:pin:')) { const [, , fid, on] = id.split(':'); const x = s.facts.find((y) => y.id === fid); if (x) x.pinned = on === '1'; setTimeout(() => window.__panel({ kind: 'state', state: s }), 60); }
       if (id.startsWith('fact:open:')) { const fid = id.slice(10); s.memoryOpen = { id: fid, revisions: (s.memoryRevisions?.[fid] ?? (fid === 'f1' ? [{ at: at - 8e6, reason: 'memory pass', text: 'Likes short answers', title: '', categoryLabel: 'Core fact', pinned: false }] : [])) }; setTimeout(() => window.__panel({ kind: 'state', state: s }), 60); }
       if (id.startsWith('tool:on:') || id.startsWith('tool:off:')) { const on = id.startsWith('tool:on:'), n = id.slice(on ? 8 : 9), x = s.tools.list.find((y) => y.name === n); if (x && !x.always) { x.on = on; s.tools.activity.unshift({ seq: s.tools.activity.length + 1, ts: Date.now(), actor: 'owner', kind: 'permission.tool-switch', subject: n, text: on ? 'switched on' : 'switched off' }); } setTimeout(() => window.__panel({ kind: 'state', state: s }), 60); }
+      if (id === 'care:repair') { s.care.health = { ...s.care.health, issues: [], line: 'All good: 42 memories, 3 diary entries, 2 documents checked.', repaired: ['2 old versions of forgotten memories removed'], checkedAt: Date.now() }; setTimeout(() => window.__panel({ kind: 'state', state: s }), 60); }
+      if (id.startsWith('care:restore:')) { s.care.pending = id.slice(13); setTimeout(() => window.__panel({ kind: 'state', state: s }), 60); }
+      if (id === 'care:cancel') { s.care.pending = null; setTimeout(() => window.__panel({ kind: 'state', state: s }), 60); }
       if (id === 'tools:verify') { s.tools.verify = { ok: true, records: s.tools.activity.length, message: `All ${s.tools.activity.length} records are intact.`, at: Date.now() }; setTimeout(() => window.__panel({ kind: 'state', state: s }), 60); }
       if (id === 'fact:close') { s.memoryOpen = null; setTimeout(() => window.__panel({ kind: 'state', state: s }), 60); }
       if (id.startsWith('talks:')) {

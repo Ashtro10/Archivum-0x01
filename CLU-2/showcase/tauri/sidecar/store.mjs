@@ -552,6 +552,14 @@ const loadRevisions = () => {
   return revisions;
 };
 const saveRevisions = () => (memoryReadOnly ? Promise.resolve() : writeJson(REVISIONS, loadRevisions(), { backup: true }));
+/** CLU health repair: drops the earlier versions of memories that no longer exist (never those of a live memory). */
+export function dropRevisions(ids) {
+  const r = loadRevisions(), live = new Set(loadMemory().facts.map((f) => f.id));
+  let n = 0;
+  for (const id of ids) if (!live.has(id) && r.byId[id]) { delete r.byId[id]; n++; }
+  if (n) saveRevisions();
+  return n;
+}
 /** A memory's earlier versions, newest first: [{ at, reason, ...fields }]. */
 export const factRevisions = (id) => (loadRevisions().byId[id] ?? []).slice().reverse();
 

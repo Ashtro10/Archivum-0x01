@@ -26,7 +26,7 @@ import path from 'node:path';
 import { createInterface } from 'node:readline';
 import {
   addFact, applySynced, syncSnapshot, DIR as STORE_DIR, repeatLabel, startOfDay, applyFold, approxTokens, archiveFolded, clearFacts, clearFinished, compactTrigger, fitContext, flushWrites, forgetFact, isSummary, listItems, listFacts, nextDue, pickFacts, planFold,
-  touchFacts, createFact, factRevisions, factsForPass, getFact, instructionFacts, pinFact, updateFact, forDisk, forProvider, loadLatestSession, newSession, openCommitments, pruneSessions, readJson, recentSessions, saveSession, takeDueReminders, updateCommitment, writeJson,
+  dropRevisions, touchFacts, createFact, factRevisions, factsForPass, getFact, instructionFacts, pinFact, updateFact, forDisk, forProvider, loadLatestSession, newSession, openCommitments, pruneSessions, readJson, recentSessions, saveSession, takeDueReminders, updateCommitment, writeJson,
 } from './store.mjs';
 import { allNames, createPeople, memoriesOf, timeline as timelineOf, dateOf } from './archive.mjs';
 import { ImportError, SUPPORTED as DOC_TYPES, createDocuments } from './documents.mjs';
@@ -68,6 +68,8 @@ import { ALWAYS_ON, createToolRecord } from './toolrecord.mjs';
 import { DEVICE_WORDS, PANELS, describeSnapshot, opener, panelOf, snapshot as deviceSnapshot } from './device.mjs';
 import { createGesturePack } from './gesturepack.mjs';
 import { agendaOf, createHandsServer } from './hands.mjs';
+import { applyPendingRestore, createBackups } from './backup.mjs';
+import { checkHealth, healthLine } from './health.mjs';
 import { usedLately } from './tooldefer.mjs';
 import { canCircle, canSnap, cleanMics, talkChords, hasHands, hasHotkeys, hasVoice, hasWakeWord, linuxSession, micTrouble, needsVoiceModel, platformLine, samePair, seesPointer, writeChord, writeChords } from './platform.mjs';
 import { openAuth, accountKeys, fallbackModel, keyCards, keyKinds, seesImages, signInCards } from './providers.mjs';
@@ -206,6 +208,9 @@ const WAKE_OK = hasWakeWord(process.platform);
 const MODEL_DIR = modelDir();
 const voiceModel = { status: !NEEDS_MODEL || isReady(MODEL_DIR) ? 'ready' : 'missing', done: 0, total: totalBytes(), error: null };
 const voiceReady = () => voiceModel.status === 'ready';
+// CLU: a restore staged from the panel is applied now, before any store or the settings are read (backup.mjs).
+let restoreResult = null;
+try { restoreResult = applyPendingRestore(STORE_DIR); } catch (e) { restoreResult = { restored: false, problem: String(e?.message ?? e) }; }
 let config = { ...DEFAULTS };
 let diagnosing = false; // a diagnostics file is being made (diagnostics.mjs)
 let shellInfo = null; // resolves the shell's reply to it: screens, tray, panel, helpers, permissions, microphones
@@ -254,6 +259,44 @@ let toolVerify = null; // the last "Check the record" result, for the panel
 const DEVICE_TOOLS = new Set(['device_status', 'open_settings']);
 const DEVICE_TOOL_LIST = [...DEVICE_TOOLS].map((name) => ({ name, words: DEVICE_WORDS }));
 // CLU: the hand-tracking runtime (gesturepack.mjs), downloaded only when they press Download, kept in Data/Gesture.
+// CLU: backups and the health check (backup.mjs, health.mjs; the original's DatabaseBackup and MemoryHealth).
+const backups = createBackups({ dataDir: () => STORE_DIR, log: (k, d) => logLine(k, d) });
+let lastHealth = null, careBusy = null;
+/** Checks the stores as they are on disk; with repair, fixes only derived data and dangling links, then checks again. */
+async function runHealth(repair) {
+  careBusy = repair ? 'repair' : 'check'; panel();
+  try {
+    let r = checkHealth(STORE_DIR, { recordCheck: () => toolRecord.verify() });
+    if (repair) {
+      const done = [];
+      for (const i of r.issues.filter((x) => x.repairable)) {
+        if (i.code === 'orphan_revisions') { const n = dropRevisions(i.ids); done.push(`${n} old version${n === 1 ? '' : 's'} of forgotten memories removed`); }
+        else if (i.code === 'dangling_links') { for (const id of i.ids) await diary.linkMemory(id, null); done.push(`${i.ids.length} diary link${i.ids.length === 1 ? '' : 's'} to forgotten memories cleared`); }
+        else if (i.code === 'expired') { working.list(); done.push('expired working notes cleared'); }
+        else if (i.code === 'orphan_files') {
+          const to = path.join(backups.root(), `orphans-${Date.now()}`); mkdirSync(to, { recursive: true });
+          for (const f of i.ids) await fs.rename(path.join(STORE_DIR, 'Documents', f), path.join(to, f)).catch(() => {});
+          done.push(`${i.ids.length} unused document cop${i.ids.length === 1 ? 'y' : 'ies'} moved to ${path.basename(to)}`);
+        }
+      }
+      await flushWrites();
+      logLine('health_repair', { done });
+      r = checkHealth(STORE_DIR, { recordCheck: () => toolRecord.verify() });
+      r.repaired = done;
+    }
+    lastHealth = r;
+    logLine('health_check', { ok: r.ok, issues: r.issues.map((i) => `${i.code}:${i.count}`) });
+  } catch (e) { logLine('health_error', { error: String(e?.message ?? e).slice(0, 200) }); }
+  careBusy = null; panel();
+}
+// Once a day: an automatic backup (newest 7 kept) and a health check, starting a minute and a half after start.
+function dailyCare() {
+  if (restoreResult && !restoreResult.logged) { logLine(restoreResult.restored ? 'restore_applied' : 'restore_failed', restoreResult); restoreResult.logged = true; }
+  if (!busy) { try { backups.daily(); } catch (e) { logLine('backup_error', { error: String(e?.message ?? e).slice(0, 200) }); } }
+  if (!lastHealth || Date.now() - lastHealth.checkedAt > 24 * 3_600_000) runHealth(false);
+}
+setTimeout(dailyCare, 90_000).unref?.();
+setInterval(dailyCare, 6 * 3_600_000).unref?.();
 const gesturePack = createGesturePack({ dir: () => path.join(STORE_DIR, 'Gesture'), log: (k, d) => logLine(k, d) });
 // The Hands page's server (hands.mjs): only while it's open; its widgets read CLU's state, agenda and this computer.
 const handsServer = createHandsServer({
@@ -3177,6 +3220,7 @@ function panelState() {
     archive: archiveState(),
     personality: personaState(),
     hands: { ...gesturePack.status(), running: handsServer.running },
+    care: { health: lastHealth ? { ...lastHealth, line: healthLine(lastHealth) } : null, backups: backups.list().slice(0, 20), pending: backups.pending(), restored: restoreResult, busy: careBusy },
     workingNotes: { on: config.workingNotes !== false, hours: hoursOf(config.workingHours), notes: working.list().map((n) => ({ ...n, kindLabel: NOTE_KINDS[n.kind] ?? n.kind })) },
     memoryOpen: memOpen && getFact(memOpen) ? { id: memOpen, revisions: factRevisions(memOpen).map((r) => ({ ...r, categoryLabel: memoryView(r).categoryLabel })) } : null,
     // CLU 2: MALVEX's and ISHA's own memory (their notes, what CLU told ISHA, their talks with CLU), and the character now.
@@ -3536,6 +3580,11 @@ async function onMenu(id, via) {
     if (tools.some((t) => t.name === name) && !ALWAYS_ON.has(name)) { toolRecord.set(name, on); logLine('tool_switch', { tool: name, on }); }
     panel();
   }
+  else if (id === 'care:check') runHealth(false);
+  else if (id === 'care:repair') runHealth(true);
+  else if (id === 'care:backup') { careBusy = 'backup'; panel(); setTimeout(() => { try { const b = backups.create('manual'); panelNote(`Backed up: ${b.files} files.`); } catch (e) { panelNote(`The backup failed: ${e.message}`, true); } careBusy = null; panel(); }, 20); }
+  else if (id.startsWith('care:restore:')) { try { backups.stage(id.slice(13)); panelNote('Quit CLU and open it again to finish restoring. Your current data is backed up first.'); } catch (e) { panelNote(e.message, true); } panel(); }
+  else if (id === 'care:cancel') { backups.cancel(); panel(); }
   else if (id === 'hands:install') { gesturePack.install().then(() => panel()); panel(); }
   else if (id === 'hands:remove') { gesturePack.remove(); logLine('gesture_pack_removed', {}); panel(); }
   else if (id === 'hands:open') {

@@ -369,7 +369,7 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
     const content = images.length ? [{ type: 'text', text }, ...images] : text;
     await saveState(a);
     agents.set(a.id, a);
-    spawn(a, { t: 'start', agent: { id: a.id, type: a.type, dir: a.dir, deliverTo: a.deliverTo, returns: a.returns, userName, allow: config.allowActions(), maxTurns: LIMITS.turns, connections: config.connections?.names() ?? [] }, model: md, content });
+    spawn(a, { t: 'start', agent: { id: a.id, type: a.type, dir: a.dir, deliverTo: a.deliverTo, returns: a.returns, userName, allow: config.allowActions(), off: config.toolsOff?.() ?? [], maxTurns: LIMITS.turns, connections: config.connections?.names() ?? [] }, model: md, content });
     tell('launch', a);
     log('agent_start', { id: a.id, type: a.type, provider: md.provider, model: md.model, route: md.route, run: a.runs });
     return a;
@@ -398,6 +398,8 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
     p.beat = now();
     if (m.t === 'tick') p.event = now();
     else if (m.t === 'tool') { p.event = now(); a.tool = GLYPH[m.name] ?? null; update(a); }
+    // CLU: each of its tool calls, ended, for usage and the activity record (Abilities > Tools, Activity).
+    else if (m.t === 'tool_done') { p.event = now(); config.onTool?.(a, { name: String(m.name ?? ''), ok: !!m.ok, ms: Number(m.ms) || 0, text: String(m.text ?? '') }); }
     else if (m.t === 'turn') {
       p.event = now(); a.turns++; a.tokens.in += m.usage?.in ?? 0; a.tokens.out += m.usage?.out ?? 0;
       if (a.turns > LIMITS.turns) stop(a.id, { state: 'failed', reason: `Used all its ${LIMITS.turns} turns` });

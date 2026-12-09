@@ -159,6 +159,31 @@ const ok = (m) => console.log(`  ok ${m}`);
     await m.click('[data-k="ddoc:doc1"]'); await m.waitForTimeout(150); await m.click('[data-k="ddoc:doc1"]'); await m.waitForTimeout(300);
     assert.ok(!(await m.innerText('#doc-list')).includes('Battery report.docx'), 'deleted');
     ok('archive: a person\'s memories; add (no name refused); timeline by year with undated counted; document search; delete');
+    // Abilities → Tools and Activity (the original CLU's Agents > Tools and Activity).
+    await m.click('#nav-abilities'); await m.waitForTimeout(400);
+    await m.click('#tab-tools'); await m.waitForTimeout(300);
+    const toolText = await m.innerText('#ab-panel');
+    assert.match(toolText, /read_file[^]*14 runs, 1 failed[^]*Read notes\.md/, 'usage and the last result');
+    assert.match(toolText, /plan_steps[^]*Always on/, 'always-on tools have no switch');
+    assert.ok(!(await m.$('[data-k="tool:sw:plan_steps"]')), 'no switch for plan_steps');
+    await m.click('[data-k="tool:sw:web_search"]'); await m.waitForTimeout(400);
+    assert.equal(await m.innerText('[data-k="tool:sw:web_search"]'), 'Turn on', 'switched off');
+    await m.click('[data-k="toolshow:off"]'); await m.waitForTimeout(250);
+    const offNames = await m.$$eval('#ab-panel li .text', (x) => x.map((e) => e.firstChild.textContent));
+    assert.deepEqual(offNames.sort(), ['run_command', 'web_search'], 'the Off filter');
+    await m.click('#tab-activity'); await m.waitForTimeout(300);
+    assert.match(await m.innerText('#ab-panel'), /web_search: switched off\s+Switch · You/, 'the switch is recorded as yours');
+    await m.click('[data-k="actwho:agents"]'); await m.waitForTimeout(250);
+    assert.deepEqual(await m.$$eval('#ab-panel li .text', (x) => x.map((e) => e.firstChild.textContent)), ['web_fetch: Read example.com'], 'agents only');
+    await m.click('[data-k="actwho:all"]'); await m.click('[data-k="actkind:failed"]'); await m.waitForTimeout(250);
+    assert.equal((await m.$$('#ab-panel li')).length, 2, 'failed and refused');
+    await m.click('[data-k="actkind:all"]'); await m.waitForTimeout(200);
+    await m.fill('#find-activity', 'notes'); await m.waitForTimeout(500);
+    assert.deepEqual(await m.$$eval('#ab-panel li .text', (x) => x.map((e) => e.firstChild.textContent)), ['read_file: Read notes.md'], 'search');
+    assert.equal(await m.evaluate(() => document.activeElement?.id), 'find-activity', 'the search keeps focus');
+    await m.click('[data-k="tools:verify"]'); await m.waitForTimeout(400);
+    assert.match(await m.innerText('#ab-panel'), /All 6 records are intact\./);
+    ok('tools: usage, last result, always-on, switch, Off filter; activity: switch recorded, who/kind filters, search, check');
     await m.close();
   }
   // CLU's talks with ISHA and MALVEX (Memory → Companions): listed, searched, opened word for word with who and when.

@@ -463,12 +463,60 @@
   }
   // ---------------------------------------------------------------- Abilities
   // What I can do beyond talking, a tab each: skills I know, apps I'm connected to, and what I do on my own.
-  const ABILITY_TABS = [['skills', 'Skills'], ['connections', 'Connections'], ['routines', 'Routines']];
+  const ABILITY_TABS = [['skills', 'Skills'], ['connections', 'Connections'], ['routines', 'Routines'], ['tools', 'Tools'], ['activity', 'Activity']];
   function abilitiesPage() {
     const t = pageTab('abilities', ABILITY_TABS);
     const head = el('div', { className: 'mhead' }, tabRow('Abilities', 'ab-panel', ABILITY_TABS, t, (id) => { ui.tabs.abilities = id; }));
-    const { body, foot: end } = t === 'connections' ? connectionsTab() : t === 'routines' ? routinesTab() : skillList();
+    const { body, foot: end } = t === 'connections' ? connectionsTab() : t === 'routines' ? routinesTab() : t === 'tools' ? toolsTab() : t === 'activity' ? activityTab() : skillList();
     return [head, tabPanel('ab-panel', t, ...body), end];
+  }
+  // CLU: every tool I have (the original's Agents > Tools): what it does, who uses it, how it has gone, and a switch.
+  // A tool switched off is neither offered to the model nor run, for CLU or for agents (the sidecar enforces it).
+  function toolsTab() {
+    const all = state.tools?.list ?? [];
+    const k = ui.toolShow === 'off' ? all.filter((x) => !x.on) : ui.toolShow === 'used' ? all.filter((x) => x.runs || x.refused) : all;
+    const use = (x) => [
+      x.runs ? `${x.runs} run${x.runs === 1 ? '' : 's'}${x.failed ? `, ${x.failed} failed` : ''}` : 'Not used yet',
+      x.refused ? `${x.refused} refused` : '',
+      x.lastAt ? `last ${ago(x.lastAt)}: ${x.lastOk ? (x.lastText || 'done') : 'failed'}` : '',
+      x.by?.length ? `agents: ${x.by.join(', ')}` : '',
+    ].filter(Boolean).join(' · ');
+    const { box, nav } = paged('tools', k, (x) => el('li', { className: `item mem${x.on ? '' : ' off'}` },
+      el('span', { className: 'text', dir: 'auto', title: x.desc }, x.name, el('small', { textContent: x.desc }), el('small', { className: x.lastOk === false ? 'late' : '', textContent: use(x) })),
+      el('span', { className: 'row-btns' }, x.always ? el('small', { textContent: 'Always on' })
+        : link(x.on ? 'Turn off' : 'Turn on', () => act(`tool:${x.on ? 'off' : 'on'}:${x.name}`), { k: `tool:sw:${x.name}`, aria: `${x.on ? 'Turn off' : 'Turn on'} the ${x.name} tool` }))),
+    { label: 'Tools', empty: ui.toolShow === 'off' ? 'Every tool is on.' : 'No tool has run yet.' });
+    const off = all.filter((x) => !x.on).length;
+    return { body: [
+      el('p', { className: 'why wrap', textContent: 'Every tool I can use. One that is turned off is never offered to me or run, for me or for a background agent.' }),
+      picks('Show', [['all', 'All'], ['used', 'Used'], ['off', off ? `Off ${off}` : 'Off']], ui.toolShow ?? 'all', (v) => { ui.toolShow = v; ui.pg.tools = 0; render(); }, 'toolshow'),
+      el('div', { className: 'group paged' }, box)],
+    foot: foot(el('p', { className: 'usage', textContent: `${all.length} tools · ${all.length - off} on` }), nav) };
+  }
+  // CLU: the activity record (the original's Agents > Activity): each tool run and switch change, newest first, with
+  // filters and a check that the hash-chained record is intact. Only a tool name and a file, app or site at most.
+  const REC_KIND = { 'tool.ok': 'Done', 'tool.failed': 'Failed', 'tool.refused': 'Refused', 'permission.tool-switch': 'Switch' };
+  const whoOf = (a) => (a === 'clu' ? 'CLU' : a === 'owner' ? 'You' : a.startsWith('agent:') ? a.slice(6) : a);
+  function activityTab() {
+    const t = state.tools ?? { activity: [] };
+    const q = (ui.actQ ?? '').toLowerCase();
+    const k = (t.activity ?? []).filter((e) => (ui.actKind === 'failed' ? e.kind === 'tool.failed' || e.kind === 'tool.refused' : ui.actKind === 'switch' ? e.kind === 'permission.tool-switch' : ui.actKind === 'tool' ? e.kind.startsWith('tool.') : true)
+      && (ui.actWho === 'clu' ? e.actor === 'clu' : ui.actWho === 'agents' ? e.actor.startsWith('agent:') : true)
+      && (!q || `${e.subject} ${e.text} ${whoOf(e.actor)}`.toLowerCase().includes(q)));
+    const { box, nav } = paged('activity', k, (e) => el('li', { className: 'item mem' },
+      el('span', { className: 'text', dir: 'auto' }, `${e.subject}${e.text ? `: ${e.text}` : ''}`,
+        el('small', { className: e.kind === 'tool.ok' || e.kind === 'permission.tool-switch' ? '' : 'late', textContent: `${REC_KIND[e.kind] ?? e.kind} · ${whoOf(e.actor)} · #${e.seq} · ${stamp(e.ts)}` }))),
+    { label: 'Activity record', empty: t.activity?.length ? 'Nothing matches.' : 'Nothing yet. Each tool I or an agent run is recorded here.' });
+    const v = t.verify;
+    return { body: [
+      el('p', { className: 'why wrap', textContent: t.recording === false ? 'Recent activity is off (General), so tool runs aren\'t being recorded; switch changes still are.' : 'Every tool run by me or an agent, and every switch you change. Only the tool and a file, app or site name; never what was typed or found.' }),
+      picks('Kind', [['all', 'All'], ['tool', 'Tool runs'], ['failed', 'Failed'], ['switch', 'Switches']], ui.actKind ?? 'all', (x) => { ui.actKind = x; ui.pg.activity = 0; render(); }, 'actkind'),
+      picks('Who', [['all', 'Anyone'], ['clu', 'CLU'], ['agents', 'Agents']], ui.actWho ?? 'all', (x) => { ui.actWho = x; ui.pg.activity = 0; render(); }, 'actwho'),
+      el('div', { className: 'find' }, el('span', { className: 'px field' }, el('input', { type: 'search', id: 'find-activity', value: ui.actQ ?? '', placeholder: 'Search the record', 'aria-label': 'Search the activity record', autocomplete: 'off',
+        on: { input: (ev) => { ui.actQ = ev.target.value; ui.pg.activity = 0; clearTimeout(ui.actT); ui.actT = setTimeout(() => { render('find-activity'); const f = $('find-activity'); f?.setSelectionRange(f.value.length, f.value.length); }, 250); } } }))),
+      el('div', { className: 'group paged' }, box),
+      v ? el('p', { className: v.ok ? 'usage wrap' : 'late wrap', role: 'status', textContent: `${v.message} (checked ${stamp(v.at)})` }) : null],
+    foot: foot(link('Check the record', () => act('tools:verify'), { k: 'tools:verify', aria: 'Check the activity record has not been changed' }), nav) };
   }
   // How-tos I learned (by asking me to remember how, or on my own after a long task that worked). View opens the file;
   // Remove, like the other Abilities tabs (Forget is for what I remember about them).
@@ -1672,6 +1720,17 @@
       commitments: [{ id: 'c1', text: 'Send the launch email', when: 'Fri 7 Nov, 10:00', overdue: false }, { id: 'c2', text: 'Book the dentist', when: 'Mon 3 Nov, 09:00', overdue: true }],
       jobs: [{ id: 'j1a2b3c', title: 'Tech news', paused: false, next: 'Thu 6 Nov, 08:00', repeat: 'weekdays', last: 'Last: Summed up 6 stories on AI chips and a Mac update', bad: false },
         { id: 'j4d5e6f', title: 'Tidy Downloads', paused: true, next: 'Paused', repeat: 'Fri', last: "Didn't run: Allow File Edits & Commands is off", bad: true }],
+      tools: { recording: true, verify: null, list: [
+        { name: 'read_file', desc: 'Read a text file.', on: true, always: false, by: ['Builder, Writer', 'Scout, Reviewer', 'Tidier'], runs: 14, failed: 1, refused: 0, lastAt: at - 9e5, lastOk: true, lastText: 'Read notes.md', lastMs: 40 },
+        { name: 'web_search', desc: 'Search the web.', on: true, always: false, by: ['Builder, Writer', 'Scout, Reviewer', 'Tidier'], runs: 6, failed: 0, refused: 0, lastAt: at - 36e5, lastOk: true, lastText: 'Searched the web', lastMs: 2100 },
+        { name: 'run_command', desc: 'Run a shell command.', on: false, always: false, by: ['Builder, Writer'], runs: 2, failed: 1, refused: 1, lastAt: at - 864e5, lastOk: false, lastText: 'Ran a command', lastMs: 900 },
+        { name: 'plan_steps', desc: 'Show the steps of a longer request.', on: true, always: true, by: [], runs: 3, failed: 0, refused: 0, lastAt: at - 7e6, lastOk: true, lastText: '', lastMs: 1 }],
+        activity: [
+          { seq: 5, ts: at - 9e5, actor: 'clu', kind: 'tool.ok', subject: 'read_file', text: 'Read notes.md' },
+          { seq: 4, ts: at - 2e6, actor: 'owner', kind: 'permission.tool-switch', subject: 'run_command', text: 'switched off' },
+          { seq: 3, ts: at - 3e6, actor: 'agent:Scout', kind: 'tool.ok', subject: 'web_fetch', text: 'Read example.com' },
+          { seq: 2, ts: at - 4e6, actor: 'clu', kind: 'tool.failed', subject: 'run_command', text: 'Ran a command' },
+          { seq: 1, ts: at - 5e6, actor: 'clu', kind: 'tool.refused', subject: 'run_command', text: '' }] },
       skills: [{ slug: 'export-figma-frames', name: 'Export Figma frames', description: 'When they want frames out of Figma as PNGs at 2x.' },
         { slug: 'weekly-invoice', name: 'Weekly invoice', description: 'When making the Friday invoice in Numbers from the hours sheet.' }], learnSkills: true, recentActivity: true,
       connections: [{ name: 'linear', remote: true, where: 'https://mcp.linear.app/mcp', enabled: true, state: 'connected', toolCount: 23, error: null, trust: 'always' },
@@ -1804,6 +1863,8 @@
       }
       if (id.startsWith('fact:pin:')) { const [, , fid, on] = id.split(':'); const x = s.facts.find((y) => y.id === fid); if (x) x.pinned = on === '1'; setTimeout(() => window.__panel({ kind: 'state', state: s }), 60); }
       if (id.startsWith('fact:open:')) { const fid = id.slice(10); s.memoryOpen = { id: fid, revisions: (s.memoryRevisions?.[fid] ?? (fid === 'f1' ? [{ at: at - 8e6, reason: 'memory pass', text: 'Likes short answers', title: '', categoryLabel: 'Core fact', pinned: false }] : [])) }; setTimeout(() => window.__panel({ kind: 'state', state: s }), 60); }
+      if (id.startsWith('tool:on:') || id.startsWith('tool:off:')) { const on = id.startsWith('tool:on:'), n = id.slice(on ? 8 : 9), x = s.tools.list.find((y) => y.name === n); if (x && !x.always) { x.on = on; s.tools.activity.unshift({ seq: s.tools.activity.length + 1, ts: Date.now(), actor: 'owner', kind: 'permission.tool-switch', subject: n, text: on ? 'switched on' : 'switched off' }); } setTimeout(() => window.__panel({ kind: 'state', state: s }), 60); }
+      if (id === 'tools:verify') { s.tools.verify = { ok: true, records: s.tools.activity.length, message: `All ${s.tools.activity.length} records are intact.`, at: Date.now() }; setTimeout(() => window.__panel({ kind: 'state', state: s }), 60); }
       if (id === 'fact:close') { s.memoryOpen = null; setTimeout(() => window.__panel({ kind: 'state', state: s }), 60); }
       if (id.startsWith('talks:')) {
         const [, what, ...rest] = id.split(':'), v = rest.join(':');

@@ -8,7 +8,7 @@ import { CONFIG_PATH, DATA_DIR, ROAMIES_DIR } from './datadir.mjs';
 import { Agent } from '@kenkaiiii/gg-agent';
 import { ClaudeCodeAgent, claudeCodeInstaller, closeSpare } from './claudecode.mjs';
 import { SAFE, checkDrawAction, checkLink, checkMcpCall, checkOpen, checkRead, checkWrite, isYes, redactArgs } from './safety.mjs';
-import { agentsRoot, createAgents, holdAfterLaunch, newsDesk, wantsAgent } from './agents.mjs';
+import { agentsRoot, createAgents, holdAfterLaunch, newsDesk, TYPE_TOOLS, wantsAgent } from './agents.mjs';
 import { agentEvents, deadlineMs, modelTransport, retryBudget, stallWatch, watchReasoning } from './agentstream.mjs';
 import { CATALOG_PROVIDERS, createCatalogs } from './catalogs.mjs';
 import {
@@ -62,7 +62,8 @@ import { pickNotch } from './notch.mjs';
 import { DEFAULT_LANGUAGE, DEFAULT_VOICE, LANGUAGES, MODEL as TTS_MODEL, MODEL_BYTES as TTS_BYTES, SETTINGS as TTS_SETTINGS, VOICES, clampSetting, createVoiceEngine, defaultModelDir, inspectModel, installModel, isLanguage, isVoice } from './supertonic.mjs';
 import { createSecrets, retryLoad, runInput } from './secrets.mjs';
 import { showTrayIcon } from './wintray.mjs';
-import { createActivity } from './activity.mjs';
+import { createActivity, describe as describeTool } from './activity.mjs';
+import { ALWAYS_ON, createToolRecord } from './toolrecord.mjs';
 import { canCircle, canSnap, cleanMics, talkChords, hasHands, hasHotkeys, hasVoice, hasWakeWord, linuxSession, micTrouble, needsVoiceModel, platformLine, samePair, seesPointer, writeChord, writeChords } from './platform.mjs';
 import { openAuth, accountKeys, fallbackModel, keyCards, keyKinds, seesImages, signInCards } from './providers.mjs';
 import { FCC, FCC_ADMIN_URL, OLLAMA, connectLocal, fccDefaultModel, isFccShortcut, contextNote, downNote, forgetLocal, isSmallModel, newServer, noModelsNote, ollamaKeepWarm, serverFor, serverList, syncLocal as syncServers, withWindow } from './local.mjs';
@@ -234,6 +235,39 @@ const working = createWorkingNotes({ read: () => readJson(path.join(STORE_DIR, '
 const diary = createDiary({ read: () => readJson(path.join(STORE_DIR, 'diary.json'), { backup: true }), write: (d) => writeJson(path.join(STORE_DIR, 'diary.json'), d, { backup: true }) });
 // CLU: people, the timeline and documents (archive.mjs, documents.mjs): the user's own archive, on this computer only.
 const people = createPeople({ read: () => readJson(path.join(STORE_DIR, 'people.json'), { backup: true }), write: (d) => writeJson(path.join(STORE_DIR, 'people.json'), d, { backup: true }) });
+// CLU: tool usage, the activity record and tool switches (toolrecord.mjs). Nothing in it reaches a prompt.
+const toolRecord = createToolRecord({
+  paths: { stats: path.join(STORE_DIR, 'tool-stats.json'), record: path.join(STORE_DIR, 'activity-record.jsonl') },
+  keep: () => config.recentActivity !== false,
+  read: (f) => readJson(f, { backup: true }) ?? {}, write: (f, d) => writeJson(f, d, { backup: true }),
+});
+function toolOffText(name) { return `The ${name} tool is switched off in Abilities → Tools. Tell the user that, and that they can switch it back on there; don't try to do it another way.`; }
+let toolVerify = null; // the last "Check the record" result, for the panel
+// Who uses each tool: CLU itself (in a chat) and which agent types (agents.mjs TYPE_TOOLS).
+const AGENT_LABEL = { maker: 'Builder, Writer', researcher: 'Scout, Reviewer', organizer: 'Tidier' };
+const firstSentence = (d) => String(d ?? '').replace(/\s+/g, ' ').split(/(?<=\.)\s/)[0].slice(0, 200);
+/** Abilities > Tools and Activity: every tool CLU has, its switch and use; the newest activity records. */
+function toolsState() {
+  const list = tools.map((t) => {
+    const s = toolRecord.stats(t.name) ?? {};
+    const agentsUse = Object.entries(TYPE_TOOLS).filter(([, names]) => names.includes(t.name)).map(([k]) => AGENT_LABEL[k]);
+    return { name: t.name, desc: firstSentence(t.description), on: toolRecord.isOn(t.name), always: ALWAYS_ON.has(t.name), by: agentsUse,
+      runs: s.runs ?? 0, failed: s.failed ?? 0, refused: s.refused ?? 0, lastAt: s.lastAt ?? null, lastOk: s.lastOk ?? null, lastText: s.lastText ?? '', lastMs: s.lastMs ?? null };
+  });
+  return { list, activity: toolRecord.list({ limit: 150 }), verify: toolVerify, recording: config.recentActivity !== false };
+}
+/** For about_roamies: what CLU can do right now, from the tools it has and how they have gone (no content). */
+function capabilityReport() {
+  const st = toolsState().list;
+  const off = st.filter((t) => !t.on).map((t) => t.name);
+  const used = st.filter((t) => t.runs).sort((a, b) => b.runs - a.runs).slice(0, 12).map((t) => `${t.name} ${t.runs} run${t.runs === 1 ? '' : 's'}${t.failed ? `, ${t.failed} failed` : ''}`);
+  return [
+    `Tools right now: ${st.length} (${st.length - off.length} on). Switched off by the user in Abilities → Tools: ${off.length ? off.join(', ') : 'none'}.`,
+    `Most used: ${used.length ? used.join('; ') : 'nothing yet'}.`,
+    'Background agents: Scout and Reviewer research and report, Builder and Writer make and edit files, Tidier moves and renames; each gets only the file, command and web tools that are switched on.',
+    'Abilities → Activity holds the record of every tool run (tool and a short description only), with a check that it has not been changed.',
+  ].join('\n');
+}
 const DOCS_DIR = path.join(STORE_DIR, 'Documents');
 const documents = createDocuments({ read: () => readJson(path.join(STORE_DIR, 'documents.json'), { backup: true }), write: (d) => writeJson(path.join(STORE_DIR, 'documents.json'), d, { backup: true }),
   files: { put: async (name, bytes) => { await fs.mkdir(DOCS_DIR, { recursive: true }); await fs.writeFile(path.join(DOCS_DIR, name), bytes, { mode: 0o600 }); }, remove: (name) => fs.rm(path.join(DOCS_DIR, name), { force: true }) } });
@@ -759,7 +793,7 @@ tools.push({
   name: 'about_roamies',
   description: 'How CLU works: where it lives, its menus, the panel and each settings page, updates, what to do when something is not working, and who made it. Call it before answering a question about the app.',
   parameters: z.object({}),
-  execute: async () => aboutRoamies({ name: lookName(), looks: LOOKS.map(([, label]) => label), mac: MAC, linux: LINUX, snap: SNAP_OK, pointer: POINTER_OK, voice: VOICE_OK, hotkeys: HOTKEYS_OK, wake: VOICE_OK && WAKE_OK }),
+  execute: async () => `${aboutRoamies({ name: lookName(), looks: LOOKS.map(([, label]) => label), mac: MAC, linux: LINUX, snap: SNAP_OK, pointer: POINTER_OK, voice: VOICE_OK, hotkeys: HOTKEYS_OK, wake: VOICE_OK && WAKE_OK })}\n\n## What CLU can do now\n${capabilityReport()}`,
 });
 // CLU: the user's imported documents (documents.mjs), searched only when the request is about them (offered only once
 // there is at least one; deferred like draw on a model on this computer).
@@ -809,7 +843,7 @@ const agents = createAgents({
       return { path: fileURLToPath(new URL('./hermesrun.mjs', import.meta.url)), env: { CLU_HERMES_BIN: bin, CLU_HERMES_WARM: hermesWarm() ? '1' : '0' } };
     },
     hermesWarm: { take: (job) => hermesWarm()?.take(job) ?? null },
-    model: agentModel, subagent: (name) => { const s = config.subagents ? findSubagent(name, crewNow()) : null; return s ? { id: s.id, label: s.label, type: s.type, role: s.role, spec: s.spec.spec, slot: s.slot } : null; }, userWords: () => turnWords, openUrl: (u) => openUrl(u), creds: (m) => credsFor(m.provider, m.model), allowActions: () => !!config.allowActions, skipAllow: () => !!config.allowActions && !!config.skipAllow, image: () => turnImage,
+    model: agentModel, subagent: (name) => { const s = config.subagents ? findSubagent(name, crewNow()) : null; return s ? { id: s.id, label: s.label, type: s.type, role: s.role, spec: s.spec.spec, slot: s.slot } : null; }, userWords: () => turnWords, openUrl: (u) => openUrl(u), creds: (m) => credsFor(m.provider, m.model), toolsOff: () => toolRecord.off(), onTool: (a, r) => { toolRecord.ran(r.name, { ...r, actor: `agent:${a.subLabel || a.type}` }); panel(); }, allowActions: () => !!config.allowActions, skipAllow: () => !!config.allowActions && !!config.skipAllow, image: () => turnImage,
     open: (p) => (process.platform === 'win32' ? winOpen(p) : new Promise((r) => execFile(MAC ? 'open' : 'xdg-open', [p], () => r()))),
     reveal: async (p) => reveal(p),
     // Agents (and so scheduled jobs) use the same connections, with the same Always allow (#214).
@@ -862,15 +896,22 @@ const COMPANION_REFUSAL = 'Only CLU can do that: MALVEX and ISHA only talk. Swit
 for (const t of tools) {
   const run = t.execute;
   t.execute = function guarded(...args) {
-    if (companionOn()) { logLine('companion_tool_refused', { tool: t.name, persona: persona() }); throw new Error(COMPANION_REFUSAL); }
-    return run.apply(this, args);
+    if (companionOn()) { logLine('companion_tool_refused', { tool: t.name, persona: persona() }); toolRecord.ran(t.name, { refused: true }); throw new Error(COMPANION_REFUSAL); }
+    // CLU: a tool switched off in Abilities > Tools never runs, whatever asks for it (the original's TOOL_DISABLED).
+    if (!toolRecord.isOn(t.name)) { logLine('tool_off_refused', { tool: t.name }); toolRecord.ran(t.name, { refused: true }); throw new Error(toolOffText(t.name)); }
+    // CLU: usage and the activity record (toolrecord.mjs), in describe()'s words only: never the arguments or result.
+    const t0 = Date.now(), said = () => { try { return describeTool(t.name, args[0] ?? {})?.[1] ?? ''; } catch { return ''; } };
+    const done = (ok) => toolRecord.ran(t.name, { ok, ms: Date.now() - t0, text: said() });
+    let r;
+    try { r = run.apply(this, args); } catch (e) { done(false); throw e; }
+    return Promise.resolve(r).then((v) => { done(true); return v; }, (e) => { done(false); throw e; });
   };
 }
 // CLU 2 latency: the tools the full agent is offered, set per request (tooldefer.mjs: on a model on this computer,
 // a few large tools used only when asked for (draw, connections, scheduling, pinning, skills) in full only when the
 // request is about them; a short version that loads the full one otherwise).
 const toolSet = createToolSet(tools, {
-  hidden: (name) => name === 'search_documents' && documents.list().length === 0,
+  hidden: (name) => (name === 'search_documents' && documents.list().length === 0) || !toolRecord.isOn(name),
   guard: (fn) => function guarded(...args) { if (companionOn()) { logLine('companion_tool_refused', { tool: 'deferred', persona: persona() }); throw new Error(COMPANION_REFUSAL); } return fn.apply(this, args); },
   log: (k, d) => logLine(k, d),
 });
@@ -1148,7 +1189,7 @@ function thinkingFor(slot, provider, model) {
 }
 let agentInstructions = null; // the standing instructions the current agent was made with
 let agentTools = null; // which hidden-unless-useful tools were shown when it was made
-const toolsShown = () => (documents.list().length ? 'documents' : '');
+const toolsShown = () => `${documents.list().length ? 'documents' : ''}|${toolRecord.off().join(',')}`;
 function makeAgent(cc) {
   agentInstructions = standing(); agentTools = toolsShown();
   const m = getModel(config.model);
@@ -1160,7 +1201,7 @@ function makeAgent(cc) {
     model: config.model,
     system: system(),
     priorMessages: prior,
-    tools: config.lite ? tools.filter((t) => LITE_TOOLS.has(t.name)) : toolSet.tools,
+    tools: config.lite ? tools.filter((t) => LITE_TOOLS.has(t.name) && toolRecord.isOn(t.name)) : toolSet.tools,
     maxTurns: config.lite ? LITE_TURNS : 24,
     transformContext: (msgs, o) => {
       const fitted = fitContext(msgs, { budgetTokens: requestBudget(), force: o?.force });
@@ -3068,6 +3109,7 @@ function panelState() {
     }),
     loggingIn,
     recent: activity.recent, recentActivity: config.recentActivity !== false,
+    tools: toolsState(),
     usage: today.requests ? today : null,
     usageHistory: usage.history(14),
     usageTotals: { week: usage.total(7), month: usage.total(30) },
@@ -3432,6 +3474,12 @@ async function onMenu(id, via) {
     menu();
   }
   else if (id === 'askconnect') await typeToAsk({ value: 'Connect my ' });
+  else if (id.startsWith('tool:on:') || id.startsWith('tool:off:')) {
+    const on = id.startsWith('tool:on:'), name = id.slice(on ? 8 : 9);
+    if (tools.some((t) => t.name === name) && !ALWAYS_ON.has(name)) { toolRecord.set(name, on); logLine('tool_switch', { tool: name, on }); }
+    panel();
+  }
+  else if (id === 'tools:verify') { toolVerify = { ...toolRecord.verify(), at: Date.now() }; logLine('record_verify', { ok: toolVerify.ok, records: toolVerify.records }); panel(); }
   else if (id === 'recentactivity') { config.recentActivity = config.recentActivity === false; saveConfig(); if (!config.recentActivity) activity.clear(); menu(); }
   else if (id === 'learnskills') { config.learnSkills = config.learnSkills === false; saveConfig(); if (!config.learnSkills) dropLearn(); menu(); }
   else if (id === 'morningbrief') { config.morningBrief = !config.morningBrief; saveConfig(); menu(); }

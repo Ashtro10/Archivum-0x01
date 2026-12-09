@@ -14,6 +14,7 @@ import { gatedFetch, remoteSlots } from './localslot.mjs';
 import { createTools } from './tools.mjs';
 import { leanTools } from './lean.mjs';
 import { agentSystem, checkFinish, toolsFor } from './agents.mjs';
+import { describe } from './activity.mjs';
 import { createMcpTools } from './mcp.mjs';
 import { checkMcpCall } from './safety.mjs';
 
@@ -109,9 +110,10 @@ async function run({ agent: a, model: md, content }) {
       return c?.apiKey ? { apiKey: c.apiKey, baseUrl: md.baseUrl } : null;
     },
   });
+  // CLU: tools switched off in Abilities > Tools are not given to agents either.
+  const off = new Set(Array.isArray(a.off) ? a.off : []);
   const tools = [
-    ...toolsFor(a.type, all),
-    ...connectionTools(a, ask),
+    ...[...toolsFor(a.type, all), ...connectionTools(a, ask)].filter((t) => !off.has(t.name)),
     {
       name: 'plan', description: 'Say what you are doing now, in one short line (under 60 characters). It shows on your row in the corner of their screen. Call it at the start of each new stage.',
       parameters: z.object({ now: z.string().min(1).max(120) }),
@@ -154,12 +156,19 @@ async function run({ agent: a, model: md, content }) {
   }
 
   let lastTick = 0, outOfTurns = false;
+  const calls = new Map(); // toolCallId -> [name, args], for the tool_done message
   const tick = () => { const n = Date.now(); if (n - lastTick > 5000) { lastTick = n; send({ t: 'tick' }); } };
   const once = async (input) => {
     for await (const e of agentEvents(agent.prompt(input))) {
       if (e.type === 'text_delta' || e.type === 'thinking_delta' || e.type === 'toolcall_delta') tick();
-      else if (e.type === 'tool_call_start') send({ t: 'tool', name: e.name });
-      else if (e.type === 'tool_call_end') tick();
+      else if (e.type === 'tool_call_start') { calls.set(e.toolCallId, [e.name, e.args ?? {}]); send({ t: 'tool', name: e.name }); }
+      else if (e.type === 'tool_call_end') {
+        tick();
+        const [name, args] = calls.get(e.toolCallId) ?? [e.toolName ?? '', {}];
+        calls.delete(e.toolCallId);
+        let text = ''; try { text = describe(name, args)?.[1] ?? ''; } catch { /* no line for it */ }
+        if (name && name !== 'plan' && name !== 'finish') send({ t: 'tool_done', name, ok: !e.isError, ms: e.durationMs ?? 0, text });
+      }
       else if (e.type === 'server_tool_call') send({ t: 'tool', name: 'web_search' });
       else if (e.type === 'turn_end') { const u = e.usage ?? {}; send({ t: 'turn', usage: { in: (u.inputTokens ?? 0) + (u.cacheRead ?? 0) + (u.cacheWrite ?? 0), out: u.outputTokens ?? 0 } }); }
       else if (e.type === 'max_turns') outOfTurns = true;

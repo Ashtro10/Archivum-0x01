@@ -134,7 +134,7 @@ const side = readFileSync(fileURLToPath(new URL('../sidekick.mjs', import.meta.u
   assert.ok(set.tools.some((t) => t.name === 'search_documents'));
   set.set({ words: 'what does my warranty say', local: true });
   assert.ok(set.tools.find((t) => t.name === 'search_documents').parameters, 'asked about a document: in full');
-  assert.match(side, /hidden: \(name\) => name === 'search_documents' && documents\.list\(\)\.length === 0,/);
+  assert.match(side, /hidden: \(name\) => \(name === 'search_documents' && documents\.list\(\)\.length === 0\)/);
   assert.ok(side.indexOf("name: 'search_documents'") < side.indexOf('const COMPANION_REFUSAL'), 'added before the companions\' guard wraps every tool');
   // Found by the run against the real sidecar: the request's tools were set after the request had started, so the agent
   // knew the previous request's tools ("Unknown tool: search_documents"; a deferred tool's short form run when it was

@@ -36,7 +36,7 @@ for f in hermesrun hermesbridge; do
 done
 cp hermeswarm.py dist/hermeswarm.py
 # CLU: the Hands page (hands.mjs serves it from beside the bundle): the original CLU's camera gesture interface.
-mkdir -p dist/hands && cp hands/hands.html hands/hands.css hands/hands.js hands/gestures.cjs dist/hands/
+mkdir -p dist/hands && cp hands/hands.html hands/hands.css hands/hands.js hands/gestures.cjs hands/console.html hands/console.css hands/console.js dist/hands/
 # The readers and their dependencies, laid out as npm installed them (a nested copy travels with its parent).
 # One that's missing only costs web_fetch its Markdown: it falls back to plain text.
 node - linkedom @mozilla/readability turndown turndown-plugin-gfm unpdf <<'EOF'

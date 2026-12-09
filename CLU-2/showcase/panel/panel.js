@@ -1505,6 +1505,9 @@
           el('span', {}, 'Sync memory', el('small', { title: state.sync.dir, textContent: !state.sync.dir ? 'Share reminders and memory with your other computer' : state.sync.error ? `Not syncing: ${state.sync.error}` : `Via ${state.sync.dir.split(/[\\/]/).filter(Boolean).pop()}${state.sync.at ? ` · ${new Date(state.sync.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : ''}` })),
           state.sync.dir ? [state.sync.paused ? link('Sync anyway', () => act('syncallow'), { k: 'syncallow', danger: true, aria: 'Sync anyway, removing those items on every computer' }) : null,
             link('Stop', () => act('syncstop'), { k: 'syncstop', aria: 'Stop syncing memory' })] : link('Set up', () => act('syncsetup'), { k: 'syncsetup', aria: 'Set up memory sync' })) : null),
+      group('Console', 'The full CLU console: a terminal to ask and command me, your system, today, my core and what I remember, in your browser.', null,
+        el('div', { className: 'setting' }, el('span', {}, 'CLU console', el('small', { className: 'wrap', textContent: 'Served by CLU on this computer only, while it is open.' })),
+          btn('Open console', () => act('console:open'), { kind: 'primary', k: 'console:open' }))),
       handsGroup(),
       careGroup(),
     ];

@@ -113,7 +113,18 @@ const ui = (msg) => {
   }
   if (intro && msg.kind === 'agent') return send({ type: 'onboard', msg: { kind: 'chat', e: msg.e } });
   send({ type: 'ui', msg });
+  consoleTap(msg);
 };
+// CLU: the console (CORE_UI.md) sees CLU's request events as they happen: never the audio, only what is shown.
+let consoleSink = null; // the local server, once it exists (below)
+function consoleTap(msg) {
+  const handsServer = consoleSink;
+  if (!handsServer?.watching) return;
+  if (msg.kind === 'agent' && msg.e && !['emote', 'list_items'].includes(msg.e.type)) handsServer.emit({ kind: 'agent', e: msg.e.type === 'tool' ? { type: 'tool', id: msg.e.id, name: [msg.e.anim?.label, msg.e.anim?.detail].filter(Boolean).join(' ') || msg.e.anim?.tool || '' } : msg.e });
+  else if (msg.kind === 'say') handsServer.emit({ kind: 'say', text: msg.text });
+  else if (msg.kind === 'speech' && (msg.end || msg.stop || msg.feel)) handsServer.emit({ kind: 'speech', state: msg.end || msg.stop ? 'done' : 'speaking' });
+  else if (msg.kind === 'speech' && msg.pcm) handsServer.emit({ kind: 'speech', state: 'speaking' });
+}
 const ob = (msg) => send({ type: 'onboard', msg });
 const say = (text, mood) => (onboarding ? ob({ kind: 'say', text, mood }) : ui({ kind: 'say', text, mood }));
 const sayOut = say;
@@ -324,11 +335,24 @@ const gesturePack = createGesturePack({ dir: () => path.join(STORE_DIR, 'Gesture
 const handsServer = createHandsServer({
   dir: new URL('./hands/', import.meta.url), pack: gesturePack, log: (k, d) => logLine(k, d),
   views: {
-    status: () => ({ state: busy ? 'working' : 'ready', model: config.model ?? '', character: persona().toUpperCase(), agents: agents.list().filter((a) => a.state === 'working').length, open: openCommitments().length }),
+    status: () => ({ state: busy ? 'working' : 'ready', where: !config.model ? 'no model chosen' : onThisComputer() ? 'On this computer' : `Online · ${config.provider ?? 'provider'}`, version: VERSION, session: session?.id ?? '', model: config.model ?? '', character: persona().toUpperCase(), agents: agents.list().filter((a) => a.state === 'working').length, open: openCommitments().length }),
     agenda: () => agendaOf(openCommitments()),
     device: () => deviceSnapshot({ dataDir: STORE_DIR }),
+    // The console's workspaces (read-only): the open conversation's turns as text, memory and diary searches, the tools.
+    conversation: () => ({ id: session?.id ?? null, turns: (session?.messages ?? []).filter((m) => m.role === 'user' || m.role === 'assistant')
+      .map((m) => ({ role: m.role, text: stripLive(typeof m.content === 'string' ? m.content : (m.content ?? []).filter((c) => c?.type === 'text').map((c) => c.text ?? '').join('')).trim().replace(/^\[[^\]\n]{8,48}\]\s*/, '') }))
+      .filter((t) => t.text).slice(-60) }),
+    memory: (q) => { const all = listFacts(), w = String(q ?? '').toLowerCase().split(/\s+/).filter(Boolean); const hit = w.length ? all.filter((f) => w.every((x) => `${f.title ?? ''} ${f.text}`.toLowerCase().includes(x))) : all;
+      return { total: all.length, items: hit.slice(0, 80).map((f) => ({ id: f.id, text: f.text, title: f.title ?? '', category: memoryView(f).categoryLabel, when: f.when ?? '', pinned: !!f.pinned })) }; },
+    diary: (q) => ({ total: diary.count(), items: (q ? diary.search(q) : diary.list()).slice(0, 60).map((e) => ({ id: e.id, date: e.date, title: e.title, body: e.body })) }),
+    tools: () => ({ list: toolsState().list.map(({ name, desc, on, always, runs, failed, lastText }) => ({ name, desc, on, always, runs, failed, lastText })) }),
+  },
+  actions: {
+    ask: (text) => { lastUserAt = Date.now(); enqueue(text); },
+    stop: () => onMenu('stop', 'console'),
   },
 });
+consoleSink = handsServer;
 // Who uses each tool: CLU itself (in a chat) and which agent types (agents.mjs TYPE_TOOLS).
 const AGENT_LABEL = { maker: 'Builder, Writer', researcher: 'Scout, Reviewer', organizer: 'Tidier' };
 const firstSentence = (d) => String(d ?? '').replace(/\s+/g, ' ').split(/(?<=\.)\s/)[0].slice(0, 200);
@@ -3636,6 +3660,10 @@ async function onMenu(id, via) {
     handsServer.start().then(({ url }) => { openUrl(url); logLine('hands_open', {}); }).catch((e) => { logLine('hands_error', { error: String(e?.message ?? e).slice(0, 200) }); say("Hands couldn't start.", 'sad'); });
   }
   else if (id === 'hands:stop') { handsServer.stop(); panel(); }
+  else if (id === 'console:open') {
+    // CLU: the console (the original CLU's main view, CORE_UI.md) in their browser, from the same local server.
+    handsServer.start('/console').then(({ url }) => { openUrl(url); logLine('console_open', {}); }).catch((e) => { logLine('console_error', { error: String(e?.message ?? e).slice(0, 200) }); say("The console couldn't start.", 'sad'); });
+  }
   else if (id === 'tools:verify') { toolVerify = { ...toolRecord.verify(), at: Date.now() }; logLine('record_verify', { ok: toolVerify.ok, records: toolVerify.records }); panel(); }
   else if (id === 'recentactivity') { config.recentActivity = config.recentActivity === false; saveConfig(); if (!config.recentActivity) activity.clear(); menu(); }
   else if (id === 'learnskills') { config.learnSkills = config.learnSkills === false; saveConfig(); if (!config.learnSkills) dropLearn(); menu(); }

@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CLU · Console</title>
+  <link rel="stylesheet" href="/console.css">
+</head>
+<body>
+  <div class="console" id="console">
+    <header class="top panel" aria-label="CLU">
+      <span class="mark" aria-hidden="true"><svg viewBox="0 0 40 40"><polygon points="20,2 36,11 36,29 20,38 4,29 4,11" /><text x="20" y="25">CLU</text></svg></span>
+      <strong class="name">CLU</strong>
+      <span class="chip" id="device" title="This computer">This computer</span>
+      <span class="chip" id="processing" title="Where answers are computed">Processing: …</span>
+      <span class="spacer"></span>
+      <button type="button" class="btn" id="drawer-system" aria-controls="system" aria-expanded="false">System</button>
+      <button type="button" class="btn" id="drawer-core" aria-controls="core" aria-expanded="false">Core</button>
+    </header>
+
+    <aside class="col system" id="system" aria-label="System">
+      <section class="panel"><h2>Clock</h2><div class="big" id="clock">--:--</div><div class="muted" id="date"></div><div class="muted" id="uptime"></div></section>
+      <section class="panel"><h2>System</h2><dl id="sys"></dl></section>
+      <section class="panel"><h2>Activity</h2><ol class="stages" id="stages" aria-label="The current request">
+        <li data-stage="input">Input</li><li data-stage="analysis">Analysis</li><li data-stage="answer">Answer</li><li data-stage="output">Output</li></ol>
+        <ul class="feed" id="activity" aria-live="polite"></ul></section>
+      <section class="panel"><h2>Today</h2><ul class="feed" id="today"></ul><div class="muted" id="today-more"></div></section>
+    </aside>
+
+    <main class="terminal panel" aria-label="Terminal">
+      <div class="tabs" role="tablist" aria-label="Workspaces">
+        <button role="tab" id="tab-main" data-ws="main" aria-selected="true">Main</button>
+        <button role="tab" id="tab-chat" data-ws="chat" aria-selected="false">Chat</button>
+        <button role="tab" id="tab-memory" data-ws="memory" aria-selected="false">Memory</button>
+        <button role="tab" id="tab-diary" data-ws="diary" aria-selected="false">Diary</button>
+        <button role="tab" id="tab-tools" data-ws="tools" aria-selected="false">Tools</button>
+      </div>
+      <div class="wshead"><span id="ws-title">Main</span><span class="status" id="status" role="status">Ready</span>
+        <button type="button" class="btn warn" id="interrupt" disabled>Interrupt</button></div>
+      <div class="workspace" id="workspace" tabindex="0" aria-live="polite"></div>
+      <form class="cmd" id="cmd" autocomplete="off">
+        <label for="line" class="prompt">CLU›</label>
+        <input id="line" name="line" spellcheck="false" placeholder="Ask CLU, or /help" aria-label="Command line">
+        <button type="button" class="btn" id="kbd-toggle" aria-controls="keyboard" aria-expanded="false" title="On-screen keyboard">⌨</button>
+        <button type="submit" class="btn primary" id="send" disabled>Send</button>
+      </form>
+      <div class="keyboard" id="keyboard" hidden aria-label="On-screen keyboard"></div>
+    </main>
+
+    <aside class="col core" id="core" aria-label="CLU core">
+      <section class="panel corebox"><h2>CLU core</h2>
+        <svg class="rings" id="rings" viewBox="0 0 200 200" aria-hidden="true">
+          <circle class="ring r1" cx="100" cy="100" r="88" /><circle class="ring r2" cx="100" cy="100" r="72" />
+          <g id="segments"></g>
+          <polygon class="hex" points="100,70 126,85 126,115 100,130 74,115 74,85" /><text x="100" y="106">CLU</text>
+        </svg>
+        <dl id="coreinfo"></dl></section>
+      <section class="panel"><h2>Voice</h2><div id="voice" class="muted">No signal</div></section>
+      <section class="panel"><h2>Modules</h2><div class="modules" id="modules"></div></section>
+    </aside>
+  </div>
+  <script src="/console.js"></script>
+</body>
+</html>

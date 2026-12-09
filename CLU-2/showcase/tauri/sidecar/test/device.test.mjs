@@ -133,7 +133,7 @@ await assert.rejects(req(port, '/'), 'stopped: gone');
 ok('Hands server: 127.0.0.1, Host and Origin checked, single-use code, token for data, strict CSP, only its files, stops');
 
 // 7. Packaged with the app, and the pack lives in CLU's data folder (no tool can write it).
-assert.match(src('bundle.sh'), /cp hands\/hands\.html hands\/hands\.css hands\/hands\.js hands\/gestures\.cjs dist\/hands\//);
+assert.match(src("bundle.sh"), /cp hands\/hands\.html hands\/hands\.css hands\/hands\.js hands\/gestures\.cjs hands\/console\.html hands\/console\.css hands\/console\.js dist\/hands\//);
 assert.match(side, /createGesturePack\(\{ dir: \(\) => path\.join\(STORE_DIR, 'Gesture'\)/);
 const { checkWrite, BLOCK } = await import('../safety.mjs');
 assert.equal(checkWrite('~/CLU 2/Data/Gesture/vision_bundle.mjs', '/home/u').level, BLOCK);

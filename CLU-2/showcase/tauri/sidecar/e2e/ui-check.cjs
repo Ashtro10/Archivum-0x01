@@ -97,6 +97,24 @@ const ok = (m) => console.log(`  ok ${m}`);
     await m.click('[data-k="pin:f3"]'); await m.waitForTimeout(300);
     assert.match(await m.innerText('#facts-box li:has([data-k="pin:f3"]) small'), /Pinned/);
     ok('memory browser: by kind and category; add (empty refused); edit keeps the version before; pin');
+    // Working notes (Memory → Working notes): listed with kind and time left; add by hand; Keep as a memory opens the
+    // editor with the note and the note goes once it's saved; Dismiss.
+    await m.click('#tab-working'); await m.waitForTimeout(300);
+    const notes = () => m.$$eval('#mem-panel li .text', (l) => l.map((x) => x.firstChild.textContent));
+    assert.deepEqual(await notes(), ["I'm at the airport right now", 'Parked on level 3']);
+    assert.match(await m.innerText('#mem-panel li:first-child small'), /Note · expires in \d+ h/);
+    await m.fill('#working-text', 'Laptop charger is in the car'); await m.click('[data-k="wkind:plan"]'); await m.waitForTimeout(150); await m.click('[data-k="working-add"]'); await m.waitForTimeout(300);
+    assert.equal((await notes())[0], 'Laptop charger is in the car');
+    assert.match(await m.innerText('#mem-panel li:first-child small'), /Plan · .* · added by you/);
+    await m.click('[data-k="wkeep:w2"]'); await m.waitForTimeout(400);
+    assert.equal(await m.inputValue('#mem-text'), 'Parked on level 3', 'Keep as a memory: the editor, with the note');
+    await m.selectOption('#mem-category', 'temporary'); await m.click('[data-k="memsave"]'); await m.waitForTimeout(400);
+    assert.ok((await rows()).includes('Parked on level 3: Parked on level 3') || (await rows()).includes('Parked on level 3'), 'saved as a memory');
+    await m.click('#tab-working'); await m.waitForTimeout(300);
+    assert.ok(!(await notes()).includes('Parked on level 3'), 'and the note is gone');
+    await m.click('[data-k="wdrop:w1"]'); await m.waitForTimeout(300);
+    assert.deepEqual(await notes(), ['Laptop charger is in the car'], 'dismissed');
+    ok('working notes: listed with kind and time left; added by hand; kept as a memory (then gone); dismissed');
     await m.close();
   }
   // CLU's talks with ISHA and MALVEX (Memory → Companions): listed, searched, opened word for word with who and when.

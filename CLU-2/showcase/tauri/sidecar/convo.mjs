@@ -159,9 +159,10 @@ In this mode you have no tools. If answering properly needs one (the screen, a f
 }
 
 /** The small per-request block (time zone, relevant facts, open commitments) put before their newest message. */
-export function chatLive({ user, facts = [], commitments = '', extra = '' }) {
+export function chatLive({ user, facts = [], commitments = '', notes = '', extra = '' }) {
   const lines = [];
   if (facts.length) lines.push(`What you know about ${user}:\n${facts.map((f) => `- ${f}`).join('\n')}`);
+  if (notes) lines.push(notes); // CLU: working notes (working.mjs notesBlock)
   if (commitments) lines.push(`Their open commitments:\n${commitments}`);
   if (extra) lines.push(extra);
   return lines.length ? `<about-them>\n${lines.join('\n')}\n</about-them>\n` : '';

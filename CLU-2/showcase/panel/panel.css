@@ -282,6 +282,9 @@ html, body { height: 100%; background: transparent; }
 .memdetail dt { color: var(--ink-2); }
 .memdetail dd { margin: 0; }
 .memrev summary { cursor: pointer; font-size: var(--t-small); color: var(--ink-2); }
+/* CLU: working notes (Memory → Working notes): the add row. */
+.worknew { display: flex; gap: 8px; align-items: center; margin: 6px 0; }
+.worknew .field { flex: 1 1 auto; }
 /* CLU 2: a talk of CLU's with ISHA or MALVEX, word for word: who spoke (in the accent), when, then what they said. */
 .talk-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
 .talk-head p { margin: 0; color: var(--ink-2); }

@@ -28,6 +28,7 @@ import {
   addFact, applySynced, syncSnapshot, DIR as STORE_DIR, repeatLabel, startOfDay, applyFold, approxTokens, archiveFolded, clearFacts, clearFinished, compactTrigger, fitContext, flushWrites, forgetFact, isSummary, listItems, listFacts, nextDue, pickFacts, planFold,
   touchFacts, createFact, factRevisions, factsForPass, getFact, instructionFacts, pinFact, updateFact, forDisk, forProvider, loadLatestSession, newSession, openCommitments, pruneSessions, readJson, recentSessions, saveSession, takeDueReminders, updateCommitment, writeJson,
 } from './store.mjs';
+import { KIND_LABELS as NOTE_KINDS, createWorkingNotes, findNotes, hoursOf, notesBlock } from './working.mjs';
 import { CATEGORIES, CERTAINTY, IMPORTANCE, KINDS, SELECTABLE, instructionsBlock, isInstruction, promptText, view as memoryView } from './memorymodel.mjs';
 import { feedbackOf, foldInput, rateTarget, foldPrompt, lessonInput, lessonPrompt, memoryInput, memoryPrompt, oneShot, parseBrain, parseLesson, parseSkill, shouldLearn, skillInput, skillPrompt, soundsWrong, transcript } from './brain.mjs';
 import { briefNote } from './brief.mjs';
@@ -223,6 +224,10 @@ const companions = createCompanionStore({ read: () => readJson(COMPANIONS_PATH, 
 // CLU 2: CLU's private talks with ISHA and MALVEX, word for word (companions.mjs createTranscripts): for the user to read
 // in the panel (Memory → Companions), never given to a model.
 const transcripts = createTranscripts({ dir: path.join(STORE_DIR, 'Companions') });
+// CLU: working notes (working.mjs): short-lived details from what they say, apart from long-term memory.
+const working = createWorkingNotes({ read: () => readJson(path.join(STORE_DIR, 'working.json'), { backup: true }), write: (d) => writeJson(path.join(STORE_DIR, 'working.json'), d, { backup: true }), hours: () => hoursOf(config.workingHours) });
+/** This conversation's working notes (and those added by hand), for CLU's request; '' for a companion or none. */
+const notesNow = () => (persona() === 'clu' && !companionOn() ? notesBlock(working.list({ conversationId: session?.id ?? null })) : '');
 // Talks from before transcripts were kept in the journal with their lines: moved over once (no time per line was kept).
 (async () => {
   for (const { w, j } of companions.withLines()) {
@@ -239,6 +244,8 @@ async function onPanelMemory(m) {
   const r = m.op === 'add' ? await createFact(fields) : m.op === 'update' && typeof m.id === 'string' ? await updateFact(m.id, fields) : { error: 'Nothing to save.' };
   if (r.error) { panelNote(r.error, true); return; }
   logLine('memory_edit', { what: m.op, category: r.fact.category ?? 'core_fact', unchanged: !!r.unchanged });
+  // Kept from a working note (Keep as a memory): the note goes once the memory is saved, as in the original.
+  if (m.op === 'add' && typeof m.fromWorking === 'string' && await working.remove(m.fromWorking)) logLine('working_note', { kept: 1 });
   if (m.op === 'add') memOpen = null;
   panelNote(m.op === 'add' ? 'Saved.' : r.unchanged ? 'Nothing changed.' : 'Saved. The earlier version is kept.');
   menu();
@@ -949,7 +956,7 @@ ${frontNow ? `${frontNow}\n` : ''}${liveLine(live)}${lookLine(session?.looks, pe
 ${VOICE_OK ? `- Voice: ${!config.voice ? 'off' : voiceReady() ? `on; ${HOTKEYS_OK ? `${userName} holds ${talkWords()} to talk` : `${userName} presses the key they bound to ${BIND.talk} to start talking and again to send (a pause sends too)`}${config.autoListen ? (config.listenEvery ? `. Auto-listen is on for every reply: after each spoken reply the mic opens by itself for ${listenSecs()} seconds, so they can just keep talking` : '. Auto-listen is on: when your reply to a spoken question ends with a question, the mic opens by itself for their answer') : ''}${!WAKE_OK ? '. There is no wake word on this computer: to talk they use the talk keys' : ''}${WAKE_OK && config.wakeWord ? `. Wake word is on: ${userName} can also say "Hey ${wakeName(config)}" to start talking hands-free, and what they say right after it is the request (a request that still starts with "Hey ${wakeName(config)}" is them waking you, not calling you by another name: never correct it)${config.wakeName ? ` (they chose "${config.wakeName}" as the wake word; your own name is unchanged)` : ''}` : ''}` : `on, but the speech model isn't downloaded yet (${voiceModel.status === 'downloading' ? 'downloading now' : `the Listening page in ${PANEL}`})`}.` : ''}
 - Shortcuts: ${HOTKEYS_OK ? `${keys().write ? `type a question to you: a quick tap of ${writeWords()} (press both and let go), which opens a text field beside the cursor (Enter sends, Shift+Enter adds a line, Esc or another tap closes it)` : `the tap that opens a text field to type a question is turned off (the Ask button in ${PANEL} still opens it; the Shortcuts page there turns the tap back on)`}; show or hide you ${keyWords(keys().summon)}` : `on this Wayland desktop no app can have global shortcuts, so ${userName} binds keys to these commands in their desktop's keyboard settings: ${BIND.summon} (show or hide you), ${BIND.ask} (ask you), ${BIND.list} (the list), ${BIND.talk} (talk) and ${BIND.panel} (the panel)`}${SNAP_OK ? `; ask about an area ${keyWords(keys().snap)}` : ''}${CIRCLE_OK ? "; while holding the talk keys, moving the cursor round something circles it (no clicking; it snaps shut with a click when the circle closes, and loose lines don't count) and you'll see what they circled" : ''}${HOTKEYS_OK ? `; show the list ${keyWords(keys().list)}` : ''}.${HANDS_OK ? '' : ' Asking about an area, reading app windows, finding things on screen by their words and working other apps need the CLU app, which isn\'t running here; draw there with x, y from a screenshot.'}`;
   const memory = `${open ? `Open commitments:\n${open}` : 'No open commitments.'}${done ? `\nDone today (ticked off on the list or by you; still shown struck through until midnight):\n${done}` : ''}
-${facts.length ? `What you know about ${userName}${total > facts.length ? ` (${facts.length} most relevant of ${total})` : ''}:\n${facts.map((f) => `- ${f.id}${f.pinned ? ' (pinned)' : ''}: ${promptText(f)}`).join('\n')}` : `You don't know anything lasting about ${userName} yet.`}${working ? `\n${working}` : ''}${scheduled ? `\nScheduled jobs (update_job changes them):\n${scheduled}` : ''}${learned ? `\nSkills you've learned (use_skill reads the steps):\n${learned}` : ''}`;
+${facts.length ? `What you know about ${userName}${total > facts.length ? ` (${facts.length} most relevant of ${total})` : ''}:\n${facts.map((f) => `- ${f.id}${f.pinned ? ' (pinned)' : ''}: ${promptText(f)}`).join('\n')}` : `You don't know anything lasting about ${userName} yet.`}${notesNow() ? `\n${notesNow()}` : ''}${working ? `\n${working}` : ''}${scheduled ? `\nScheduled jobs (update_job changes them):\n${scheduled}` : ''}${learned ? `\nSkills you've learned (use_skill reads the steps):\n${learned}` : ''}`;
   return { turn, memory };
 };
 // Lite mode (#73, lite.mjs): a lighter agent for small and local models.
@@ -1840,7 +1847,7 @@ async function chatTurn(sent, words, { companion = null, image = false } = {}) {
   // CLU's memory of them is CLU's: a companion gets none of it (only its own notes, and for ISHA what CLU told her).
   const facts = companion ? [] : pickFacts(words, 8);
   if (!companion) lastFactIds = facts.map((f) => f.id);
-  const about = companion ? '' : chatLive({ user: userName, facts: facts.map(promptText), commitments: commitmentsText() });
+  const about = companion ? '' : chatLive({ user: userName, facts: facts.map(promptText), commitments: commitmentsText(), notes: notesNow() });
   if (image) extra = `${extra ? `${extra}\n` : ''}(They attached part of their screen. You can't see pictures: only CLU can look at the screen.)`;
   const content = `${sent}${about ? `\n${about}` : ''}${extra ? `\n${extra}` : ''}`;
   const chat = new Agent({
@@ -2260,6 +2267,13 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     ink.endRequest();
     // Asked by voice and answered with a question: the overlay opens the mic once the reply has been typed and said.
     // A reminder nudge, with "Listen after reminders" on: the same hands-free listen, for "snooze 10 minutes".
+    // CLU: temporary details in what they said to CLU ("I'm at the airport right now") become working notes of this
+    // conversation, by the original's rules (no model call). Never from a companion's conversation; off in the panel.
+    if (turnWords && persona() === 'clu' && !companionOn() && config.workingNotes !== false) {
+      const found = findNotes(turnWords);
+      for (const t of found) await working.add(t, { kind: 'note', conversationId: session?.id ?? null });
+      if (found.length) { logLine('working_note', { added: found.length }); panel(); }
+    }
     const liveNext = live.on && !live.ending && byVoice;
     const listen = !stalled && !controller.signal.aborted && ((byVoice && autoListenOn() && listensAfter(lastReply, config.listenEvery)) || liveNext || (listenAfter && snoozeListenOn())) ? { turn, speech: voice?.id ?? null } : null;
     if (live.on && byVoice) { live.turns++; if (live.ending) endLive('bye'); else if (stalled || controller.signal.aborted) endLive('stopped'); }
@@ -2981,6 +2995,8 @@ function panelState() {
     // with its earlier versions.
     facts: listFacts().slice().reverse().map(memoryView),
     memoryKinds: { categories: SELECTABLE.map(({ id, label, kind }) => ({ id, label, kind })), allCategories: CATEGORIES.map(({ id, label, kind, legacy }) => ({ id, label, kind, legacy: !!legacy })), kinds: KINDS, certainty: CERTAINTY, importance: IMPORTANCE },
+    // CLU: working notes (all that haven't expired, newest first) and their settings.
+    workingNotes: { on: config.workingNotes !== false, hours: hoursOf(config.workingHours), notes: working.list().map((n) => ({ ...n, kindLabel: NOTE_KINDS[n.kind] ?? n.kind })) },
     memoryOpen: memOpen && getFact(memOpen) ? { id: memOpen, revisions: factRevisions(memOpen).map((r) => ({ ...r, categoryLabel: memoryView(r).categoryLabel })) } : null,
     // CLU 2: MALVEX's and ISHA's own memory (their notes, what CLU told ISHA, their talks with CLU), and the character now.
     persona: persona(), companions: companions.snapshot(), talks: talksState(), companionChats: config.companionChats !== false,
@@ -3169,6 +3185,10 @@ async function onMenu(id, via) {
   else if (id.startsWith('fact:pin:')) { const [, , fid, on] = id.split(':'); const r = await pinFact(fid, on === '1'); if (r.error) panelNote(r.error, true); else logLine('memory_edit', { what: on === '1' ? 'pin' : 'unpin' }); menu(); }
   else if (id.startsWith('fact:open:')) { memOpen = getFact(id.slice(10)) ? id.slice(10) : null; panel(); }
   else if (id === 'fact:close') { memOpen = null; panel(); }
+  // CLU: working notes (panel → Memory → Working notes): dismiss one; notice them or not; how long they last.
+  else if (id.startsWith('working:drop:')) { if (await working.remove(id.slice(13))) logLine('working_note', { dismissed: 1 }); panel(); }
+  else if (id === 'working:on') { config.workingNotes = config.workingNotes === false; saveConfig(); panel(); }
+  else if (id.startsWith('working:hours:')) { const h = Number(id.slice(14)); if (hoursOf(h) === h) { config.workingHours = h; saveConfig(); } panel(); }
   // CLU 2: deleting a companion's note, or something CLU told ISHA: companion:forget:<who>:<id>
   else if (id.startsWith('talks:')) { // CLU 2: the panel's transcripts of CLU's talks with ISHA and MALVEX
     const [, what, ...rest] = id.split(':'), v = rest.join(':');
@@ -3627,6 +3647,10 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     if (storageKeyProvider(id) !== m.provider) return;
     apiKeyLogin(id, m.key.slice(0, 1000)).then(() => panelNote(signedIn.get(m.provider) ? `${label} is connected.` : `That ${label} key didn't work.`, !signedIn.get(m.provider)))
       .catch((e) => { const p = problem('key', e, { store: KEY_STORE }); panelNote(p.text, true, p); });
+  } else if (m.type === 'panel_working') { // CLU: a working note added by hand (it belongs to no conversation)
+    working.add(String(m.text ?? ''), { kind: typeof m.kind === 'string' ? m.kind : 'note' })
+      .then((r) => { if (r.error) panelNote(r.error, true); else { logLine('working_note', { added: 1, byHand: true }); panel(); } })
+      .catch((e) => { console.error('panel_working', e); panelNote("That note didn't save. Try again.", true); });
   } else if (m.type === 'panel_memory') { // CLU: the memory editor's Save (add or edit)
     onPanelMemory(m).catch((e) => { console.error('panel_memory', e); panelNote("That memory didn't save. Try again.", true); });
   } else if (m.type === 'panel_local_add' && typeof m.label === 'string' && typeof m.baseUrl === 'string') {

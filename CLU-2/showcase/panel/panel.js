@@ -452,12 +452,13 @@
   // ---------------------------------------------------------------- Memory
   // Two tabs, What I remember and Commitments, each a page at a time; Get to know me at the end of the tab row.
   function memory() {
-    const on = ['commits', 'companions'].includes(ui.mtab) ? ui.mtab : 'facts';
+    const on = ['commits', 'companions', 'working'].includes(ui.mtab) ? ui.mtab : 'facts';
+    const nw = state.workingNotes?.notes.length ?? 0;
     return [
       el('div', { className: 'mhead' },
-        tabRow('Memory', 'mem-panel', [['facts', 'What I remember'], ['commits', 'Commitments'], ['companions', 'Companions']], on, (id) => { ui.mtab = id; }),
+        tabRow('Memory', 'mem-panel', [['facts', 'What I remember'], ['working', nw ? `Working notes ${nw}` : 'Working notes'], ['commits', 'Commitments'], ['companions', 'Companions']], on, (id) => { ui.mtab = id; }),
         link('Get to know me', () => act('intro', true), { k: 'intro', disabled: state.intro })),
-      ...(on === 'commits' ? commitList() : on === 'companions' ? companionList() : factList()),
+      ...(on === 'commits' ? commitList() : on === 'companions' ? companionList() : on === 'working' ? workingList() : factList()),
     ];
   }
   // ---------------------------------------------------------------- Abilities
@@ -558,11 +559,11 @@
     const save = () => {
       if (!d.text.trim()) { note('A memory needs some text.', true); return $('mem-text')?.focus(); }
       ui.memSaved = { id, draft: { ...d } };
-      send({ type: 'panel_memory', op: id === 'new' ? 'add' : 'update', id: id === 'new' ? undefined : id,
+      send({ type: 'panel_memory', op: id === 'new' ? 'add' : 'update', id: id === 'new' ? undefined : id, fromWorking: id === 'new' ? ui.memFromWorking ?? undefined : undefined,
         fields: { title: d.title, text: d.text, when: d.when, people: d.people, places: d.places, category: d.category, certainty: d.certainty, importance: Number(d.importance), pinned: d.pinned } });
-      ui.memEdit = null; ui.memDraft = null; if (id !== 'new') act('fact:close'); render('memadd');
+      ui.memEdit = null; ui.memDraft = null; ui.memFromWorking = null; if (id !== 'new') act('fact:close'); render('memadd');
     };
-    const cancel = () => { ui.memEdit = null; ui.memDraft = null; if (id !== 'new') act('fact:close'); render('memadd'); };
+    const cancel = () => { ui.memEdit = null; ui.memDraft = null; ui.memFromWorking = null; if (id !== 'new') act('fact:close'); render('memadd'); };
     const open = state.memoryOpen?.id === id ? state.memoryOpen : null;
     const when = (t) => (t ? new Date(t).toLocaleString(undefined, { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' }) : '');
     return el('div', { className: 'group memedit', role: 'form', 'aria-label': id === 'new' ? 'Add memory' : 'Edit memory' },
@@ -589,6 +590,37 @@
         open?.revisions.length ? el('ol', { className: 'list' }, ...open.revisions.map((r) => el('li', { className: 'item mem' },
           el('span', { className: 'text', dir: 'auto' }, memText(r), el('small', { textContent: `${when(r.at)} · ${r.categoryLabel}${r.pinned ? ' · pinned' : ''} · ${r.reason === 'memory pass' ? 'changed by CLU after a conversation' : r.reason}` })))))
           : el('p', { className: 'empty', textContent: 'None: it hasn\'t been changed.' })) : null);
+  }
+  // CLU: working notes (the original CLU's Working notes tab): short-lived details, expiring on their own; Keep as a
+  // memory opens the memory editor with one (the note goes once that's saved), Dismiss removes it; add one by hand.
+  const HOURS = [[4, '4 hours'], [12, '12 hours'], [24, '1 day'], [48, '2 days'], [72, '3 days'], [168, '1 week']];
+  function workingList() {
+    const w = state.workingNotes ?? { on: true, hours: 24, notes: [] };
+    ui.wDraft ??= { text: '', kind: 'note' };
+    const left = (t) => { const h = Math.max(0, Math.round((t - Date.now()) / 3_600_000)); return h < 1 ? 'expires within the hour' : h < 48 ? `expires in ${h} h` : `expires in ${Math.round(h / 24)} days`; };
+    const addNote = () => {
+      const t = ui.wDraft.text.trim();
+      if (!t) return $('working-text')?.focus();
+      send({ type: 'panel_working', text: t, kind: ui.wDraft.kind });
+      ui.wDraft = { text: '', kind: ui.wDraft.kind }; render('working-add');
+    };
+    const keep = (n) => { ui.mtab = 'facts'; ui.memEdit = 'new'; ui.memFromWorking = n.id; ui.memDraft = { ...draftOf(null), title: n.text.slice(0, 60), text: n.text }; render('memadd'); };
+    return [el('div', { className: 'group', role: 'tabpanel', id: 'mem-panel', 'aria-labelledby': 'tab-working' },
+      el('p', { className: 'why wrap', textContent: 'Short-lived notes: today\'s plans and temporary details. They expire on their own and are never part of long-term memory unless you keep them.' }),
+      el('div', { className: 'keyform worknew' },
+        el('span', { className: 'px field' }, el('input', { id: 'working-text', value: ui.wDraft.text, placeholder: 'e.g. Parked on level 3', 'aria-label': 'Note', maxLength: 2000, autocomplete: 'off',
+          on: { input: (e) => { ui.wDraft.text = e.target.value; }, keydown: (e) => { if (e.key === 'Enter') { e.preventDefault(); addNote(); } } } })),
+        btn('Add note', addNote, { k: 'working-add' })),
+      picks('Kind', [['note', 'Note'], ['task', 'Task'], ['plan', 'Plan']], ui.wDraft.kind, (v) => { ui.wDraft.kind = v; render(`wkind:${v}`); }, 'wkind'),
+      w.notes.length ? el('ul', { className: 'list' }, ...w.notes.map((n) => el('li', { className: 'item mem' },
+        el('span', { className: 'text', dir: 'auto', title: n.text }, n.text, el('small', { textContent: `${n.kindLabel} · ${left(n.expiresAt)}${n.conversationId ? '' : ' · added by you'}` })),
+        el('span', { className: 'row-btns' },
+          link('Keep as a memory', () => keep(n), { k: `wkeep:${n.id}`, aria: `Keep as a memory: ${n.text}` }),
+          link('Dismiss', () => act(`working:drop:${n.id}`), { k: `wdrop:${n.id}`, aria: `Dismiss: ${n.text}` })))))
+        : el('p', { className: 'empty', textContent: 'No working notes.' }),
+      toggle('Notice short-lived details', 'When you tell me something for now ("I\'m at the airport right now"), I keep it as a working note for this conversation.', w.on, () => act('working:on'), 'working-on'),
+      el('div', { className: 'setting' }, el('span', { id: 'lbl-working-hours' }, 'They last', el('small', { className: 'wrap', textContent: 'Then they\'re gone, unless you keep them as a memory.' })),
+        picks('How long working notes last', HOURS, w.hours, (v) => act(`working:hours:${v}`), 'whours')))];
   }
   function factList() {
     const meta = memMeta(), all = state.facts, q = ui.q.trim().toLowerCase();
@@ -1493,6 +1525,9 @@
           importance: [[0, 'Normal'], [1, 'Important'], [2, 'Very important']].map(([id, label]) => ({ id, label })) };
       })(),
       memoryOpen: null,
+      workingNotes: { on: true, hours: 24, notes: [
+        { id: 'w1', conversationId: 's1', kind: 'note', kindLabel: 'Note', text: "I'm at the airport right now", createdAt: at - 36e5, expiresAt: at + 20 * 36e5 },
+        { id: 'w2', conversationId: null, kind: 'task', kindLabel: 'Task', text: 'Parked on level 3', createdAt: at - 72e5, expiresAt: at + 3 * 36e5 }] },
       commitments: [{ id: 'c1', text: 'Send the launch email', when: 'Fri 7 Nov, 10:00', overdue: false }, { id: 'c2', text: 'Book the dentist', when: 'Mon 3 Nov, 09:00', overdue: true }],
       jobs: [{ id: 'j1a2b3c', title: 'Tech news', paused: false, next: 'Thu 6 Nov, 08:00', repeat: 'weekdays', last: 'Last: Summed up 6 stories on AI chips and a Mac update', bad: false },
         { id: 'j4d5e6f', title: 'Tidy Downloads', paused: true, next: 'Paused', repeat: 'Fri', last: "Didn't run: Allow File Edits & Commands is off", bad: true }],
@@ -1594,6 +1629,12 @@
         const tick = setInterval(() => { const p = s.tts.model.progress; p.done = Math.min(p.total, p.done + p.total / 8); if (p.done >= p.total) { clearInterval(tick); Object.assign(s.tts.model, { installing: false, progress: null, state: 'ready', missing: 0, bad: 0 }); } window.__panel({ kind: 'state', state: s }); }, 300);
       }
       // CLU: the memory browser's actions, as the sidecar answers them (pin, open with revisions, add, edit).
+      // CLU: working notes, as the sidecar answers them.
+      if (args.msg?.type === 'panel_working') { const m = args.msg; s.workingNotes.notes.unshift({ id: `w${Date.now()}`, conversationId: null, kind: m.kind, kindLabel: { note: 'Note', task: 'Task', plan: 'Plan' }[m.kind], text: m.text, createdAt: Date.now(), expiresAt: Date.now() + s.workingNotes.hours * 36e5 }); setTimeout(() => window.__panel({ kind: 'state', state: s }), 60); }
+      if (id.startsWith('working:drop:')) { s.workingNotes.notes = s.workingNotes.notes.filter((n) => n.id !== id.slice(13)); setTimeout(() => window.__panel({ kind: 'state', state: s }), 60); }
+      if (id === 'working:on') { s.workingNotes.on = !s.workingNotes.on; setTimeout(() => window.__panel({ kind: 'state', state: s }), 60); }
+      if (id.startsWith('working:hours:')) { s.workingNotes.hours = Number(id.slice(14)); setTimeout(() => window.__panel({ kind: 'state', state: s }), 60); }
+      if (args.msg?.type === 'panel_memory' && args.msg.fromWorking) s.workingNotes.notes = s.workingNotes.notes.filter((n) => n.id !== args.msg.fromWorking);
       if (args.msg?.type === 'panel_memory') {
         const m = args.msg, f = m.fields, cat = s.memoryKinds.categories.find((c) => c.id === f.category) ?? s.memoryKinds.categories[0];
         const list = (v) => String(v ?? '').split(',').map((x) => x.trim()).filter(Boolean);

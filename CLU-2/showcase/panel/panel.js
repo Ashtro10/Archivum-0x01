@@ -452,13 +452,14 @@
   // ---------------------------------------------------------------- Memory
   // Two tabs, What I remember and Commitments, each a page at a time; Get to know me at the end of the tab row.
   function memory() {
-    const on = ['commits', 'companions', 'working', 'diary'].includes(ui.mtab) ? ui.mtab : 'facts';
+    const on = ['commits', 'companions', 'working', 'diary', 'suggest'].includes(ui.mtab) ? ui.mtab : 'facts';
+    const ns = state.suggest?.count ?? 0;
     const nw = state.workingNotes?.notes.length ?? 0;
     return [
       el('div', { className: 'mhead' },
-        tabRow('Memory', 'mem-panel', [['facts', 'What I remember'], ['working', nw ? `Working notes ${nw}` : 'Working notes'], ['diary', 'Diary'], ['commits', 'Commitments'], ['companions', 'Companions']], on, (id) => { ui.mtab = id; }),
+        tabRow('Memory', 'mem-panel', [['facts', 'What I remember'], ['working', nw ? `Working notes ${nw}` : 'Working notes'], ['diary', 'Diary'], ['suggest', ns ? `Suggestions ${ns}` : 'Suggestions'], ['commits', 'Commitments'], ['companions', 'Companions']], on, (id) => { ui.mtab = id; }),
         link('Get to know me', () => act('intro', true), { k: 'intro', disabled: state.intro })),
-      ...(on === 'commits' ? commitList() : on === 'companions' ? companionList() : on === 'working' ? workingList() : on === 'diary' ? diaryPage() : factList()),
+      ...(on === 'commits' ? commitList() : on === 'suggest' ? suggestList() : on === 'companions' ? companionList() : on === 'working' ? workingList() : on === 'diary' ? diaryPage() : factList()),
     ];
   }
   // ---------------------------------------------------------------- Abilities
@@ -759,6 +760,21 @@
             e.kept ? link('Open the memory', () => openMemory(e), { k: `dmem:${e.id}`, aria: `Open the memory kept from: ${e.title}` }) : link('Keep as memory', () => keep(e), { k: `dkeep:${e.id}`, aria: `Keep as memory: ${e.title}` }),
             armed('Delete', 'Confirm', `ddel:${e.id}`, `diary:delete:${e.id}`, `Delete: ${e.title}`))))))))
         : el('p', { className: 'empty', textContent: d.q ? `No entry with "${d.q}".` : 'Nothing yet. Write one, or say "add to my diary: …".' }))];
+  }
+  // CLU: what I'd remember, waiting for your yes (the original's memory.formation "suggest" and its queue).
+  function suggestList() {
+    const g = state.suggest ?? { formation: 'auto', choices: [], items: [], count: 0 };
+    return [el('div', { className: 'group', role: 'tabpanel', id: 'mem-panel', 'aria-labelledby': 'tab-suggest' },
+      el('p', { className: 'sub', textContent: 'After a conversation, what I learn about you' }),
+      picks('Learning from conversations', g.choices, g.formation, (v) => act(`formation:${v}`), 'formation',
+        { auto: 'I save what I learn, as now.', suggest: 'I list it here first; only what you keep is saved.', off: 'I keep nothing from conversations (you can still add memories yourself).' }),
+      g.items.length ? el('ul', { className: 'list', 'aria-label': 'Suggestions' }, ...g.items.map((x) => el('li', { className: 'item mem' },
+        el('span', { className: 'text', dir: 'auto' }, x.text, el('small', { textContent: `${x.replaces ? 'Updates a memory · ' : ''}${stamp(x.at)}` })),
+        el('span', { className: 'row-btns' },
+          link('Keep', () => act(`suggest:yes:${x.id}`), { k: `sg:yes:${x.id}`, aria: `Keep as a memory: ${x.text}` }),
+          link('No', () => act(`suggest:no:${x.id}`), { k: `sg:no:${x.id}`, aria: `Don't keep: ${x.text}` })))))
+        : el('p', { className: 'empty', textContent: g.formation === 'suggest' ? 'Nothing waiting.' : 'Nothing waiting. Choose “Suggest” to see what I learn before I keep it.' }),
+      g.items.length > 1 ? el('div', { className: 'links memacts' }, armed('Decline all', 'Confirm', 'sg:clear', 'suggest:clear', 'Decline every suggestion')) : null)];
   }
   function workingList() {
     const w = state.workingNotes ?? { on: true, hours: 24, notes: [] };
@@ -1205,6 +1221,19 @@
             el('span', { className: 'px field' }, el('input', { type: 'time', value: q.start, 'aria-label': 'Quiet hours start', 'data-k': 'quiet-start', on: { change: (e) => e.target.value && setp('quiet', { start: e.target.value }) } })),
             el('span', { className: 'px field' }, el('input', { type: 'time', value: q.end, 'aria-label': 'Quiet hours end', 'data-k': 'quiet-end', on: { change: (e) => e.target.value && setp('quiet', { end: e.target.value }) } })))) : null,
         q.on ? toggle('Mute my voice', 'In quiet hours I answer in text only.', q.muteSpeech, () => setp('quiet', { muteSpeech: !q.muteSpeech }), 'quiet-mute') : null),
+      (() => { const pr = state.proactive; if (!pr) return null;
+        const sw = (k, label, hint) => toggle(label, hint, pr[k], () => act(`proactive:${k}`), `proactive-${k}`);
+        return group('Speaking first', 'When I may start a conversation myself. Never in quiet hours.', null,
+          sw('on', 'Speak first', `At most ${pr.maxPerDay} a day, ${pr.gapHours} hours apart.`),
+          pr.on ? el('div', { className: 'reveal' },
+            sw('followUps', 'Follow-ups', 'Ask how a dated event you mentioned went (an exam, a trip).'),
+            sw('wellbeing', 'Well-being check-ins', 'If a recent memory says you were unwell or upset, ask how you are.'),
+            sw('checkIns', 'Evening check-in', 'Ask about your day between 6 and 9 pm, if we haven’t talked for a while.'),
+            sw('battery', 'Low battery', 'Say when the battery is at 15% or less and not charging.'),
+            el('p', { className: 'sub', textContent: 'At most a day' }), picks('At most a day', [1, 2, 3, 4].map((n) => [n, String(n)]), pr.maxPerDay, (v) => act(`proactive:max:${v}`), 'proactive-max'),
+            el('p', { className: 'sub', textContent: 'Hours apart' }), picks('Hours apart', [2, 4, 8].map((n) => [n, String(n)]), pr.gapHours, (v) => act(`proactive:gap:${v}`), 'proactive-gap'),
+            pr.history?.length ? el('p', { className: 'why wrap', textContent: `Last: “${pr.history[0].text}” (${stamp(pr.history[0].ts)})` }) : null) : null);
+      })(),
       group('Ending a live conversation', 'Besides “bye” and the like, saying one of these ends it.', null,
         el('label', { className: 'memf' }, el('span', {}, 'End phrases'),
           el('span', { className: 'px field' }, el('textarea', { id: 'persona-end', rows: 3, value: ui.endDraft ??= (p.endPhrases ?? []).join('\n'), 'aria-label': 'End phrases', on: { input: (e) => { ui.endDraft = e.target.value; enable('persona-end-save', ui.endDraft !== (p.endPhrases ?? []).join('\n')); } } })),
@@ -1822,6 +1851,9 @@
           { seq: 3, ts: at - 3e6, actor: 'agent:Scout', kind: 'tool.ok', subject: 'web_fetch', text: 'Read example.com' },
           { seq: 2, ts: at - 4e6, actor: 'clu', kind: 'tool.failed', subject: 'run_command', text: 'Ran a command' },
           { seq: 1, ts: at - 5e6, actor: 'clu', kind: 'tool.refused', subject: 'run_command', text: '' }] },
+      suggest: { formation: 'suggest', count: 2, choices: [['auto', 'Save what I learn'], ['suggest', 'Suggest, you approve'], ['off', 'Off']],
+        items: [{ id: 's1', text: 'Is training for a half marathon in March', at: at - 9e5 }, { id: 's2', text: 'Prefers tea to coffee', replaces: 'f1', at: at - 2e6 }] },
+      proactive: { on: true, maxPerDay: 2, gapHours: 4, battery: true, followUps: true, wellbeing: true, checkIns: true, history: [{ ts: at - 2e7, kind: 'checkin', text: 'How was your day?' }] },
       care: { busy: null, pending: null, restored: null, health: { ok: true, checkedAt: at - 36e5, counts: { memories: 42, diary: 3, documents: 2 }, line: 'Needs a repair: 2 earlier versions of memories that no longer exist', issues: [{ code: 'orphan_revisions', count: 2, detail: 'earlier versions of memories that no longer exist', repairable: true }] },
         backups: [{ name: 'clu-20261209-020000-auto', label: 'auto', createdAt: at - 5e6, files: 31, bytes: 482000, memories: 42 }, { name: 'clu-20261208-191500-manual', label: 'manual', createdAt: at - 3e7, files: 30, bytes: 470000, memories: 41 }] },
       hands: { installed: false, installing: false, version: '0.10.14', bytes: 17589787, progress: '', licence: 'Apache-2.0 (Google MediaPipe)', running: false },
@@ -1968,6 +2000,9 @@
       if (id.startsWith('fact:pin:')) { const [, , fid, on] = id.split(':'); const x = s.facts.find((y) => y.id === fid); if (x) x.pinned = on === '1'; setTimeout(() => window.__panel({ kind: 'state', state: s }), 60); }
       if (id.startsWith('fact:open:')) { const fid = id.slice(10); s.memoryOpen = { id: fid, revisions: (s.memoryRevisions?.[fid] ?? (fid === 'f1' ? [{ at: at - 8e6, reason: 'memory pass', text: 'Likes short answers', title: '', categoryLabel: 'Core fact', pinned: false }] : [])) }; setTimeout(() => window.__panel({ kind: 'state', state: s }), 60); }
       if (id.startsWith('tool:on:') || id.startsWith('tool:off:')) { const on = id.startsWith('tool:on:'), n = id.slice(on ? 8 : 9), x = s.tools.list.find((y) => y.name === n); if (x && !x.always) { x.on = on; s.tools.activity.unshift({ seq: s.tools.activity.length + 1, ts: Date.now(), actor: 'owner', kind: 'permission.tool-switch', subject: n, text: on ? 'switched on' : 'switched off' }); } setTimeout(() => window.__panel({ kind: 'state', state: s }), 60); }
+      if (id.startsWith('suggest:')) { const [, k, sid] = id.split(':'); s.suggest.items = k === 'clear' ? [] : s.suggest.items.filter((x) => x.id !== sid); s.suggest.count = s.suggest.items.length; if (k === 'yes') s.facts = [{ id: `f${Date.now()}`, text: 'Is training for a half marathon in March', when: '', whenLabel: '', categoryLabel: 'Core fact' }, ...s.facts]; setTimeout(() => window.__panel({ kind: 'state', state: s }), 60); }
+      if (id.startsWith('formation:')) { s.suggest.formation = id.slice(10); setTimeout(() => window.__panel({ kind: 'state', state: s }), 60); }
+      if (id.startsWith('proactive:')) { const [, k, v] = id.split(':'); if (k === 'max') s.proactive.maxPerDay = Number(v); else if (k === 'gap') s.proactive.gapHours = Number(v); else s.proactive[k] = !s.proactive[k]; setTimeout(() => window.__panel({ kind: 'state', state: s }), 60); }
       if (id === 'care:repair') { s.care.health = { ...s.care.health, issues: [], line: 'All good: 42 memories, 3 diary entries, 2 documents checked.', repaired: ['2 old versions of forgotten memories removed'], checkedAt: Date.now() }; setTimeout(() => window.__panel({ kind: 'state', state: s }), 60); }
       if (id.startsWith('care:restore:')) { s.care.pending = id.slice(13); setTimeout(() => window.__panel({ kind: 'state', state: s }), 60); }
       if (id === 'care:cancel') { s.care.pending = null; setTimeout(() => window.__panel({ kind: 'state', state: s }), 60); }

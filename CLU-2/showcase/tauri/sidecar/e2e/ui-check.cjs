@@ -222,6 +222,22 @@ const ok = (m) => console.log(`  ok ${m}`);
     await m.click('[data-k="care:cancel"]'); await m.waitForTimeout(400);
     assert.ok(!(await m.innerText('#pane-general')).includes('Restore waiting'), 'cancelled');
     ok('health: check result, repair; backups listed, restore confirmed then waiting for a restart, cancelled');
+    // Suggestions (Memory) and speaking first (Personality).
+    await m.click('#nav-memory'); await m.waitForTimeout(300);
+    await m.click('#tab-suggest'); await m.waitForTimeout(300);
+    assert.match(await m.innerText('#mem-panel'), /Is training for a half marathon in March[^]*Prefers tea to coffee\s+Updates a memory/);
+    await m.click('[data-k="sg:yes:s1"]'); await m.waitForTimeout(300);
+    await m.click('[data-k="sg:no:s2"]'); await m.waitForTimeout(300);
+    assert.match(await m.innerText('#mem-panel'), /Nothing waiting\./);
+    await m.click('[data-k="formation:off"]'); await m.waitForTimeout(300);
+    assert.equal(await m.getAttribute('[data-k="formation:off"]', 'aria-checked'), 'true');
+    await m.click('#nav-personality'); await m.waitForTimeout(300);
+    assert.match(await m.innerText('#pane-personality'), /Speaking first[^]*At most 2 a day, 4 hours apart[^]*Last: “How was your day\?”/);
+    await m.click('[data-k="proactive-wellbeing"]'); await m.waitForTimeout(300);
+    assert.equal(await m.getAttribute('[data-k="proactive-wellbeing"]', 'aria-checked'), 'false');
+    await m.click('[data-k="proactive-on"]'); await m.waitForTimeout(300);
+    assert.ok(!(await m.$('[data-k="proactive-followUps"]')), 'off: the kinds are hidden');
+    ok('suggestions kept and declined, learning switched off; speaking first: limits, last message, kinds, off');
     await m.close();
   }
   // CLU's talks with ISHA and MALVEX (Memory → Companions): listed, searched, opened word for word with who and when.

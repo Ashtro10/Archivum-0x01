@@ -35,7 +35,8 @@ for (const t of [mac, win, linux]) {
 console.log('about tests: passed');
 // Scheduled jobs, skills and connections: one Abilities page with a tab each, and that they're made by asking.
 for (const t of [mac, win, linux]) {
-  assert.match(t, /Memory: two tabs, What I Remember[^]*and Commitments \(/);
+  assert.match(t, /Memory: tabs including What I Remember[^]*and Commitments \(/);
+  assert.match(t, /Memory also has Suggestions: [^]*Keep or No/);
   assert.match(t, /Abilities: five tabs, Skills \(how-tos you learned, each with View[^]*Learn Skills on the General page[^]*Connections \([^]*, Routines \(Morning Briefing[^]*, Tools \(every tool you have[^]*on\/off switch[^]*and Activity \(the record of each tool run[^]*Check the Record/);
   assert.ok(!/, (Routines|Connections) \(/.test(t.slice(t.indexOf('Then the settings pages'))), 'not settings pages any more');
   assert.match(t, /Scheduled Jobs: work a background agent does at set times, made by asking you \(schedule_job\)[^]*Run Now, Pause or Resume, and Remove/);

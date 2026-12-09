@@ -65,11 +65,13 @@ import { createSecrets, retryLoad, runInput } from './secrets.mjs';
 import { showTrayIcon } from './wintray.mjs';
 import { createActivity, describe as describeTool } from './activity.mjs';
 import { ALWAYS_ON, createToolRecord } from './toolrecord.mjs';
-import { DEVICE_WORDS, PANELS, describeSnapshot, opener, panelOf, snapshot as deviceSnapshot } from './device.mjs';
+import { DEVICE_WORDS, PANELS, battery as deviceBattery, describeSnapshot, opener, panelOf, snapshot as deviceSnapshot } from './device.mjs';
 import { createGesturePack } from './gesturepack.mjs';
 import { agendaOf, createHandsServer } from './hands.mjs';
 import { applyPendingRestore, createBackups } from './backup.mjs';
 import { checkHealth, healthLine } from './health.mjs';
+import { createProactive, settingsOf as proactiveOf } from './proactive.mjs';
+import { FORMATION, createSuggestions, formationOf } from './suggestions.mjs';
 import { usedLately } from './tooldefer.mjs';
 import { canCircle, canSnap, cleanMics, talkChords, hasHands, hasHotkeys, hasVoice, hasWakeWord, linuxSession, micTrouble, needsVoiceModel, platformLine, samePair, seesPointer, writeChord, writeChords } from './platform.mjs';
 import { openAuth, accountKeys, fallbackModel, keyCards, keyKinds, seesImages, signInCards } from './providers.mjs';
@@ -149,6 +151,8 @@ const DEFAULT_KEYS = process.platform === 'win32'
 const DEFAULTS = {
   // CLU: the original's personality settings, reply language, form of address and custom instructions (persona.mjs);
   // pronunciation fixes and the metallic tone for spoken replies; quiet hours (no proactive messages; speech muted if chosen).
+  // CLU: speaking first (proactive.mjs) and how the memory pass saves (suggestions.mjs: auto, suggest, off).
+  proactive: {}, formation: 'auto',
   persona: {}, pronunciations: [], metallic: 0, quiet: { ...QUIET_DEFAULT }, endPhrases: [...END_PHRASES],
   hermes: false, hermesBin: '', // CLU 2: background agents run on Hermes Agent when on and installed (hermes.mjs)
   keepModelMinutes: 30, // CLU 2: how long Ollama keeps the chat model loaded after it was last used (0: Ollama's own 5 minutes)
@@ -260,6 +264,24 @@ const DEVICE_TOOLS = new Set(['device_status', 'open_settings']);
 const DEVICE_TOOL_LIST = [...DEVICE_TOOLS].map((name) => ({ name, words: DEVICE_WORDS }));
 // CLU: the hand-tracking runtime (gesturepack.mjs), downloaded only when they press Download, kept in Data/Gesture.
 // CLU: backups and the health check (backup.mjs, health.mjs; the original's DatabaseBackup and MemoryHealth).
+const suggestions = createSuggestions({ read: () => readJson(path.join(STORE_DIR, 'suggestions.json'), { backup: true }), write: (d) => writeJson(path.join(STORE_DIR, 'suggestions.json'), d, { backup: true }) });
+const proactive = createProactive({ read: () => readJson(path.join(STORE_DIR, 'proactive.json'), { backup: true }), write: (d) => writeJson(path.join(STORE_DIR, 'proactive.json'), d, { backup: true }) });
+// Every 15 minutes, and when the panel opens: maybe a message of CLU's own (the original's planner; never in quiet
+// hours, not while busy or onboarding, at most twice a day and four hours apart by default). CLU only.
+async function proactiveTick() {
+  if (busy || onboarding || persona() !== 'clu') return;
+  try {
+    const bat = await deviceBattery();
+    const m = proactive.plan({ settings: config.proactive, quiet: inQuiet(config.quiet), facts: listFacts(), battery: bat, lastUserAt, address: styleOf(config.persona).address });
+    if (!m) return;
+    logLine('proactive', { kind: m.kind });
+    if (m.kind === 'battery') ui({ kind: 'agent', e: { type: 'emote', action: 'remind' } });
+    say(m.text, m.kind === 'wellbeing' ? 'concerned' : 'happy');
+    if (VOICE_ON() && !quietMuted()) { const v = speech.start(); if (v) { v.say(m.text); v.end(); } }
+  } catch (e) { logLine('proactive_error', { error: String(e?.message ?? e).slice(0, 200) }); }
+}
+setInterval(() => { proactiveTick(); }, 15 * 60_000).unref?.();
+setTimeout(() => { proactiveTick(); }, 120_000).unref?.();
 const backups = createBackups({ dataDir: () => STORE_DIR, log: (k, d) => logLine(k, d) });
 let lastHealth = null, careBusy = null;
 /** Checks the stores as they are on disk; with repair, fixes only derived data and dangling links, then checks again. */
@@ -1519,7 +1541,17 @@ async function sideRoute() {
     // A side call to a model on this computer (or through Free Claude Code) waits for (and gives way to) the chat.
     ...(sharedModel() ? { fetch: (url, init) => (slotOn() ? sideSlotFetch : plainTransport)(url, init) } : {}) };
 }
-async function learnFacts(facts) {
+async function learnFacts(facts, { approved = false } = {}) {
+  // CLU: the original's "Learning facts from conversation": off saves nothing; suggest queues each one for their yes
+  // (Memory → Suggestions); auto (CLU's behaviour so far, the default) saves as before. An accepted suggestion is saved
+  // here exactly as the pass would have.
+  const mode = approved ? 'auto' : formationOf(config.formation);
+  if (mode === 'off') { if (facts.length) logLine('formation_off', { dropped: facts.length }); return []; }
+  if (mode === 'suggest') {
+    for (const f of facts) suggestions.add({ text: f.text, replaces: f.replaces ?? null });
+    if (facts.length) { logLine('suggested', { n: facts.length }); panel(); }
+    return [];
+  }
   const added = [];
   for (const f of facts) {
     // CLU: a statement that updates a memory changes that memory's text (its earlier version kept as a revision),
@@ -3220,6 +3252,8 @@ function panelState() {
     archive: archiveState(),
     personality: personaState(),
     hands: { ...gesturePack.status(), running: handsServer.running },
+    suggest: { formation: formationOf(config.formation), choices: FORMATION, items: suggestions.list().slice(0, 50), count: suggestions.count() },
+    proactive: { ...proactiveOf(config.proactive), history: proactive.history(10) },
     care: { health: lastHealth ? { ...lastHealth, line: healthLine(lastHealth) } : null, backups: backups.list().slice(0, 20), pending: backups.pending(), restored: restoreResult, busy: careBusy },
     workingNotes: { on: config.workingNotes !== false, hours: hoursOf(config.workingHours), notes: working.list().map((n) => ({ ...n, kindLabel: NOTE_KINDS[n.kind] ?? n.kind })) },
     memoryOpen: memOpen && getFact(memOpen) ? { id: memOpen, revisions: factRevisions(memOpen).map((r) => ({ ...r, categoryLabel: memoryView(r).categoryLabel })) } : null,
@@ -3579,6 +3613,16 @@ async function onMenu(id, via) {
     const on = id.startsWith('tool:on:'), name = id.slice(on ? 8 : 9);
     if (tools.some((t) => t.name === name) && !ALWAYS_ON.has(name)) { toolRecord.set(name, on); logLine('tool_switch', { tool: name, on }); }
     panel();
+  }
+  else if (id.startsWith('formation:')) { config.formation = formationOf(id.slice(10)); saveConfig(); logLine('formation', { mode: config.formation }); panel(); }
+  else if (id.startsWith('suggest:yes:')) { const sg = suggestions.take(id.slice(12)); if (sg) learnFacts([{ text: sg.text, replaces: sg.replaces }], { approved: true }).then(() => panel()); }
+  else if (id.startsWith('suggest:no:')) { suggestions.take(id.slice(11)); panel(); }
+  else if (id === 'suggest:clear') { suggestions.clear(); panel(); }
+  else if (id.startsWith('proactive:')) {
+    const [, k, v] = id.split(':'), cur = proactiveOf(config.proactive);
+    if (['on', 'battery', 'followUps', 'wellbeing', 'checkIns'].includes(k)) config.proactive = { ...cur, [k]: !cur[k] };
+    else if (k === 'max' || k === 'gap') config.proactive = proactiveOf({ ...cur, [k === 'max' ? 'maxPerDay' : 'gapHours']: Number(v) });
+    saveConfig(); panel();
   }
   else if (id === 'care:check') runHealth(false);
   else if (id === 'care:repair') runHealth(true);

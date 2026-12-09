@@ -452,13 +452,13 @@
   // ---------------------------------------------------------------- Memory
   // Two tabs, What I remember and Commitments, each a page at a time; Get to know me at the end of the tab row.
   function memory() {
-    const on = ['commits', 'companions', 'working'].includes(ui.mtab) ? ui.mtab : 'facts';
+    const on = ['commits', 'companions', 'working', 'diary'].includes(ui.mtab) ? ui.mtab : 'facts';
     const nw = state.workingNotes?.notes.length ?? 0;
     return [
       el('div', { className: 'mhead' },
-        tabRow('Memory', 'mem-panel', [['facts', 'What I remember'], ['working', nw ? `Working notes ${nw}` : 'Working notes'], ['commits', 'Commitments'], ['companions', 'Companions']], on, (id) => { ui.mtab = id; }),
+        tabRow('Memory', 'mem-panel', [['facts', 'What I remember'], ['working', nw ? `Working notes ${nw}` : 'Working notes'], ['diary', 'Diary'], ['commits', 'Commitments'], ['companions', 'Companions']], on, (id) => { ui.mtab = id; }),
         link('Get to know me', () => act('intro', true), { k: 'intro', disabled: state.intro })),
-      ...(on === 'commits' ? commitList() : on === 'companions' ? companionList() : on === 'working' ? workingList() : factList()),
+      ...(on === 'commits' ? commitList() : on === 'companions' ? companionList() : on === 'working' ? workingList() : on === 'diary' ? diaryPage() : factList()),
     ];
   }
   // ---------------------------------------------------------------- Abilities
@@ -559,11 +559,11 @@
     const save = () => {
       if (!d.text.trim()) { note('A memory needs some text.', true); return $('mem-text')?.focus(); }
       ui.memSaved = { id, draft: { ...d } };
-      send({ type: 'panel_memory', op: id === 'new' ? 'add' : 'update', id: id === 'new' ? undefined : id, fromWorking: id === 'new' ? ui.memFromWorking ?? undefined : undefined,
+      send({ type: 'panel_memory', op: id === 'new' ? 'add' : 'update', id: id === 'new' ? undefined : id, fromWorking: id === 'new' ? ui.memFromWorking ?? undefined : undefined, fromDiary: id === 'new' ? ui.memFromDiary ?? undefined : undefined,
         fields: { title: d.title, text: d.text, when: d.when, people: d.people, places: d.places, category: d.category, certainty: d.certainty, importance: Number(d.importance), pinned: d.pinned } });
-      ui.memEdit = null; ui.memDraft = null; ui.memFromWorking = null; if (id !== 'new') act('fact:close'); render('memadd');
+      ui.memEdit = null; ui.memDraft = null; ui.memFromWorking = null; ui.memFromDiary = null; if (id !== 'new') act('fact:close'); render('memadd');
     };
-    const cancel = () => { ui.memEdit = null; ui.memDraft = null; ui.memFromWorking = null; if (id !== 'new') act('fact:close'); render('memadd'); };
+    const cancel = () => { ui.memEdit = null; ui.memDraft = null; ui.memFromWorking = null; ui.memFromDiary = null; if (id !== 'new') act('fact:close'); render('memadd'); };
     const open = state.memoryOpen?.id === id ? state.memoryOpen : null;
     const when = (t) => (t ? new Date(t).toLocaleString(undefined, { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' }) : '');
     return el('div', { className: 'group memedit', role: 'form', 'aria-label': id === 'new' ? 'Add memory' : 'Edit memory' },
@@ -594,6 +594,50 @@
   // CLU: working notes (the original CLU's Working notes tab): short-lived details, expiring on their own; Keep as a
   // memory opens the memory editor with one (the note goes once that's saved), Dismiss removes it; add one by hand.
   const HOURS = [[4, '4 hours'], [12, '12 hours'], [24, '1 day'], [48, '2 days'], [72, '3 days'], [168, '1 week']];
+  // CLU: the diary (the original CLU's Diary): entries by month, grouped by day; search (every word); write and edit
+  // (the date too); delete (the entry is erased); Keep as memory (the memory editor with it; the entry stays and says
+  // so). Never part of what CLU is asked: only you read it here.
+  function diaryPage() {
+    const d = state.diary ?? { months: [], entries: [], total: 0, today: '', q: '', month: null, sources: {} };
+    const day = (iso) => new Date(`${iso}T12:00:00`).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
+    const monthName = (m) => new Date(`${m}-15T12:00:00`).toLocaleDateString(undefined, { month: 'short', year: 'numeric' });
+    if (ui.dEdit) {
+      const e = ui.dEdit;
+      const save = () => {
+        if (!e.title.trim() && !e.body.trim()) { note('A diary entry needs a title or text.', true); return $('diary-body')?.focus(); }
+        send({ type: 'panel_diary', entry: { id: e.id, date: e.date, title: e.title, body: e.body } }); ui.dEdit = null; render('diary-new');
+      };
+      const field = (k, label, o = {}) => el('label', { className: 'memf' }, el('span', {}, label), el('span', { className: 'px field' },
+        el(o.area ? 'textarea' : 'input', { id: `diary-${k}`, value: e[k], type: o.type ?? undefined, 'aria-label': label, rows: o.area ? 6 : undefined, maxLength: o.max ?? 200, autocomplete: 'off',
+          on: { input: (ev) => { e[k] = ev.target.value; } } })));
+      return [el('div', { className: 'group memedit', role: 'tabpanel', id: 'mem-panel', 'aria-labelledby': 'tab-diary' },
+        el('div', { className: 'ghead' }, el('p', { className: 'wrap', textContent: e.id ? 'Edit diary entry' : 'New diary entry' })),
+        field('date', 'Day', { type: 'date', max: 10 }), field('title', 'Title (or the first words of the text)'), field('body', 'Text', { area: true, max: 20000 }),
+        el('div', { className: 'links memacts' }, btn('Save', save, { kind: 'primary', k: 'diary-save' }), link('Cancel', () => { ui.dEdit = null; render('diary-new'); }, { k: 'diary-cancel' })))];
+    }
+    const keep = (e) => { ui.mtab = 'facts'; ui.memEdit = 'new'; ui.memFromDiary = e.id; ui.memDraft = { ...draftOf(null), title: e.title, text: e.body, when: e.date, category: 'experience' }; render('memadd'); };
+    const openMemory = (e) => { ui.mtab = 'facts'; ui.memEdit = e.memoryId; ui.memDraft = null; act(`fact:open:${e.memoryId}`); render(); };
+    const search = el('div', { className: 'find' }, el('span', { className: 'px field' },
+      el('input', { type: 'search', id: 'find-diary', value: d.q, placeholder: d.total ? `Search ${d.total} entries` : 'Search the diary', 'aria-label': 'Search the diary', autocomplete: 'off',
+        // As with the talks' search: the field lets go so the results can be drawn, then has focus again.
+        on: { keydown: (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); ui.diaryFocus = ev.target.value.trim(); act(`diary:q:${encodeURIComponent(ev.target.value.trim())}`); ev.target.blur(); } else if (ev.key === 'Escape' && ev.target.value) { ev.preventDefault(); ev.stopPropagation(); ev.target.value = ''; ui.diaryFocus = ''; act('diary:q:'); ev.target.blur(); } } } })));
+    if (ui.diaryFocus != null && d.q === ui.diaryFocus) setTimeout(() => { const f = $('find-diary'); if (f && document.activeElement !== f && ui.diaryFocus != null) { ui.diaryFocus = null; f.focus(); f.setSelectionRange(f.value.length, f.value.length); } }, 0);
+    const byDay = [];
+    for (const e of d.entries) { const g = byDay.at(-1); if (g?.date === e.date) g.entries.push(e); else byDay.push({ date: e.date, entries: [e] }); }
+    return [el('div', { className: 'group', role: 'tabpanel', id: 'mem-panel', 'aria-labelledby': 'tab-diary' },
+      el('p', { className: 'why wrap', textContent: 'Your diary: what you write here or ask me to note ("add to my diary: …"). It\'s never part of what I\'m asked; Keep as memory copies an entry into memory.' }),
+      el('div', { className: 'memrow' }, link('New entry', () => { ui.dEdit = { id: undefined, date: d.today, title: '', body: '' }; render('diary-save'); }, { k: 'diary-new' })),
+      d.total ? search : null,
+      !d.q && d.months.length > 1 ? picks('Month', d.months.map((m) => [m.month, `${monthName(m.month)} ${m.count}`]), d.month, (v) => act(`diary:month:${v}`), 'dmonth') : null,
+      d.entries.length ? el('div', { className: 'diary' }, ...byDay.map((g) => el('section', { className: 'dday' }, el('h4', { textContent: day(g.date) }),
+        el('ul', { className: 'list' }, ...g.entries.map((e) => el('li', { className: 'item mem' },
+          el('span', { className: 'text', dir: 'auto', title: e.body }, e.title, el('small', { textContent: `${e.body && e.body !== e.title ? `${e.body.replace(/\s+/g, ' ').slice(0, 140)} · ` : ''}${d.sources[e.source] ?? ''}${e.kept ? ' · Kept as a memory' : ''}` })),
+          el('span', { className: 'row-btns' },
+            link('Edit', () => { ui.dEdit = { id: e.id, date: e.date, title: e.title, body: e.body }; render('diary-save'); }, { k: `dedit:${e.id}`, aria: `Edit: ${e.title}` }),
+            e.kept ? link('Open the memory', () => openMemory(e), { k: `dmem:${e.id}`, aria: `Open the memory kept from: ${e.title}` }) : link('Keep as memory', () => keep(e), { k: `dkeep:${e.id}`, aria: `Keep as memory: ${e.title}` }),
+            armed('Delete', 'Confirm', `ddel:${e.id}`, `diary:delete:${e.id}`, `Delete: ${e.title}`))))))))
+        : el('p', { className: 'empty', textContent: d.q ? `No entry with "${d.q}".` : 'Nothing yet. Write one, or say "add to my diary: …".' }))];
+  }
   function workingList() {
     const w = state.workingNotes ?? { on: true, hours: 24, notes: [] };
     ui.wDraft ??= { text: '', kind: 'note' };
@@ -1525,6 +1569,18 @@
           importance: [[0, 'Normal'], [1, 'Important'], [2, 'Very important']].map(([id, label]) => ({ id, label })) };
       })(),
       memoryOpen: null,
+      // CLU: the diary, as the sidecar sends it (diaryState).
+      diary: (() => {
+        const day = (n) => { const d = new Date(at - n * 864e5); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+        const all = [
+          { id: 'd1', date: day(0), title: 'Finished the thesis draft', body: 'Finished the thesis draft', source: 'manual', memoryId: null, kept: false, createdAt: at - 2e6 },
+          { id: 'd2', date: day(0), title: 'Me: How was the demo? CLU: It', body: 'Me: How was the demo?\nCLU: It went well; the voice worked first time.', source: 'conversation', memoryId: null, kept: false, createdAt: at - 3e6 },
+          { id: 'd3', date: day(1), title: 'Lunch with Riya at the new place', body: 'Lunch with Riya at the new place. She is moving to Pune next month.', source: 'manual', memoryId: 'f2', kept: true, createdAt: at - 9e7 }];
+        return { all, today: day(0), q: '', month: day(0).slice(0, 7), sources: { manual: 'Written by you', conversation: 'Noted from a conversation' },
+          get months() { const m = new Map(); for (const e of this.all) m.set(e.date.slice(0, 7), (m.get(e.date.slice(0, 7)) ?? 0) + 1); return [...m].map(([month, count]) => ({ month, count })); },
+          get total() { return this.all.length; },
+          get entries() { const w = this.q.toLowerCase().split(/\s+/).filter(Boolean); return this.all.filter((e) => (w.length ? w.every((x) => `${e.title}\n${e.body}`.toLowerCase().includes(x)) : e.date.startsWith(this.month))).sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : b.createdAt - a.createdAt)); } };
+      })(),
       workingNotes: { on: true, hours: 24, notes: [
         { id: 'w1', conversationId: 's1', kind: 'note', kindLabel: 'Note', text: "I'm at the airport right now", createdAt: at - 36e5, expiresAt: at + 20 * 36e5 },
         { id: 'w2', conversationId: null, kind: 'task', kindLabel: 'Task', text: 'Parked on level 3', createdAt: at - 72e5, expiresAt: at + 3 * 36e5 }] },
@@ -1629,6 +1685,14 @@
         const tick = setInterval(() => { const p = s.tts.model.progress; p.done = Math.min(p.total, p.done + p.total / 8); if (p.done >= p.total) { clearInterval(tick); Object.assign(s.tts.model, { installing: false, progress: null, state: 'ready', missing: 0, bad: 0 }); } window.__panel({ kind: 'state', state: s }); }, 300);
       }
       // CLU: the memory browser's actions, as the sidecar answers them (pin, open with revisions, add, edit).
+      // CLU: the diary, as the sidecar answers it.
+      if (args.msg?.type === 'panel_diary') { const e = args.msg.entry, D = s.diary; const o = e.id && D.all.find((x) => x.id === e.id); const row = { date: e.date, title: e.title || e.body.split(/\s+/).slice(0, 8).join(' '), body: e.body };
+        if (o) Object.assign(o, row); else D.all.push({ ...row, id: `d${Date.now()}`, source: 'manual', memoryId: null, kept: false, createdAt: Date.now() });
+        setTimeout(() => { window.__panel({ kind: 'note', text: 'Saved to your diary.' }); window.__panel({ kind: 'state', state: s }); }, 60); }
+      if (id.startsWith('diary:month:')) { s.diary.month = id.slice(12); s.diary.q = ''; setTimeout(() => window.__panel({ kind: 'state', state: s }), 60); }
+      if (id.startsWith('diary:q:')) { s.diary.q = decodeURIComponent(id.slice(8)); setTimeout(() => window.__panel({ kind: 'state', state: s }), 60); }
+      if (id.startsWith('diary:delete:')) { s.diary.all = s.diary.all.filter((x) => x.id !== id.slice(13)); setTimeout(() => window.__panel({ kind: 'state', state: s }), 60); }
+      if (args.msg?.type === 'panel_memory' && args.msg.fromDiary) { const e = s.diary.all.find((x) => x.id === args.msg.fromDiary); if (e) { e.kept = true; e.memoryId = 'fkept'; } }
       // CLU: working notes, as the sidecar answers them.
       if (args.msg?.type === 'panel_working') { const m = args.msg; s.workingNotes.notes.unshift({ id: `w${Date.now()}`, conversationId: null, kind: m.kind, kindLabel: { note: 'Note', task: 'Task', plan: 'Plan' }[m.kind], text: m.text, createdAt: Date.now(), expiresAt: Date.now() + s.workingNotes.hours * 36e5 }); setTimeout(() => window.__panel({ kind: 'state', state: s }), 60); }
       if (id.startsWith('working:drop:')) { s.workingNotes.notes = s.workingNotes.notes.filter((n) => n.id !== id.slice(13)); setTimeout(() => window.__panel({ kind: 'state', state: s }), 60); }

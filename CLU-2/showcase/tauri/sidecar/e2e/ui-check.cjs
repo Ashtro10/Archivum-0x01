@@ -115,6 +115,31 @@ const ok = (m) => console.log(`  ok ${m}`);
     await m.click('[data-k="wdrop:w1"]'); await m.waitForTimeout(300);
     assert.deepEqual(await notes(), ['Laptop charger is in the car'], 'dismissed');
     ok('working notes: listed with kind and time left; added by hand; kept as a memory (then gone); dismissed');
+    // The diary (Memory → Diary): grouped by day; search (every word); write, with its date; Keep as memory opens the
+    // editor with the entry (category experience, its day as "when"), and the entry then says it's kept; delete.
+    await m.click('#tab-diary'); await m.waitForTimeout(300);
+    const titles = () => m.$$eval('#mem-panel .dday li .text', (l) => l.map((x) => x.firstChild.textContent));
+    assert.equal((await m.$$('#mem-panel .dday h4')).length, 2, 'grouped by day');
+    assert.equal((await titles())[0], 'Finished the thesis draft');
+    await m.fill('#find-diary', 'riya PUNE'); await m.press('#find-diary', 'Enter'); await m.waitForTimeout(300);
+    assert.deepEqual(await titles(), ['Lunch with Riya at the new place'], 'every word, case ignored');
+    await m.fill('#find-diary', 'riya thesis'); await m.press('#find-diary', 'Enter'); await m.waitForTimeout(300);
+    assert.match(await m.innerText('#mem-panel'), /No entry with "riya thesis"/);
+    await m.fill('#find-diary', ''); await m.press('#find-diary', 'Enter'); await m.waitForTimeout(300);
+    await m.click('[data-k="diary-new"]'); await m.waitForTimeout(250);
+    await m.click('[data-k="diary-save"]'); await m.waitForTimeout(150);
+    assert.ok(await m.$('#diary-body'), 'empty: refused, the editor stays');
+    await m.fill('#diary-body', 'Started guitar lessons'); await m.click('[data-k="diary-save"]'); await m.waitForTimeout(400);
+    assert.ok((await titles()).includes('Started guitar lessons'), 'written, titled from its words');
+    await m.click('[data-k="dkeep:d1"]'); await m.waitForTimeout(400);
+    assert.equal(await m.inputValue('#mem-text'), 'Finished the thesis draft'); assert.equal(await m.inputValue('#mem-category'), 'experience');
+    assert.match(await m.inputValue('#mem-when'), /^\d{4}-\d{2}-\d{2}$/, 'its day as when');
+    await m.click('[data-k="memsave"]'); await m.waitForTimeout(400);
+    await m.click('#tab-diary'); await m.waitForTimeout(300);
+    assert.ok(await m.$('[data-k="dmem:d1"]'), 'the entry stays and says it\'s kept');
+    await m.click('[data-k="ddel:d2"]'); await m.waitForTimeout(150); await m.click('[data-k="ddel:d2"]'); await m.waitForTimeout(300);
+    assert.ok(!(await titles()).some((t) => t.startsWith('Me: How was the demo')), 'deleted');
+    ok('diary: by day; every-word search; written (empty refused); kept as a memory (editor, then marked); deleted');
     await m.close();
   }
   // CLU's talks with ISHA and MALVEX (Memory → Companions): listed, searched, opened word for word with who and when.

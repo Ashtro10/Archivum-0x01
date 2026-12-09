@@ -28,6 +28,7 @@ import {
   addFact, applySynced, syncSnapshot, DIR as STORE_DIR, repeatLabel, startOfDay, applyFold, approxTokens, archiveFolded, clearFacts, clearFinished, compactTrigger, fitContext, flushWrites, forgetFact, isSummary, listItems, listFacts, nextDue, pickFacts, planFold,
   touchFacts, createFact, factRevisions, factsForPass, getFact, instructionFacts, pinFact, updateFact, forDisk, forProvider, loadLatestSession, newSession, openCommitments, pruneSessions, readJson, recentSessions, saveSession, takeDueReminders, updateCommitment, writeJson,
 } from './store.mjs';
+import { SOURCES as DIARY_SOURCES, createDiary, lastExchange, route as diaryRoute } from './diary.mjs';
 import { KIND_LABELS as NOTE_KINDS, createWorkingNotes, findNotes, hoursOf, notesBlock } from './working.mjs';
 import { CATEGORIES, CERTAINTY, IMPORTANCE, KINDS, SELECTABLE, instructionsBlock, isInstruction, promptText, view as memoryView } from './memorymodel.mjs';
 import { feedbackOf, foldInput, rateTarget, foldPrompt, lessonInput, lessonPrompt, memoryInput, memoryPrompt, oneShot, parseBrain, parseLesson, parseSkill, shouldLearn, skillInput, skillPrompt, soundsWrong, transcript } from './brain.mjs';
@@ -226,6 +227,16 @@ const companions = createCompanionStore({ read: () => readJson(COMPANIONS_PATH, 
 const transcripts = createTranscripts({ dir: path.join(STORE_DIR, 'Companions') });
 // CLU: working notes (working.mjs): short-lived details from what they say, apart from long-term memory.
 const working = createWorkingNotes({ read: () => readJson(path.join(STORE_DIR, 'working.json'), { backup: true }), write: (d) => writeJson(path.join(STORE_DIR, 'working.json'), d, { backup: true }), hours: () => hoursOf(config.workingHours) });
+// CLU: the diary (diary.mjs): the user's own entries, apart from memory; never in any request to a model.
+const diary = createDiary({ read: () => readJson(path.join(STORE_DIR, 'diary.json'), { backup: true }), write: (d) => writeJson(path.join(STORE_DIR, 'diary.json'), d, { backup: true }) });
+/** What the panel's Diary tab shows: a month (the newest with entries, unless one is picked) or a search. */
+const diaryView = { month: null, q: '', open: null };
+function diaryState() {
+  const months = diary.months(), month = diaryView.month && months.some((m) => m.month === diaryView.month) ? diaryView.month : months[0]?.month ?? null;
+  const entries = diaryView.q ? diary.search(diaryView.q) : month ? diary.list({ month }) : [];
+  return { months, month, q: diaryView.q, total: diary.count(), today: diary.today(), sources: DIARY_SOURCES,
+    entries: entries.map((e) => ({ ...e, kept: !!(e.memoryId && getFact(e.memoryId)) })) };
+}
 /** This conversation's working notes (and those added by hand), for CLU's request; '' for a companion or none. */
 const notesNow = () => (persona() === 'clu' && !companionOn() ? notesBlock(working.list({ conversationId: session?.id ?? null })) : '');
 // Talks from before transcripts were kept in the journal with their lines: moved over once (no time per line was kept).
@@ -241,11 +252,14 @@ let memOpen = null;
  *  memorymodel.mjs cleanFields. A bad field is said in the panel and nothing is saved. */
 async function onPanelMemory(m) {
   const fields = m.fields && typeof m.fields === 'object' ? m.fields : {};
-  const r = m.op === 'add' ? await createFact(fields) : m.op === 'update' && typeof m.id === 'string' ? await updateFact(m.id, fields) : { error: 'Nothing to save.' };
+  const fromDiary = m.op === 'add' && typeof m.fromDiary === 'string' ? diary.get(m.fromDiary) : null;
+  const r = m.op === 'add' ? await createFact(fields, { source: fromDiary?.source === 'conversation' ? 'conversation' : 'owner_supplied' }) : m.op === 'update' && typeof m.id === 'string' ? await updateFact(m.id, fields) : { error: 'Nothing to save.' };
   if (r.error) { panelNote(r.error, true); return; }
   logLine('memory_edit', { what: m.op, category: r.fact.category ?? 'core_fact', unchanged: !!r.unchanged });
   // Kept from a working note (Keep as a memory): the note goes once the memory is saved, as in the original.
   if (m.op === 'add' && typeof m.fromWorking === 'string' && await working.remove(m.fromWorking)) logLine('working_note', { kept: 1 });
+  // Kept from a diary entry (Keep as memory): the entry stays, and remembers the memory so it isn't kept twice.
+  if (fromDiary && await diary.linkMemory(fromDiary.id, r.fact.id)) logLine('diary', { kept: 1 });
   if (m.op === 'add') memOpen = null;
   panelNote(m.op === 'add' ? 'Saved.' : r.unchanged ? 'Nothing changed.' : 'Saved. The earlier version is kept.');
   menu();
@@ -1984,10 +1998,31 @@ function keepChatTurn(c) {
   agent = null;
 }
 
+/** A diary phrase: the entry written and read back (the original's DiaryAddTool), and said; no model is asked. */
+async function diaryTurn(d, text) {
+  if (!intro && !String(text).startsWith('(')) activity.asked(text);
+  if (persona() !== 'clu' || companionOn()) { say(`${lookName()} has no access to your diary. Switch to CLU to write in it.`, 'concerned'); logLine('diary', { refused: 'companion' }); return; }
+  let body = d.text, source = 'manual';
+  if (d.conversation) {
+    body = lastExchange((session?.messages ?? []).map((m) => ({ role: m.role, text: lineOf(m) })));
+    source = 'conversation';
+    if (!body) { say("There's nothing in this conversation to save yet.", 'concerned'); return; }
+  }
+  const r = await diary.add(body, { source, conversationId: session?.id ?? null });
+  const check = r.entry ? diary.get(r.entry.id) : null;
+  logLine('diary', { added: check ? 1 : 0, source, ...(r.error ? { error: r.error } : {}) });
+  if (!check) { say(r.error ?? 'Saving the diary entry could not be checked, so it may not be there.', 'concerned'); return; }
+  say(`Saved to your diary for ${check.date}: "${check.title}"`, 'happy');
+  if (config.replies === 'voice') { const v = speech.start(); if (v) { v.say('Added to your diary.'); v.end(); } }
+  panel();
+}
 async function prompt(text, image = null, note = '', byVoice = false, news = null, listenAfter = false) {
   // What they said, word for word, for the handoffs below (a heavy model, a background agent). System lines aren't theirs.
   turnWords = news || intro || String(text).startsWith('(') ? '' : String(text);
   if (turnWords) lastUserAt = Date.now(); // CLU 2: private chats wait while they're around
+  // CLU: "add to my diary: …", "diary: …", "save this conversation to my diary": the original's exact phrases, handled
+  // here with no model call. CLU's only: a companion has no access to the diary (the original's rule).
+  { const d = turnWords && !news && !intro && !image ? diaryRoute(turnWords) : null; if (d) return diaryTurn(d, text); }
   // CLU 2: a face they asked CLU to make (the grin, or an expression by name) shows on his head while he answers.
   { const face = !companionOn() && turnWords ? expressionAsked(turnWords) : null; if (face) { ui({ kind: 'expression', name: face, secs: face === 'menace' ? 6 : 5 }); logLine('expression', { name: face }); } }
   nextMessageLearn(turnWords);
@@ -2996,6 +3031,7 @@ function panelState() {
     facts: listFacts().slice().reverse().map(memoryView),
     memoryKinds: { categories: SELECTABLE.map(({ id, label, kind }) => ({ id, label, kind })), allCategories: CATEGORIES.map(({ id, label, kind, legacy }) => ({ id, label, kind, legacy: !!legacy })), kinds: KINDS, certainty: CERTAINTY, importance: IMPORTANCE },
     // CLU: working notes (all that haven't expired, newest first) and their settings.
+    diary: diaryState(),
     workingNotes: { on: config.workingNotes !== false, hours: hoursOf(config.workingHours), notes: working.list().map((n) => ({ ...n, kindLabel: NOTE_KINDS[n.kind] ?? n.kind })) },
     memoryOpen: memOpen && getFact(memOpen) ? { id: memOpen, revisions: factRevisions(memOpen).map((r) => ({ ...r, categoryLabel: memoryView(r).categoryLabel })) } : null,
     // CLU 2: MALVEX's and ISHA's own memory (their notes, what CLU told ISHA, their talks with CLU), and the character now.
@@ -3186,6 +3222,10 @@ async function onMenu(id, via) {
   else if (id.startsWith('fact:open:')) { memOpen = getFact(id.slice(10)) ? id.slice(10) : null; panel(); }
   else if (id === 'fact:close') { memOpen = null; panel(); }
   // CLU: working notes (panel → Memory → Working notes): dismiss one; notice them or not; how long they last.
+  // CLU: the diary (panel → Memory → Diary): a month, a search, delete (erases the entry).
+  else if (id.startsWith('diary:month:')) { diaryView.month = id.slice(12) || null; diaryView.q = ''; panel(); }
+  else if (id.startsWith('diary:q:')) { diaryView.q = decodeURIComponent(id.slice(8)).slice(0, 200); panel(); }
+  else if (id.startsWith('diary:delete:')) { if (await diary.remove(id.slice(13))) logLine('diary', { deleted: 1 }); panel(); }
   else if (id.startsWith('working:drop:')) { if (await working.remove(id.slice(13))) logLine('working_note', { dismissed: 1 }); panel(); }
   else if (id === 'working:on') { config.workingNotes = config.workingNotes === false; saveConfig(); panel(); }
   else if (id.startsWith('working:hours:')) { const h = Number(id.slice(14)); if (hoursOf(h) === h) { config.workingHours = h; saveConfig(); } panel(); }
@@ -3647,6 +3687,11 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     if (storageKeyProvider(id) !== m.provider) return;
     apiKeyLogin(id, m.key.slice(0, 1000)).then(() => panelNote(signedIn.get(m.provider) ? `${label} is connected.` : `That ${label} key didn't work.`, !signedIn.get(m.provider)))
       .catch((e) => { const p = problem('key', e, { store: KEY_STORE }); panelNote(p.text, true, p); });
+  } else if (m.type === 'panel_diary') { // CLU: a diary entry written or edited in the panel (its date included)
+    const e = m.entry && typeof m.entry === 'object' ? m.entry : {};
+    diary.save({ id: typeof e.id === 'string' ? e.id : undefined, date: typeof e.date === 'string' ? e.date : undefined, title: String(e.title ?? ''), body: String(e.body ?? '') })
+      .then((r) => { if (r.error) panelNote(r.error, true); else { if (!e.id) diaryView.month = r.entry.date.slice(0, 7); logLine('diary', { saved: e.id ? 'edit' : 'new' }); panelNote('Saved to your diary.'); panel(); } })
+      .catch((err) => { console.error('panel_diary', err); panelNote("That entry didn't save. Try again.", true); });
   } else if (m.type === 'panel_working') { // CLU: a working note added by hand (it belongs to no conversation)
     working.add(String(m.text ?? ''), { kind: typeof m.kind === 'string' ? m.kind : 'note' })
       .then((r) => { if (r.error) panelNote(r.error, true); else { logLine('working_note', { added: 1, byHand: true }); panel(); } })

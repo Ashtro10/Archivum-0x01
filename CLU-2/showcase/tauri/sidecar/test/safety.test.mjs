@@ -616,6 +616,7 @@ console.log('safety loophole tests: passed');
   assert.equal(checkWrite('~/CLU 2/Data/settings.json', H).level, BLOCK);
   assert.equal(checkWrite('~/CLU 2/Data/memory-revisions.json', H).level, BLOCK, 'CLU: memories\' earlier versions are written only by the memory editor');
   assert.equal(checkWrite('~/CLU 2/Data/working.json', H).level, BLOCK, 'CLU: working notes are written only by CLU and the panel');
+  assert.equal(checkWrite('~/CLU 2/Data/diary.json', H).level, BLOCK, 'CLU: the diary is written only by its phrases and the panel');
   assert.equal(checkWrite('C:\\Users\\ashtro\\CLU 2\\Data\\memory-revisions.json', 'C:\\Users\\ashtro').level, BLOCK);
   assert.equal(checkWrite('/Users/k/clu 2/data/memory.json', H).level, BLOCK, 'any case');
   assert.equal(checkWrite('C:\\Users\\ashtro\\CLU 2\\Data\\settings.json', WH).level, BLOCK, 'on Windows too');

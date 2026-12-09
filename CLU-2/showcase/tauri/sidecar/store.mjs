@@ -535,11 +535,12 @@ export async function addFact(text, fields = {}) {
 }
 
 /** A new memory typed in the editor (the original's Add memory). → { fact } or { error }. */
-export async function createFact(input) {
+export async function createFact(input, { source = 'owner_supplied' } = {}) {
   const c = cleanFields(input, { requireText: true });
   if (c.error) return c;
   const { text, ...rest } = c.fields;
-  return { fact: await addFact(text, { ...rest, source: 'owner_supplied', long: true }) };
+  // source: 'owner_supplied', or 'conversation' for a diary entry noted from a conversation (the original's promote)
+  return { fact: await addFact(text, { ...rest, source: source === 'conversation' ? 'conversation' : 'owner_supplied', long: true }) };
 }
 
 // ---------- revisions ----------

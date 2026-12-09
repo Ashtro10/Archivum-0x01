@@ -41,11 +41,11 @@ const BACKOFF_SECS: [u64; 3] = [1, 3, 10];
 
 pub(crate) fn spawn_sidecar(app: &AppHandle) {
     let Some(node) = find_node() else {
-        fallback_menu(app, "CLU 2 is missing a part; reinstall it");
+        fallback_menu(app, "CLU is missing a part; reinstall it");
         return;
     };
     let Some(script) = sidecar_script(app) else {
-        fallback_menu(app, "CLU 2 is missing a part; reinstall it");
+        fallback_menu(app, "CLU is missing a part; reinstall it");
         return;
     };
     let generation = GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
@@ -71,7 +71,7 @@ pub(crate) fn spawn_sidecar(app: &AppHandle) {
     let mut child = match cmd.spawn() {
         Ok(c) => c,
         Err(e) => {
-            fallback_menu(app, &format!("CLU 2 failed to start: {e}"));
+            fallback_menu(app, &format!("CLU failed to start: {e}"));
             return;
         }
     };
@@ -98,7 +98,7 @@ pub(crate) fn spawn_sidecar(app: &AppHandle) {
         };
         let app2 = app.clone();
         if attempt > BACKOFF_SECS.len() {
-            let _ = app.run_on_main_thread(move || fallback_menu(&app2, "CLU 2 stopped"));
+            let _ = app.run_on_main_thread(move || fallback_menu(&app2, "CLU stopped"));
             return;
         }
         thread::sleep(Duration::from_secs(BACKOFF_SECS[attempt - 1]));

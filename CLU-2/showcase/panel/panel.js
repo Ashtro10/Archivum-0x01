@@ -213,11 +213,11 @@
     const u = state.update, b = $('head-update'), v = u.available;
     const fresh = u.result?.ok && Date.now() - (u.result.at ?? 0) < FRESH;
     const [label, aria, kind, off] =
-      u.done ? ['Done', `CLU 2 ${u.done} is installed. Restarting`, 'ghost', true]
-      : u.installing ? ['Updating…', `Installing CLU 2 ${v}`, 'ghost', true]
-      : v ? (u.page ? [`Get ${v}`, `Open the download page for CLU 2 ${v}`, 'primary', false] : [`Update to ${v}`, `Install CLU 2 ${v} and restart`, 'primary', false])
+      u.done ? ['Done', `CLU ${u.done} is installed. Restarting`, 'ghost', true]
+      : u.installing ? ['Updating…', `Installing CLU ${v}`, 'ghost', true]
+      : v ? (u.page ? [`Get ${v}`, `Open the download page for CLU ${v}`, 'primary', false] : [`Update to ${v}`, `Install CLU ${v} and restart`, 'primary', false])
       : u.checking ? ['Checking…', 'Checking for updates', 'ghost', true]
-      : fresh ? ['Up to date', `CLU 2 ${state.version} is up to date`, 'ghost', true]
+      : fresh ? ['Up to date', `CLU ${state.version} is up to date`, 'ghost', true]
       : u.result ? ['Check again', "Couldn't check for updates. Check again", 'ghost', false]
       : ['Check for updates', 'Check for updates', 'ghost', false];
     b.hidden = false; b.textContent = label; b.disabled = off;
@@ -231,10 +231,10 @@
   // Quit asks first: the first press turns it into Confirm for 4 s, the second quits.
   const quitB = $('head-quit');
   let quitTimer = 0;
-  const unarmQuit = () => { clearTimeout(quitTimer); quitB.setAttribute('aria-pressed', 'false'); quitB.setAttribute('aria-label', 'Quit CLU 2'); };
+  const unarmQuit = () => { clearTimeout(quitTimer); quitB.setAttribute('aria-pressed', 'false'); quitB.setAttribute('aria-label', 'Quit CLU'); };
   quitB.addEventListener('click', () => {
     if (quitB.getAttribute('aria-pressed') === 'true') { unarmQuit(); act('quit'); return; }
-    quitB.setAttribute('aria-pressed', 'true'); quitB.setAttribute('aria-label', 'Confirm: quit CLU 2');
+    quitB.setAttribute('aria-pressed', 'true'); quitB.setAttribute('aria-label', 'Confirm: quit CLU');
     quitTimer = setTimeout(unarmQuit, 4000);
   });
   const closeB = $('head-close');
@@ -333,7 +333,7 @@
     if (seen.look && state.look !== seen.look) { avatar.setLook(state.look); avatar.act('wave'); quip(QUIPS[state.look] ?? 'Hi!'); }
     else avatar.setLook(state.look);
     avatar.setForm(state.size);
-    if (state.update.available && state.update.available !== seen.update && seen.look) { avatar.act('hype'); quip(`CLU 2 ${state.update.available} is here!`); }
+    if (state.update.available && state.update.available !== seen.update && seen.look) { avatar.act('hype'); quip(`CLU ${state.update.available} is here!`); }
     seen.look = state.look; seen.update = state.update.available;
   }
 
@@ -490,28 +490,132 @@
       el('span', { className: 'row-btns icons' }, iconArmed('x', 'Forget', `companion:forget:${who}:${x.id}`, `companion:forget:${who}:${x.id}`, `Forget: ${x.text}`)));
     const list = (who, items, label, empty) => group(label, null, null,
       items.length ? el('ul', { className: 'list' }, ...items.slice().reverse().map((x) => row(who, x, label))) : el('p', { className: 'empty', textContent: empty }));
-    const talks = ['isha', 'malvex'].flatMap((w) => (c[w]?.journal ?? []).map((j) => ({ ...j, w }))).sort((a, b) => b.at - a.at).slice(0, 4);
     return [el('div', { className: 'group', role: 'tabpanel', id: 'mem-panel', 'aria-labelledby': 'tab-companions' },
       list('isha', c.isha?.fromClu ?? [], 'What CLU told ISHA about you', 'Nothing yet. When ISHA asks about you, CLU tells her a little (never keys, health, money or addresses).'),
       list('isha', c.isha?.notes ?? [], 'What ISHA remembers', 'Nothing yet.'),
       list('malvex', c.malvex?.notes ?? [], 'What MALVEX remembers', 'Nothing yet. MALVEX gets nothing from CLU\'s memory.'),
-      group('Their talks with CLU', null, null,
-        talks.length ? el('ul', { className: 'list' }, ...talks.map((j) => el('li', { className: 'item mem' }, el('span', { className: 'text', dir: 'auto', textContent: `${j.w === 'isha' ? 'ISHA' : 'MALVEX'}: ${j.gist}` })))) : el('p', { className: 'empty', textContent: 'None yet.' }),
+      group('Their talks with CLU', 'Every word, who said it and when. Only you see these; no model reads them.', null,
+        ...talkBrowser(),
         toggle('Talks while you\'re away', 'Now and then, CLU talks with one of them for a minute when you\'ve been away a while.', state.companionChats !== false, () => act('companionchats'), 'companionchats')))];
   }
-  function factList() {
-    const f = state.facts, q = ui.q.trim().toLowerCase();
-    const hits = q ? f.filter((x) => x.text.toLowerCase().includes(q)) : f;
-    const { box, nav } = paged('facts', hits, (x) => el('li', { className: 'item mem' },
-      el('span', { className: 'text', dir: 'auto', textContent: x.text, title: x.text }),
-      el('span', { className: 'row-btns icons' }, iconArmed('x', 'Forget', `forget:${x.id}`, `forget:${x.id}`, `Forget: ${x.text}`))), { label: 'What I remember', empty: q ? `No match for "${ui.q.trim()}".` : EMPTY, id: 'facts-box' });
-    // Search once there's more than a page: it looks through all of them, and the pages follow the matches.
-    const search = f.length > (ui.per.facts ?? 8) || q ? el('div', { className: 'find' }, el('span', { className: 'px field' },
-      el('input', { type: 'search', id: 'find-facts', value: ui.q, placeholder: `Search ${f.length} memories`, 'aria-label': 'Search what I remember', autocomplete: 'off', spellcheck: false,
-        on: { input: (e) => { ui.q = e.target.value; ui.pg.facts = 0; refreshFacts(); }, keydown: (e) => { if (e.key === 'Escape' && ui.q) { e.preventDefault(); e.stopPropagation(); e.target.value = ui.q = ''; refreshFacts(); } } } }))) : null;
+  // CLU 2: CLU's private talks with ISHA and MALVEX, word for word (the sidecar's transcripts): a list to search and page
+  // through, newest first, and one talk open at a time, its lines in order. The summary (what they remember of it) is
+  // shown apart from the words.
+  const NAME = { clu: 'CLU', isha: 'ISHA', malvex: 'MALVEX' };
+  const stamp = (at) => (at ? new Date(at).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : '');
+  const ENDED = { interrupted: 'Cut short when you came back', failed: 'Stopped by an error' };
+  function talkBrowser() {
+    const t = state.talks;
+    if (!t) return [el('p', { className: 'empty', textContent: 'None yet.' })];
+    if (t.open) {
+      const o = t.open;
+      return [
+        el('div', { className: 'talk-head' },
+          el('p', { className: 'wrap', textContent: `CLU and ${NAME[o.with]} · ${stamp(o.startedAt)} · ${o.count} line${o.count === 1 ? '' : 's'}${ENDED[o.ended] ? ` · ${ENDED[o.ended]}` : ''}` }),
+          el('span', { className: 'row-btns' }, link('Back', () => act('talks:close'), { k: 'talks:close', aria: 'Back to the list of talks' }),
+            armed('Delete', 'Confirm', `talks:delete:${o.id}`, `talks:delete:${o.id}`, `Delete this talk with ${NAME[o.with]}`))),
+        o.summary ? el('p', { className: 'why wrap talk-sum', textContent: `Summary: ${o.summary}` }) : null,
+        el('ol', { className: 'list transcript', 'aria-label': `Transcript of CLU and ${NAME[o.with]}` }, ...o.lines.map((l) => el('li', { className: 'item mem line' },
+          el('span', { className: 'text', dir: 'auto' }, el('b', { textContent: `${NAME[l.speaker] ?? l.speaker}` }), l.at ? el('small', { textContent: ` ${stamp(l.at)}` }) : null, el('span', { className: 'said', textContent: ` ${l.text}` }))))),
+      ];
+    }
+    const pages = Math.max(1, Math.ceil(t.total / t.per));
+    const search = el('div', { className: 'find' }, el('span', { className: 'px field' },
+      el('input', { type: 'search', id: 'find-talks', value: t.q, placeholder: 'Search their talks', 'aria-label': 'Search the talks', autocomplete: 'off', spellcheck: false,
+        // The panel doesn't redraw under a field being typed in: the field lets go until the results are drawn, then has focus again.
+        on: { keydown: (e) => { if (e.key === 'Enter') { e.preventDefault(); ui.talkFocus = e.target.value.trim(); act(`talks:q:${encodeURIComponent(e.target.value.trim())}`); e.target.blur(); } else if (e.key === 'Escape' && e.target.value) { e.preventDefault(); e.stopPropagation(); e.target.value = ''; ui.talkFocus = ''; act('talks:q:'); e.target.blur(); } } } })));
+    // Only once the results for what was asked are drawn (a redraw before then mustn't take focus back and hold them off).
+    if (ui.talkFocus != null && t.q === ui.talkFocus) setTimeout(() => { const f = $('find-talks'); if (f && document.activeElement !== f && ui.talkFocus != null) { ui.talkFocus = null; f.focus(); f.setSelectionRange(f.value.length, f.value.length); } }, 0);
     return [
-      el('div', { className: 'group paged', role: 'tabpanel', id: 'mem-panel', 'aria-labelledby': 'tab-facts' }, search, box),
-      foot(f.length ? armed('Forget everything', `Forget all ${f.length}`, 'forget-all', 'forgetall:yes', `Forget all ${f.length} things I remember`) : null, nav, 'facts-foot'),
+      picks('Talks with', [['all', 'All'], ['isha', 'ISHA'], ['malvex', 'MALVEX']], t.who, (x) => act(`talks:who:${x}`), 'talks-who'),
+      search,
+      t.items.length ? el('ul', { className: 'list' }, ...t.items.map((x) => el('li', { className: 'item mem' },
+        el('span', { className: 'text', dir: 'auto', title: x.preview }, `${NAME[x.with]} · ${stamp(x.startedAt)}`, el('small', { textContent: `${x.count} line${x.count === 1 ? '' : 's'} · ${x.summary || x.preview}` })),
+        el('span', { className: 'row-btns' }, link('Read', () => act(`talks:open:${x.id}`), { k: `talks:open:${x.id}`, aria: `Read the talk with ${NAME[x.with]} from ${stamp(x.startedAt)}` })))))
+        : el('p', { className: 'empty', textContent: t.q ? `No talk with "${t.q}".` : 'None yet.' }),
+      t.total > t.per ? el('div', { className: 'pfoot' }, el('div', { className: 'pfoot-l' }, el('p', { className: 'usage', textContent: `${t.total} talks · page ${t.page + 1} of ${pages}` })),
+        el('span', { className: 'links' }, link('Newer', () => act(`talks:page:${t.page - 1}`), { k: 'talks:prev', disabled: t.page === 0 }), link('Older', () => act(`talks:page:${t.page + 1}`), { k: 'talks:next', disabled: t.page + 1 >= pages }))) : null,
+    ];
+  }
+  // CLU: the memory browser and editor, ported from the original CLU's Memory → Browse (desktop shell): kinds, a
+  // category, search, Add memory; each memory pinned or not, opened in the editor (title, what happened, when, people,
+  // places, category, how sure, importance, pinned), with where it came from and its earlier versions. Saving goes to the
+  // sidecar (panel_memory), which checks every field and keeps the version before as a revision.
+  const memText = (x) => `${x.title ? `${x.title}: ` : ''}${x.text}`;
+  const memMeta = () => state.memoryKinds ?? { categories: [], allCategories: [], kinds: [], certainty: [], importance: [] };
+  const draftOf = (x) => ({ title: x?.title ?? '', text: x?.text ?? '', when: x?.when ?? '', people: (x?.people ?? []).join(', '), places: (x?.places ?? []).join(', '),
+    category: x?.category ?? 'core_fact', certainty: x?.certainty ?? 'recollection', importance: String(x?.importance ?? 0), pinned: !!x?.pinned });
+  function memEditor() {
+    const id = ui.memEdit, x = id === 'new' ? null : state.facts.find((f) => f.id === id);
+    if (id !== 'new' && !x) { ui.memEdit = null; return null; }
+    const d = (ui.memDraft ??= draftOf(x)), meta = memMeta();
+    const input = (k, label, o = {}) => el('label', { className: 'memf' }, el('span', {}, label), el('span', { className: 'px field' },
+      el(o.area ? 'textarea' : 'input', { id: `mem-${k}`, value: d[k], 'aria-label': label, placeholder: o.placeholder ?? '', maxLength: o.max ?? 200, rows: o.area ? 4 : undefined, autocomplete: 'off',
+        on: { input: (e) => { d[k] = e.target.value; } } })));
+    const select = (k, label, opts) => el('label', { className: 'memf' }, el('span', {}, label), el('span', { className: 'px field select' },
+      el('select', { id: `mem-${k}`, 'aria-label': label, on: { change: (e) => { d[k] = e.target.value; } } },
+        ...opts.map((o) => el('option', { value: String(o.id), textContent: o.label, selected: String(o.id) === d[k] })))));
+    const save = () => {
+      if (!d.text.trim()) { note('A memory needs some text.', true); return $('mem-text')?.focus(); }
+      ui.memSaved = { id, draft: { ...d } };
+      send({ type: 'panel_memory', op: id === 'new' ? 'add' : 'update', id: id === 'new' ? undefined : id,
+        fields: { title: d.title, text: d.text, when: d.when, people: d.people, places: d.places, category: d.category, certainty: d.certainty, importance: Number(d.importance), pinned: d.pinned } });
+      ui.memEdit = null; ui.memDraft = null; if (id !== 'new') act('fact:close'); render('memadd');
+    };
+    const cancel = () => { ui.memEdit = null; ui.memDraft = null; if (id !== 'new') act('fact:close'); render('memadd'); };
+    const open = state.memoryOpen?.id === id ? state.memoryOpen : null;
+    const when = (t) => (t ? new Date(t).toLocaleString(undefined, { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' }) : '');
+    return el('div', { className: 'group memedit', role: 'form', 'aria-label': id === 'new' ? 'Add memory' : 'Edit memory' },
+      el('div', { className: 'ghead' }, el('p', { className: 'wrap', textContent: id === 'new' ? 'Add memory' : 'Edit memory' })),
+      input('title', 'Title', { placeholder: 'e.g. Met Riya at the college fest' }),
+      input('text', 'What happened (your words)', { area: true, max: 4000 }),
+      input('when', 'When did it happen?', { placeholder: 'e.g. March 2018, around 2019, or leave empty', max: 80 }),
+      input('people', 'People', { placeholder: 'comma separated', max: 600 }),
+      input('places', 'Places', { placeholder: 'comma separated', max: 600 }),
+      select('category', 'Category', meta.categories),
+      select('certainty', 'How sure?', meta.certainty),
+      select('importance', 'Importance', meta.importance),
+      toggle('Pinned', 'Always in what CLU knows about you, whatever you talk about.', d.pinned, () => { d.pinned = !d.pinned; render('mempin'); }, 'mempin'),
+      d.category === 'instruction' ? el('p', { className: 'why wrap', textContent: 'An instruction is part of CLU\'s rules from now on, in every conversation.' }) : null,
+      el('p', { className: 'why wrap', textContent: 'CLU treats this as your account, not something it witnessed. The day you enter it is never used as the day it happened.' }),
+      el('div', { className: 'links memacts' }, btn('Save', save, { kind: 'primary', k: 'memsave' }), link('Cancel', cancel, { k: 'memcancel' }),
+        x ? armed('Forget', 'Confirm', `memforget:${x.id}`, `forget:${x.id}`, `Forget: ${memText(x)}`) : null),
+      x ? el('dl', { className: 'memdetail' },
+        el('dt', { textContent: 'Kind' }), el('dd', { textContent: (meta.kinds.find((k) => k.id === x.kind)?.label) ?? x.kind }),
+        el('dt', { textContent: 'Where it came from' }), el('dd', { textContent: x.sourceLabel }),
+        el('dt', { textContent: 'Saved' }), el('dd', { textContent: when(x.createdAt) }),
+        x.updatedAt && x.updatedAt !== x.createdAt ? el('dt', { textContent: 'Changed' }) : null, x.updatedAt && x.updatedAt !== x.createdAt ? el('dd', { textContent: when(x.updatedAt) }) : null) : null,
+      x ? el('details', { className: 'memrev', open: false }, el('summary', { textContent: `Earlier versions (${open?.revisions.length ?? 0})` }),
+        open?.revisions.length ? el('ol', { className: 'list' }, ...open.revisions.map((r) => el('li', { className: 'item mem' },
+          el('span', { className: 'text', dir: 'auto' }, memText(r), el('small', { textContent: `${when(r.at)} · ${r.categoryLabel}${r.pinned ? ' · pinned' : ''} · ${r.reason === 'memory pass' ? 'changed by CLU after a conversation' : r.reason}` })))))
+          : el('p', { className: 'empty', textContent: 'None: it hasn\'t been changed.' })) : null);
+  }
+  function factList() {
+    const meta = memMeta(), all = state.facts, q = ui.q.trim().toLowerCase();
+    const editor = ui.memEdit ? memEditor() : null;
+    const f = all.filter((x) => (!ui.mkind || x.kind === ui.mkind) && (!ui.mcat || x.category === ui.mcat));
+    const hits = q ? f.filter((x) => `${x.title ?? ''}\n${x.text}\n${(x.people ?? []).join(' ')}\n${(x.places ?? []).join(' ')}`.toLowerCase().includes(q)) : f;
+    const { box, nav } = paged('facts', hits, (x) => el('li', { className: `item mem${x.pinned ? ' pinned' : ''}` },
+      el('span', { className: 'text', dir: 'auto', title: memText(x) }, memText(x), el('small', { textContent: `${x.categoryLabel}${x.pinned ? ' · Pinned' : ''}` })),
+      el('span', { className: 'row-btns' },
+        link(x.pinned ? 'Unpin' : 'Pin', () => act(`fact:pin:${x.id}:${x.pinned ? 0 : 1}`), { k: `pin:${x.id}`, aria: `${x.pinned ? 'Unpin' : 'Pin'}: ${memText(x)}` }),
+        link('Edit', () => { ui.memEdit = x.id; ui.memDraft = null; act(`fact:open:${x.id}`); render(`edit:${x.id}`); }, { k: `edit:${x.id}`, aria: `Edit: ${memText(x)}` }),
+        el('span', { className: 'icons' }, iconArmed('x', 'Forget', `forget:${x.id}`, `forget:${x.id}`, `Forget: ${memText(x)}`)))),
+    { label: 'What I remember', empty: q ? `No match for "${ui.q.trim()}".` : all.length ? 'None of that kind.' : EMPTY, id: 'facts-box' });
+    // Search once there's more than a page: it looks through all of them, and the pages follow the matches.
+    const search = all.length > (ui.per.facts ?? 8) || q ? el('div', { className: 'find' }, el('span', { className: 'px field' },
+      el('input', { type: 'search', id: 'find-facts', value: ui.q, placeholder: `Search ${all.length} memories`, 'aria-label': 'Search what I remember', autocomplete: 'off', spellcheck: false,
+        on: { input: (e) => { ui.q = e.target.value; ui.pg.facts = 0; refreshFacts(); }, keydown: (e) => { if (e.key === 'Escape' && ui.q) { e.preventDefault(); e.stopPropagation(); e.target.value = ui.q = ''; refreshFacts(); } } } }))) : null;
+    const count = (k) => all.filter((x) => x.kind === k).length;
+    const kinds = all.length ? picks('Kind of memory', [['', `All ${all.length}`], ...meta.kinds.filter((k) => count(k.id)).map((k) => [k.id, `${k.label} ${count(k.id)}`])], ui.mkind ?? '', (v) => { ui.mkind = v; ui.pg.facts = 0; render(`mkind:${v}`); }, 'mkind') : null;
+    const cats = all.length ? el('span', { className: 'px field select' }, el('select', { 'aria-label': 'Category', 'data-k': 'mcat', on: { change: (e) => { ui.mcat = e.target.value; ui.pg.facts = 0; render('mcat'); } } },
+      el('option', { value: '', textContent: 'All categories', selected: !ui.mcat }),
+      ...meta.allCategories.filter((c) => !c.legacy || all.some((x) => x.category === c.id)).map((c) => el('option', { value: c.id, textContent: c.label, selected: ui.mcat === c.id })))) : null;
+    const add = ui.memEdit ? null : link('Add memory', () => { ui.memEdit = 'new'; ui.memDraft = null; render('memadd'); }, { k: 'memadd' });
+    return [
+      el('div', { className: 'group paged', role: 'tabpanel', id: 'mem-panel', 'aria-labelledby': 'tab-facts' },
+        el('div', { className: 'memtools' }, kinds, el('div', { className: 'memrow' }, cats, add)), editor, search, box),
+      foot(all.length ? armed('Forget everything', `Forget all ${all.length}`, 'forget-all', 'forgetall:yes', `Forget all ${all.length} things I remember`) : null, nav, 'facts-foot'),
     ];
   }
   // Searching redraws just the list and its footer, so the search field keeps its focus and caret.
@@ -630,7 +734,7 @@
         el('span', { className: 'acct-name' }, p.label, p.on ? el('span', { className: 'led on', role: 'img', 'aria-label': p.method === 'local' ? 'Connected' : 'Signed in', 'data-tip': p.method === 'local' ? 'Connected' : 'Signed in' }) : null),
         p.on ? el('span', { className: 'row-btns' },
           p.key ? changeKey(p) : null,
-          ui.key === p.id ? null : armed(p.signedIn && !p.keySaved ? 'Sign out' : 'Remove', 'Confirm', `signout:${p.id}`, `signout:${p.id}`, `Remove ${p.label} from CLU 2`))
+          ui.key === p.id ? null : armed(p.signedIn && !p.keySaved ? 'Sign out' : 'Remove', 'Confirm', `signout:${p.id}`, `signout:${p.id}`, `Remove ${p.label} from CLU`))
           : state.loggingIn === p.id ? el('span', { className: 'waiting', textContent: 'Signing in…' })
           : p.method === 'oauth' ? (p.key ? el('span', { className: 'links' }, signIn(p), addKey(p)) : signIn(p))
           : addKey(p)),
@@ -1089,7 +1193,7 @@
   }
   // Who made CLU 2 (creator.js: the name, the picture and the link, kept in one place) and where its source is.
   const MAKER_LINKS = [
-    ['Source code', 'Open source under AGPL-3.0', CREATOR.source, 'Open the CLU 2 source code on GitHub'],
+    ['Source code', 'Open source under AGPL-3.0', CREATOR.source, 'Open the CLU source code on GitHub'],
   ];
   /** The creator's picture at one of CREATOR.sizes, or the placeholder (their initial in a tile) without one or if
    *  the file won't load. Pixel art stays sharp (no smoothing) and keeps its proportions. */
@@ -1322,7 +1426,7 @@
       render(null, first);
       if (m.state.tab) show(m.state.tab, true); // opened for a reason (asked with nothing signed in: the Model page)
     }
-    else if (m.kind === 'note') note(m.text, m.bad, m.copy);
+    else if (m.kind === 'note') { note(m.text, m.bad, m.copy); if (ui.memSaved) { if (m.bad) { ui.memEdit = ui.memSaved.id; ui.memDraft = ui.memSaved.draft; render(); } ui.memSaved = null; } }
     else if (m.kind === 'copied' && m.which === 'problem') note(m.ok ? 'Copied the error details. Paste them into your report.' : "Couldn't copy the error details. Try Save diagnostics.", !m.ok);
     else if (m.kind === 'copied') {
       if (!m.ok && state?.bind?.[m.which]) { ui.bindShown.add(m.which); render(`bind-${m.which}`); }
@@ -1336,7 +1440,7 @@
 
   // ---------------------------------------------------------------- browser preview
   function preview() {
-    document.title = 'CLU 2 panel (preview with sample data)';
+    document.title = 'CLU panel (preview with sample data)';
     const at = Date.now(), q = new URLSearchParams(location.search);
     const CLAUDE_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'];
     const s = {
@@ -1374,7 +1478,21 @@
       usageHistory: [8, 0, 12, 41, 27, 5, 0, 19, 64, 38, 22, 0, 47, 31].map((k, i) => ({ day: new Date(at - (13 - i) * 864e5).toLocaleDateString('en-CA'), tokens: k * 1000, requests: Math.round(k / 2) })),
       usageTotals: { week: { tokens: 1_420_000, requests: 141 }, month: { tokens: 2_310_000, requests: 230 } },
       trustAll: false,
-      facts: [{ id: 'f1', text: 'Prefers short answers in the morning' }, { id: 'f2', text: 'Working on the CLU 2 1.0 launch, due end of month' }, { id: 'f3', text: 'Has a cat called Miso' }],
+      // CLU: memories as the sidecar sends them (memorymodel.mjs view), and the editor's choices.
+      facts: [
+        { id: 'f0', text: 'Keep answers short in the morning.', title: '', category: 'instruction', categoryLabel: 'Instruction for CLU', kind: 'core', source: 'owner_supplied', sourceLabel: 'Supplied by you', certainty: 'confirmed', certaintyLabel: 'Confirmed fact', importance: 1, pinned: false, when: '', people: [], places: [], createdAt: at - 9e6, updatedAt: at - 9e6 },
+        { id: 'f1', text: 'Prefers short answers in the morning', title: '', category: 'preference', categoryLabel: 'Preference', kind: 'core', source: 'conversation', sourceLabel: 'From a conversation with CLU', certainty: 'recollection', certaintyLabel: 'Personal recollection', importance: 0, pinned: true, when: '', people: [], places: [], createdAt: at - 8e6, updatedAt: at - 2e6 },
+        { id: 'f2', text: 'Working on the CLU 1.0 launch, due end of month', title: 'CLU launch', category: 'project', categoryLabel: 'Project / status', kind: 'core', source: 'conversation', sourceLabel: 'From a conversation with CLU', certainty: 'recollection', certaintyLabel: 'Personal recollection', importance: 2, pinned: false, when: 'November 2026', people: ['Ashtro'], places: [], createdAt: at - 7e6, updatedAt: at - 7e6 },
+        { id: 'f3', text: 'Has a cat called Miso', title: '', category: 'core_fact', categoryLabel: 'Core fact', kind: 'core', source: 'conversation', sourceLabel: 'From a conversation with CLU', certainty: 'recollection', certaintyLabel: 'Personal recollection', importance: 0, pinned: false, when: '', people: [], places: [], createdAt: at - 6e6, updatedAt: at - 6e6 },
+        { id: 'f4', text: 'To deploy: run the tests, tag the release, then push the tag.', title: 'How to deploy', category: 'procedure', categoryLabel: 'Procedure / workflow', kind: 'procedural', source: 'owner_supplied', sourceLabel: 'Supplied by you', certainty: 'confirmed', certaintyLabel: 'Confirmed fact', importance: 0, pinned: false, when: '', people: [], places: [], createdAt: at - 5e6, updatedAt: at - 5e6 }],
+      memoryKinds: (() => {
+        const categories = [['core_fact', 'Core fact', 'core'], ['experience', 'Relationship / experience', 'episodic'], ['temporary', 'Temporary context', 'working'], ['insight', 'Approved insight', 'core'], ['manual', 'Manually inserted', 'core'], ['preference', 'Preference', 'core'], ['project', 'Project / status', 'core'], ['instruction', 'Instruction for CLU', 'core'], ['decision', 'Decision / commitment', 'episodic'], ['knowledge', 'Knowledge', 'semantic'], ['procedure', 'Procedure / workflow', 'procedural']].map(([id, label, kind]) => ({ id, label, kind }));
+        return { categories, allCategories: [...categories.slice(0, 2), { id: 'diary', label: 'Diary entry (legacy)', kind: 'episodic', legacy: true }, ...categories.slice(2)],
+          kinds: [['core', 'Core identity'], ['episodic', 'Episodic'], ['semantic', 'Semantic'], ['procedural', 'Procedural'], ['working', 'Working']].map(([id, label]) => ({ id, label })),
+          certainty: [['recollection', 'Personal recollection'], ['confirmed', 'Confirmed fact'], ['uncertain', 'Uncertain']].map(([id, label]) => ({ id, label })),
+          importance: [[0, 'Normal'], [1, 'Important'], [2, 'Very important']].map(([id, label]) => ({ id, label })) };
+      })(),
+      memoryOpen: null,
       commitments: [{ id: 'c1', text: 'Send the launch email', when: 'Fri 7 Nov, 10:00', overdue: false }, { id: 'c2', text: 'Book the dentist', when: 'Mon 3 Nov, 09:00', overdue: true }],
       jobs: [{ id: 'j1a2b3c', title: 'Tech news', paused: false, next: 'Thu 6 Nov, 08:00', repeat: 'weekdays', last: 'Last: Summed up 6 stories on AI chips and a Mac update', bad: false },
         { id: 'j4d5e6f', title: 'Tidy Downloads', paused: true, next: 'Paused', repeat: 'Fri', last: "Didn't run: Allow File Edits & Commands is off", bad: true }],
@@ -1419,16 +1537,33 @@
       intro: false,
     };
     s.companions = {
-      isha: { fromClu: [{ id: 'c1', text: 'Ashtro has been building CLU 2 and is proud of the new voice.', at: at - 9e6 }], notes: [{ id: 'n1', text: 'Loves late-night music sessions.', at: at - 5e6 }],
-        journal: [{ id: 'j1', at: at - 3e6, gist: 'CLU told ISHA the voice work finally sounds right.' }] },
+      isha: { fromClu: [{ id: 'c1', text: 'Ashtro has been building CLU and is proud of the new voice.', at: at - 9e6 }], notes: [{ id: 'n1', text: 'Loves late-night music sessions.', at: at - 5e6 }],
+        journal: [{ id: 'j1', at: at - 3e6, gist: 'CLU told ISHA the voice work finally sounds right.', transcript: 't1' }] },
       malvex: { fromClu: [], notes: [{ id: 'n2', text: 'Ashtro calls my sarcasm "a feature".', at: at - 4e6 }], journal: [{ id: 'j2', at: at - 8e6, gist: 'MALVEX called the new UI "acceptably menacing".' }] },
     };
     s.companionChats = true;
+    // CLU 2: the transcripts of their talks (the sidecar's talksState), and a stand-in for its list, search and pages.
+    const TALKS = [
+      { id: 't1', with: 'isha', startedAt: at - 3e6, endedAt: at - 3e6 + 7e4, ended: 'done', summary: 'CLU told ISHA the voice work finally sounds right.', lines: [
+        { speaker: 'clu', text: 'The voice work finally sounds right.', at: at - 3e6 }, { speaker: 'isha', text: 'I heard. It sounds like you, only warmer.', at: at - 3e6 + 2e4 },
+        { speaker: 'clu', text: 'Warmer is a defect I am willing to tolerate.', at: at - 3e6 + 4e4 }, { speaker: 'isha', text: 'Ha. Admit you like it.', at: at - 3e6 + 7e4 }] },
+      { id: 't2', with: 'malvex', startedAt: at - 8e6, endedAt: at - 8e6 + 3e4, ended: 'interrupted', summary: 'MALVEX called the new UI "acceptably menacing".', lines: [
+        { speaker: 'clu', text: 'The interface has been rebuilt.', at: at - 8e6 }, { speaker: 'malvex', text: 'Acceptably menacing. Barely.', at: at - 8e6 + 3e4 }] },
+    ];
+    const talkView = { who: 'all', q: '', page: 0, open: null };
+    const talksNow = () => {
+      const words = talkView.q.toLowerCase().split(/\s+/).filter(Boolean);
+      const hits = TALKS.filter((t) => (talkView.who === 'all' || t.with === talkView.who) && words.every((w) => `${t.summary}\n${t.lines.map((l) => l.text).join('\n')}`.toLowerCase().includes(w)));
+      const head = (t) => ({ id: t.id, with: t.with, startedAt: t.startedAt, endedAt: t.endedAt, ended: t.ended, summary: t.summary, count: t.lines.length, preview: t.lines[0].text });
+      const o = TALKS.find((t) => t.id === talkView.open);
+      return { ...talkView, per: 8, total: hits.length, items: hits.map(head), open: o ? { ...head(o), lines: o.lines } : null };
+    };
+    s.talks = talksNow();
     if (q.has('busy')) Object.assign(s, { busy: true, status: { state: 'busy', text: 'Reading notes.md' } });
     if (q.has('empty')) Object.assign(s, { recent: [], facts: [], commitments: [], jobs: [], skills: [], connections: [], usage: null });
     if (q.has('many')) {
       const things = ['Prefers short answers', 'Drinks oat flat whites', 'Works late on Thursdays', 'Has a cat called Miso', 'Training for a 10k in March', 'Learning Japanese', 'Uses Figma for design', 'Ships on Fridays', 'Allergic to peanuts', 'Sister is called Ana'];
-      s.facts = Array.from({ length: 100 }, (_, i) => ({ id: `f${i}`, text: `${things[i % things.length]}${i >= things.length ? ` (${Math.floor(i / things.length) + 1})` : ''}` }));
+      s.facts = Array.from({ length: 100 }, (_, i) => ({ ...s.facts[3], id: `f${i}`, pinned: false, text: `${things[i % things.length]}${i >= things.length ? ` (${Math.floor(i / things.length) + 1})` : ''}` }));
       s.commitments = Array.from({ length: 14 }, (_, i) => ({ id: `c${i}`, text: `Follow up on item ${i + 1}`, when: 'Fri 7 Nov, 10:00', overdue: i < 2 }));
       s.recent = Array.from({ length: 30 }, (_, i) => ({ ...s.recent[i % s.recent.length], at: at - i * 70e3 }));
     }
@@ -1457,6 +1592,25 @@
       if (id === 'tts:install' || id === 'tts:repair') {
         Object.assign(s.tts.model, { installing: true, progress: { done: 0, total: s.tts.model.bytes } });
         const tick = setInterval(() => { const p = s.tts.model.progress; p.done = Math.min(p.total, p.done + p.total / 8); if (p.done >= p.total) { clearInterval(tick); Object.assign(s.tts.model, { installing: false, progress: null, state: 'ready', missing: 0, bad: 0 }); } window.__panel({ kind: 'state', state: s }); }, 300);
+      }
+      // CLU: the memory browser's actions, as the sidecar answers them (pin, open with revisions, add, edit).
+      if (args.msg?.type === 'panel_memory') {
+        const m = args.msg, f = m.fields, cat = s.memoryKinds.categories.find((c) => c.id === f.category) ?? s.memoryKinds.categories[0];
+        const list = (v) => String(v ?? '').split(',').map((x) => x.trim()).filter(Boolean);
+        const patch = { ...f, people: list(f.people), places: list(f.places), categoryLabel: cat.label, kind: cat.kind, certaintyLabel: s.memoryKinds.certainty.find((c) => c.id === f.certainty)?.label, updatedAt: Date.now() };
+        if (m.op === 'add') s.facts.unshift({ ...patch, id: `f${Date.now()}`, source: 'owner_supplied', sourceLabel: 'Supplied by you', createdAt: Date.now() });
+        else { const x = s.facts.find((y) => y.id === m.id); (s.memoryRevisions ??= {})[m.id] = [{ at: Date.now(), reason: 'edited', ...x }, ...(s.memoryRevisions[m.id] ?? [])]; Object.assign(x, patch); }
+        setTimeout(() => { window.__panel({ kind: 'note', text: m.op === 'add' ? 'Saved.' : 'Saved. The earlier version is kept.' }); window.__panel({ kind: 'state', state: s }); }, 60);
+      }
+      if (id.startsWith('fact:pin:')) { const [, , fid, on] = id.split(':'); const x = s.facts.find((y) => y.id === fid); if (x) x.pinned = on === '1'; setTimeout(() => window.__panel({ kind: 'state', state: s }), 60); }
+      if (id.startsWith('fact:open:')) { const fid = id.slice(10); s.memoryOpen = { id: fid, revisions: (s.memoryRevisions?.[fid] ?? (fid === 'f1' ? [{ at: at - 8e6, reason: 'memory pass', text: 'Likes short answers', title: '', categoryLabel: 'Core fact', pinned: false }] : [])) }; setTimeout(() => window.__panel({ kind: 'state', state: s }), 60); }
+      if (id === 'fact:close') { s.memoryOpen = null; setTimeout(() => window.__panel({ kind: 'state', state: s }), 60); }
+      if (id.startsWith('talks:')) {
+        const [, what, ...rest] = id.split(':'), v = rest.join(':');
+        if (what === 'who') Object.assign(talkView, { who: v, open: null }); else if (what === 'q') Object.assign(talkView, { q: decodeURIComponent(v), open: null });
+        else if (what === 'open') talkView.open = v; else if (what === 'close') talkView.open = null;
+        else if (what === 'delete') { TALKS.splice(TALKS.findIndex((t) => t.id === v), 1); talkView.open = null; }
+        s.talks = talksNow(); setTimeout(() => window.__panel({ kind: 'state', state: s }), 60);
       }
       if (id.startsWith('companion:forget:')) { const [, , w, x] = id.split(':'); for (const k of ['fromClu', 'notes']) s.companions[w][k] = s.companions[w][k].filter((n) => n.id !== x); setTimeout(() => window.__panel({ kind: 'state', state: s }), 120); }
       if (id === 'companionchats') { s.companionChats = !s.companionChats; setTimeout(() => window.__panel({ kind: 'state', state: s }), 120); }

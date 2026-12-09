@@ -82,7 +82,7 @@ https://en.wikipedia.org/wiki/Mount_Everest
   const r = checkEvidence({ reply, question: 'What is the height of Mount Everest in metres?', calls: [] });
   assert.equal(r.researched, false);
   assert.deepEqual(r.unreadCitations, ['nepal.gov.np', 'nationalgeographic.org']);
-  assert.equal(evidenceNote(r), "Note from CLU 2: no page was read for this answer, so the sources it names (nepal.gov.np, nationalgeographic.org) weren't checked and its figures are unverified.");
+  assert.equal(evidenceNote(r), "Note from CLU: no page was read for this answer, so the sources it names (nepal.gov.np, nationalgeographic.org) weren't checked and its figures are unverified.");
 }
 // No research in the turn and no source named: not checked (a calculation, a chat).
 assert.equal(checkEvidence({ reply: '17 × 3 = 51, and 8848', calls: [{ name: 'read_file', result: 'x' }] }), null);

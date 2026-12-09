@@ -10,8 +10,11 @@
 // anything of CLU's reaches her; nothing of it reaches MALVEX.
 //
 // CLU can also talk with one of them privately while the user is away (privateChat): a few lines each, on the model
-// in the background (it gives way to the user at once), kept in a journal both can remember.
+// in the background (it gives way to the user at once), kept in a journal both can remember (a line's summary each) and,
+// word for word with who said what and when, in transcripts the user can read in the panel (createTranscripts).
 import { randomBytes } from 'node:crypto';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
 
 export const PERSONAS = {
   clu: {
@@ -41,7 +44,7 @@ export const isCompanion = (id) => !!PERSONAS[personaOf(id)]?.chatOnly;
 export function companionSystem(id, { user, version, voice, notes = [], fromClu = [], journal = [] }) {
   const p = PERSONAS[personaOf(id)];
   const lines = [
-    `You are ${p.name}, ${p.body}, on ${user}'s screen in CLU 2 ${version}, an app made by Ashtro. You live alongside CLU, ${user}'s AI assistant.`,
+    `You are ${p.name}, ${p.body}, on ${user}'s screen in CLU ${version}, an app made by Ashtro. You live alongside CLU, ${user}'s AI assistant.`,
     `Personality: ${p.style}`,
     `You only talk. You have no tools and can't use the computer, the web, files, apps, reminders or agents; if ${user} wants something done, tell them CLU does that (they can switch to CLU), in your own way. Never pretend you did something.`,
     voice ? 'You talk out loud: one to three short spoken sentences, no markdown, emoji, links or code.' : 'You talk in small speech bubbles: one to three sentences unless asked for more; no headings or tables.',
@@ -90,13 +93,83 @@ export function createCompanionStore({ read, write, now = () => Date.now() }) {
     async addShared(texts) { const c = (load().isha ??= empty()); for (const t of texts) c.fromClu.push({ id: id(), text: t, at: now() }); c.fromClu = c.fromClu.slice(-20); c.sharedAt = now(); await save(); },
     sharedAt: () => load().isha?.sharedAt ?? 0,
     async forget(who, itemId) { const c = load()[who]; if (!c) return false; const n = c.notes.length + c.fromClu.length; c.notes = c.notes.filter((x) => x.id !== itemId); c.fromClu = c.fromClu.filter((x) => x.id !== itemId); await save(); return n !== c.notes.length + c.fromClu.length; },
-    async addJournal(withWho, lines, gist) { const c = (load()[withWho] ??= empty()); c.journal.push({ id: id(), at: now(), with: 'clu', lines, gist }); c.journal = c.journal.slice(-30); c.talkedAt = now(); await save(); },
+    // CLU 2: the journal is the summary (one line each, what the companion remembers of a talk); the talk itself, word
+    // for word, is in its transcript (createTranscripts), linked by `transcript`. Older journal entries carried the lines.
+    async addJournal(withWho, gist, transcript = null) { const c = (load()[withWho] ??= empty()); c.journal.push({ id: id(), at: now(), with: 'clu', gist, ...(transcript ? { transcript } : {}) }); c.journal = c.journal.slice(-30); c.talkedAt = now(); await save(); },
+    /** Journal entries that still carry their talk's lines (from before transcripts), for moving them over once. */
+    withLines: () => ['malvex', 'isha'].flatMap((w) => (load()[w]?.journal ?? []).filter((j) => Array.isArray(j.lines) && j.lines.length && !j.transcript).map((j) => ({ w, j }))),
+    async linkTranscript(w, journalId, transcript) { const j = (load()[w]?.journal ?? []).find((x) => x.id === journalId); if (!j) return; j.transcript = transcript; delete j.lines; await save(); },
     talkedAt: () => Math.max(0, ...['malvex', 'isha'].map((w) => load()[w]?.talkedAt ?? 0)),
     lastPartner: () => (['malvex', 'isha'].sort((a, b) => (load()[b]?.talkedAt ?? 0) - (load()[a]?.talkedAt ?? 0))[0]),
-    snapshot: () => Object.fromEntries(['malvex', 'isha'].map((w) => [w, { notes: load()[w]?.notes ?? [], fromClu: load()[w]?.fromClu ?? [], journal: (load()[w]?.journal ?? []).slice(-5) }])),
+    snapshot: () => Object.fromEntries(['malvex', 'isha'].map((w) => [w, { notes: load()[w]?.notes ?? [], fromClu: load()[w]?.fromClu ?? [], journal: (load()[w]?.journal ?? []).slice(-5).map(({ lines, ...j }) => j) }])),
   };
 }
 const empty = () => ({ notes: [], fromClu: [], journal: [] });
+
+/**
+ * CLU 2: the full transcripts of CLU's private talks with ISHA and with MALVEX, kept for the user to read: every line,
+ * who said it and when, in order. One file per companion (dir/clu-isha.jsonl, dir/clu-malvex.jsonl), a talk per line,
+ * only ever added to (or a talk deleted by the user). Nothing caps them.
+ *
+ * Kept apart from everything a model reads: the companions' own prompts get only their journal's one-line summaries
+ * (createCompanionStore), and CLU's memory pass reads only the user's own conversations. Only the panel reads these,
+ * and only for the user. A talk: { id, with, startedAt, endedAt, ended: 'done'|'interrupted'|'failed', lines: [{ speaker,
+ * text, at }], summary } (`at` is null on lines moved over from before transcripts, when no time was kept per line).
+ */
+export const TALK_PARTNERS = ['isha', 'malvex'];
+export function createTranscripts({ dir, now = () => Date.now() }) {
+  const file = (w) => path.join(dir, `clu-${w}.jsonl`);
+  const cache = new Map();
+  const read = (w) => {
+    if (cache.has(w)) return cache.get(w);
+    let talks = [];
+    try {
+      talks = readFileSync(file(w), 'utf8').split('\n').filter(Boolean).flatMap((l) => { try { const t = JSON.parse(l); return t && Array.isArray(t.lines) ? [t] : []; } catch { return []; } });
+    } catch { /* none yet */ }
+    cache.set(w, talks);
+    return talks;
+  };
+  const clean = (lines) => (Array.isArray(lines) ? lines : []).map((l) => ({ speaker: String(l.speaker ?? l.who ?? ''), text: String(l.text ?? ''), at: Number.isFinite(l.at) ? l.at : null })).filter((l) => l.speaker && l.text);
+  const head = (t) => ({ id: t.id, with: t.with, startedAt: t.startedAt, endedAt: t.endedAt, ended: t.ended, summary: t.summary ?? '', count: t.lines.length, preview: t.lines[0]?.text.slice(0, 140) ?? '' });
+  return {
+    /** Adds a talk; returns its id. */
+    add({ with: w, startedAt, endedAt = now(), ended = 'done', lines, summary = '' }) {
+      if (!TALK_PARTNERS.includes(w)) throw new Error(`no transcripts with ${w}`);
+      const talk = { id: `t${now().toString(36)}${randomBytes(2).toString('hex')}`, with: w, startedAt: startedAt ?? endedAt, endedAt, ended, summary, lines: clean(lines) };
+      if (!talk.lines.length) return null;
+      const talks = read(w); // loaded before the file gains this talk, so it isn't counted twice
+      mkdirSync(dir, { recursive: true });
+      appendFileSync(file(w), `${JSON.stringify(talk)}\n`);
+      talks.push(talk);
+      return talk.id;
+    },
+    /** Newest first; `who`: 'isha', 'malvex' or 'all'; `q`: words that must all be in the talk (any line or its summary). */
+    list({ who = 'all', q = '', offset = 0, limit = 10 } = {}) {
+      const words = String(q).toLowerCase().split(/\s+/).filter(Boolean);
+      const all = (who === 'all' ? TALK_PARTNERS : [who]).filter((w) => TALK_PARTNERS.includes(w)).flatMap(read)
+        .filter((t) => !words.length || words.every((x) => `${t.summary ?? ''}\n${t.lines.map((l) => l.text).join('\n')}`.toLowerCase().includes(x)))
+        .sort((a, b) => b.startedAt - a.startedAt);
+      return { total: all.length, items: all.slice(offset, offset + limit).map(head) };
+    },
+    /** One talk, whole, its lines in the order they were said. */
+    get(talkId) { for (const w of TALK_PARTNERS) { const t = read(w).find((x) => x.id === talkId); if (t) return { ...head(t), lines: t.lines.map((l) => ({ ...l })) }; } return null; },
+    /** Deletes a talk (the user's choice). */
+    remove(talkId) {
+      for (const w of TALK_PARTNERS) {
+        const talks = read(w), i = talks.findIndex((x) => x.id === talkId);
+        if (i < 0) continue;
+        talks.splice(i, 1);
+        const tmp = `${file(w)}.tmp`;
+        writeFileSync(tmp, talks.map((t) => `${JSON.stringify(t)}\n`).join(''));
+        renameSync(tmp, file(w));
+        return true;
+      }
+      return false;
+    },
+    count: () => TALK_PARTNERS.reduce((n, w) => n + read(w).length, 0),
+    exists: () => TALK_PARTNERS.some((w) => existsSync(file(w))),
+  };
+}
 function normalise(d) {
   const out = {};
   for (const w of ['malvex', 'isha']) {

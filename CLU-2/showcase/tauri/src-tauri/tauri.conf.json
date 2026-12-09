@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "CLU 2",
+  "productName": "CLU",
   "version": "0.1.54",
   "identifier": "com.clu2.desktop",
   "build": {
@@ -35,9 +35,9 @@
     "externalBin": [
       "binaries/roamies-node"
     ],
-    "publisher": "CLU 2",
-    "shortDescription": "CLU 2: AI desktop companion",
-    "copyright": "CLU 2 by Ashtro. AGPL-3.0-only."
+    "publisher": "CLU",
+    "shortDescription": "CLU: AI desktop companion",
+    "copyright": "CLU by Ashtro. AGPL-3.0-only."
   },
   "plugins": {
     "updater": {

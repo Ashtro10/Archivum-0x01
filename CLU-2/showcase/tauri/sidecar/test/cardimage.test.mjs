@@ -6,10 +6,10 @@ import path from 'node:path';
 import { imageName, saveCardImage } from '../cardimage.mjs';
 
 const at = new Date(2026, 10, 12, 15, 4, 9);
-assert.equal(imageName('planets', at), 'CLU 2 – planets – 2026-11-12 15.04.09.png');
-assert.equal(imageName('a/b:c*?"<>|d', at), 'CLU 2 – a b c d – 2026-11-12 15.04.09.png', 'no path or reserved characters');
-assert.equal(imageName('..', at), 'CLU 2 – card – 2026-11-12 15.04.09.png');
-assert.equal(imageName('', at).startsWith('CLU 2 – card'), true);
+assert.equal(imageName('planets', at), 'CLU – planets – 2026-11-12 15.04.09.png');
+assert.equal(imageName('a/b:c*?"<>|d', at), 'CLU – a b c d – 2026-11-12 15.04.09.png', 'no path or reserved characters');
+assert.equal(imageName('..', at), 'CLU – card – 2026-11-12 15.04.09.png');
+assert.equal(imageName('', at).startsWith('CLU – card'), true);
 assert.ok(imageName('x'.repeat(200), at).length < 80, 'kept short');
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'roamies-img-'));

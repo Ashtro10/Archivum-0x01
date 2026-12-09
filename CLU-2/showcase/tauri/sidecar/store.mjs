@@ -6,12 +6,16 @@ import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, readFileSync, renameSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { cleanFields, isInstruction, revisionOf } from './memorymodel.mjs';
 
 // Everything lives in one visible Roamies folder in their home: agents' work, skills, and app data in DIR (Roamies/Data).
 export const roamiesRoot = () => roamiesDir();
 export const DIR = dataPaths().dir;
 const SESSIONS = path.join(DIR, 'sessions');
 const MEMORY = path.join(DIR, 'memory.json');
+// CLU: earlier versions of each memory, kept when it's edited (the original CLU's record_revisions). On this computer
+// only: never synced, so memory.json and the sync folder stay the size they were.
+const REVISIONS = path.join(DIR, 'memory-revisions.json');
 const SESSION_FILE = /^\d{8}-\d{6}-[a-z0-9]{6}\.json$/;
 const KEEP_SESSIONS = 60;
 
@@ -508,40 +512,99 @@ export async function applySynced({ commitments, facts }, basis) {
 }
 
 // ---------- facts (long-term memory about the user) ----------
+// CLU: a fact is a memory record (memorymodel.mjs: category, title, pinned, people, places, when, how sure, importance,
+// all optional). Every memory is kept: none is dropped for its age or because there are many (there used to be a cap
+// of 150, oldest first, without a word). What goes into a prompt is chosen below, never by deleting.
 
-const FACT_CAP = 150;
 export const listFacts = () => loadMemory().facts.slice();
+export const getFact = (id) => { const f = loadMemory().facts.find((x) => x.id === id); return f ? { ...f } : null; };
 
-/** Saves a fact; a near-duplicate of an existing one replaces it instead of piling up. */
-export async function addFact(text) {
-  const t = String(text).trim().replace(/\s+/g, ' ').slice(0, 240);
+/** Saves a fact; a near-duplicate of an existing one replaces it instead of piling up. `fields`: the editor's fields
+ *  (memorymodel.mjs cleanFields), and `source` (where it came from). */
+export async function addFact(text, fields = {}) {
+  const t = String(text).trim().replace(/\s+/g, ' ').slice(0, fields.long ? 4000 : 240);
   const key = t.toLowerCase().replace(/[^a-z0-9 ]/g, '');
   const facts = loadMemory().facts;
   const same = facts.find((f) => f.text.toLowerCase().replace(/[^a-z0-9 ]/g, '') === key);
   if (same) { same.updatedAt = Date.now(); await saveMemory(); return same; }
-  const f = { id: newId('f'), text: t, createdAt: Date.now() };
+  const { long, ...extra } = fields;
+  const f = { id: newId('f'), text: t, createdAt: Date.now(), ...extra };
   facts.push(f);
-  if (facts.length > FACT_CAP) facts.splice(0, facts.length - FACT_CAP); // oldest go first
   await saveMemory();
   return f;
 }
 
+/** A new memory typed in the editor (the original's Add memory). → { fact } or { error }. */
+export async function createFact(input) {
+  const c = cleanFields(input, { requireText: true });
+  if (c.error) return c;
+  const { text, ...rest } = c.fields;
+  return { fact: await addFact(text, { ...rest, source: 'owner_supplied', long: true }) };
+}
+
+// ---------- revisions ----------
+let revisions = null;
+const loadRevisions = () => {
+  if (revisions) return revisions;
+  const r = readJson(REVISIONS, { backup: true });
+  revisions = r?.version === 1 && r.byId && typeof r.byId === 'object' ? r : { version: 1, byId: {} };
+  return revisions;
+};
+const saveRevisions = () => (memoryReadOnly ? Promise.resolve() : writeJson(REVISIONS, loadRevisions(), { backup: true }));
+/** A memory's earlier versions, newest first: [{ at, reason, ...fields }]. */
+export const factRevisions = (id) => (loadRevisions().byId[id] ?? []).slice().reverse();
+
+/**
+ * Changes a memory (the editor, pinning, or the memory pass replacing its text). The version before is kept as a
+ * revision first. → { fact } or { error }. Nothing is written when nothing changes.
+ */
+export async function updateFact(id, input, { reason = 'edited' } = {}) {
+  const c = cleanFields(input);
+  if (c.error) return c;
+  const f = loadMemory().facts.find((x) => x.id === id);
+  if (!f) return { error: 'That memory is gone.' };
+  const before = revisionOf(f);
+  const after = revisionOf({ ...f, ...c.fields });
+  if (JSON.stringify(before) === JSON.stringify(after)) return { fact: { ...f }, unchanged: true };
+  const r = loadRevisions();
+  (r.byId[id] ??= []).push({ at: Date.now(), reason, ...before });
+  Object.assign(f, c.fields, { updatedAt: Date.now() });
+  await saveRevisions();
+  await saveMemory();
+  return { fact: { ...f } };
+}
+export const pinFact = (id, pinned) => updateFact(id, { pinned: !!pinned }, { reason: pinned ? 'pinned' : 'unpinned' });
+
+/** The user's standing instructions ("from now on…"), oldest first (the original's order). All of them, whole. */
+export const instructionFacts = () => loadMemory().facts.filter(isInstruction).sort((a, b) => (a.updatedAt ?? a.createdAt) - (b.updatedAt ?? b.createdAt));
+
 // Picks which facts go into the prompt: the newest few always, then the ones that share words with
 // what's being talked about, then the most recently used. Keeps the prompt small as memory grows.
+// CLU: instructions are never picked here (they're part of the instructions, above); pinned memories always go in,
+// on top of `limit`.
 const STOP = new Set('the a an and or but to of in on at for with is are was were be it this that my me i you your his her its our their what how when where why can do does just like about from have has had will would should could not no yes so if then than'.split(' '));
 const words = (t) => new Set(String(t).toLowerCase().match(/[a-z0-9]{3,}/g)?.filter((w) => !STOP.has(w)) ?? []);
-export function pickFacts(context = '', limit = 40) {
-  const facts = loadMemory().facts;
+function rank(facts, context, limit) {
   if (facts.length <= limit) return facts.slice();
   const ctx = words(context), byNew = facts.slice().sort((a, b) => (b.updatedAt ?? b.createdAt) - (a.updatedAt ?? a.createdAt));
   const chosen = new Set(byNew.slice(0, 8).map((f) => f.id));
   const scored = facts.filter((f) => !chosen.has(f.id)).map((f) => {
-    let hit = 0; for (const w of words(f.text)) if (ctx.has(w)) hit++;
+    let hit = 0; for (const w of words(`${f.title ?? ''} ${f.text}`)) if (ctx.has(w)) hit++;
     return { f, score: hit * 10 + ((f.usedAt ?? f.updatedAt ?? f.createdAt) / 1e12) };
   }).sort((a, b) => b.score - a.score);
   for (const { f } of scored) { if (chosen.size >= limit) break; chosen.add(f.id); }
   return facts.filter((f) => chosen.has(f.id));
 }
+export function pickFacts(context = '', limit = 40) {
+  const facts = loadMemory().facts.filter((f) => !isInstruction(f));
+  const pinned = facts.filter((f) => f.pinned === true), rest = facts.filter((f) => f.pinned !== true);
+  const picked = new Set([...pinned, ...rank(rest, context, limit)].map((f) => f.id));
+  return facts.filter((f) => picked.has(f.id));
+}
+/** CLU: the memories a background pass (the memory pass, folding, lessons) is shown so it can tell what's new and
+ *  which fact a statement updates: the most relevant up to `limit` (150, the most there ever were before), so the
+ *  pass's prompt doesn't grow with the memory. Instructions are the user's own, never rewritten by a pass. */
+export const factsForPass = (context = '', limit = 150) => rank(loadMemory().facts.filter((f) => !isInstruction(f)), context, limit);
 
 /** Marks facts as used (they were in the prompt for a turn), so useful ones stay near the top. */
 export function touchFacts(ids) {
@@ -552,6 +615,8 @@ export function touchFacts(ids) {
 export async function clearFacts() {
   const n = loadMemory().facts.length;
   memory.facts = [];
+  loadRevisions().byId = {}; // forgotten means forgotten: their earlier versions go too
+  await saveRevisions();
   await saveMemory();
   return n;
 }
@@ -560,6 +625,8 @@ export async function forgetFact(id) {
   const facts = loadMemory().facts, i = facts.findIndex((f) => f.id === id);
   if (i < 0) return null;
   const [f] = facts.splice(i, 1);
+  const r = loadRevisions();
+  if (r.byId[id]) { delete r.byId[id]; await saveRevisions(); } // forgotten means forgotten: its earlier versions go too
   await saveMemory();
   return f;
 }

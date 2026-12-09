@@ -163,7 +163,7 @@ export function noModelsNote(server, all, short = false) {
 
 /** Why a server that's connected isn't answering, in plain words. */
 export const downNote = (server, reason) => (server.id === FCC.id
-  ? (/rejected the API key/.test(reason ?? '') ? "Free Claude Code asked for its proxy token. Turn off Proxy Authentication in its Admin page." : "Free Claude Code isn't running. Restart CLU 2 to start it again.")
+  ? (/rejected the API key/.test(reason ?? '') ? "Free Claude Code asked for its proxy token. Turn off Proxy Authentication in its Admin page." : "Free Claude Code isn't running. Restart CLU to start it again.")
   : /rejected the API key/.test(reason ?? '')
   ? `${server.label} rejected the key. Remove it and add it again with the right key.`
   : `${server.label} isn't running${server.custom ? ` at ${server.baseUrl}` : ''}.`);

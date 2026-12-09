@@ -3,7 +3,7 @@
 #   model straight from Ollama is the backup. Each part runs on its own runner, in parallel: the research pipeline on the
 #   live web (no model), the model's latency, and each of tests A–F through the real sidecar
 #   (CLU-2/showcase/tauri/sidecar/e2e). Results: each job's log and its e2e-<part> artifact.
-name: CLU 2 end-to-end (local models)
+name: CLU end-to-end (local models)
 
 on:
   workflow_dispatch:

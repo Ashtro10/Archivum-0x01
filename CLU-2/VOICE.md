@@ -1,7 +1,7 @@
-# CLU 2's voice: Supertonic 3, on your computer
+# CLU's voice: Supertonic 3, on your computer
 
-CLU 2 speaks its replies with **Supertonic 3**, an open-weight text-to-speech model by Supertone Inc., run on this
-computer's CPU with ONNX Runtime. It needs no account, no key and no network once installed. It is CLU 2's only voice:
+CLU speaks its replies with **Supertonic 3**, an open-weight text-to-speech model by Supertone Inc., run on this
+computer's CPU with ONNX Runtime. It needs no account, no key and no network once installed. It is CLU's only voice:
 the Fish Audio, Gemini TTS and VoiceStudio services, their keys and their settings were removed. Speech
 *recognition* (listening, the microphone, the wake word) is separate and unchanged.
 
@@ -22,7 +22,7 @@ The model files come with their license (`LICENSE` in the model folder; the pane
 files). It allows use and redistribution, but **Attachment A forbids some uses**, among them: breaking the law;
 harming minors; false information meant to harm; impersonating people without consent (deepfakes); defamation and
 harassment; discrimination; medical advice; and law-enforcement or immigration profiling. Item (e) asks that content
-made with the model not be placed anywhere **without clearly saying it is machine-generated**: CLU 2's speech is its
+made with the model not be placed anywhere **without clearly saying it is machine-generated**: CLU's speech is its
 own assistant voice, and anyone who records it and shares it elsewhere should say it's synthetic. If you
 redistribute the model files, the license requires passing on these restrictions and a copy of the license.
 
@@ -30,11 +30,11 @@ redistribute the model files, the license requires passing on these restrictions
 
 - **First use:** Speaking → Voice → **Install** in the panel (or the voice step of the setup guide). It downloads
   401,291,751 bytes (about 401 MB, 17 files) from Hugging Face into
-  `%LOCALAPPDATA%\CLU 2\models\supertonic-3` on Windows (elsewhere, `models/supertonic-3` in CLU 2's data folder).
+  `%LOCALAPPDATA%\CLU 2\models\supertonic-3` on Windows (elsewhere, `models/supertonic-3` in CLU's data folder).
 - **Checked:** every file's size and SHA-256 must match the pinned values in `showcase/tauri/sidecar/supertonic.mjs`;
   a file that doesn't is never used. Downloads go to `.part` files and resume where they stopped; nothing is
   downloaded twice.
-- **Folder:** Speaking → Voice files → Change. CLU 2 looks for the files there; Install puts them there.
+- **Folder:** Speaking → Voice files → Change. CLU looks for the files there; Install puts them there.
 - **States shown:** installed (works offline), missing, incomplete (some files), damaged (a file doesn't match),
   installing (with progress and Cancel).
 

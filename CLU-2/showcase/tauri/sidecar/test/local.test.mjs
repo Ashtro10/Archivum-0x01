@@ -189,7 +189,7 @@ assert.equal(serverFor(servers, 'local/fcc/nvidia_nim/meta/llama-3.3-70b-instruc
   assert.equal((await probeFcc(FCC, { fetchImpl: async () => { throw new TypeError('fetch failed'); } })).reachable, false);
   assert.match((await probeFcc(FCC, { fetchImpl: async () => ({ ok: false, status: 401 }) })).reason, /rejected the API key/);
 }
-assert.match(downNote(FCC, 'timed out'), /Free Claude Code isn't running\. Restart CLU 2/);
+assert.match(downNote(FCC, 'timed out'), /Free Claude Code isn't running\. Restart CLU/);
 assert.match(noModelsNote(FCC, 0), /Admin page \(http:\/\/127\.0\.0\.1:8082\/admin\)/);
 assert.match(noModelsNote(FCC, 0, true), /Admin page/);
 

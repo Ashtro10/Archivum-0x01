@@ -7,7 +7,7 @@
 // eslint-disable-next-line no-unused-vars
 const CREATOR = Object.freeze({
   name: 'Ashtro',
-  role: 'Creator of CLU 2',
+  role: 'Creator of CLU',
   avatar: 'assets/ashtro-avatar.png',
   avatarAlt: 'Ashtro, as a Bit-inspired pixel-art avatar',
   // The sizes the panel shows it at (CSS pixels): the About page's card, and a small one for lists and by-lines.

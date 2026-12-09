@@ -3,9 +3,11 @@
 // CLU tells ISHA is a short, filtered note, the only thing of CLU's memory she gets; private talks only while the user
 // is away, not too often. Run: npm test
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { PERSONAS, PERSONA_IDS, companionSystem, createCompanionStore, expressionAsked, isCompanion, parseShare, personaOf, privateChatDue, privateLinePrompt, sharePrompt } from '../companions.mjs';
+import { PERSONAS, PERSONA_IDS, companionSystem, createCompanionStore, createTranscripts, expressionAsked, isCompanion, parseShare, personaOf, privateChatDue, privateLinePrompt, sharePrompt } from '../companions.mjs';
 import { HANDOFF } from '../convo.mjs';
 
 const ok = (m) => console.log(`  ok ${m}`);
@@ -41,14 +43,73 @@ const side = readFileSync(fileURLToPath(new URL('../sidekick.mjs', import.meta.u
   assert.deepEqual(store.fromClu('isha'), ['Into music lately.', 'Building CLU 2.']); assert.equal(store.sharedAt(), 1000);
   const id = file.isha.fromClu[0].id;
   assert.equal(await store.forget('isha', id), true); assert.deepEqual(store.fromClu('isha'), ['Building CLU 2.'], 'what CLU told her can be deleted');
-  await store.addJournal('isha', [{ who: 'clu', text: 'Hi.' }, { who: 'isha', text: 'Hey.' }], 'Hi.');
+  await store.addJournal('isha', 'Hi.', 't1');
+  assert.equal(file.isha.journal[0].transcript, 't1'); assert.ok(!('lines' in file.isha.journal[0]), 'the journal keeps the summary, not the talk');
   assert.equal(store.talkedAt(), 1000); assert.equal(store.lastPartner(), 'isha'); assert.deepEqual(store.journal('isha'), ['Hi.']);
   assert.deepEqual(Object.keys(store.snapshot()), ['malvex', 'isha']);
   assert.ok(!('clu' in file), 'nothing of CLU\'s in their file');
   ok('their own notes, what CLU told ISHA (deletable), their talks with CLU; nothing of CLU\'s memory in their file');
 }
 
-// 4. What CLU tells ISHA: careful, short, optional.
+// 3b. CLU 2: their private talks with CLU, word for word, for the user to read: every line with who said it and when, in
+// order, never capped; searched and paged; a talk deleted on request; kept apart from what any model reads.
+{
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'clu-talks-'));
+  let t = 1000;
+  const tr = createTranscripts({ dir, now: () => (t += 10) });
+  const a = tr.add({ with: 'isha', startedAt: 100, summary: 'Voice work.', lines: [{ speaker: 'clu', text: 'The voice works.', at: 101 }, { speaker: 'isha', text: 'It sounds warm.', at: 102 }] });
+  const b = tr.add({ with: 'malvex', startedAt: 200, ended: 'interrupted', lines: [{ speaker: 'clu', text: 'New interface.', at: 201 }] });
+  for (let i = 0; i < 40; i++) tr.add({ with: 'isha', startedAt: 300 + i, lines: [{ speaker: 'clu', text: `Line ${i}`, at: 300 + i }] });
+  assert.equal(tr.count(), 42, 'never capped (the journal keeps 30)');
+  assert.throws(() => tr.add({ with: 'clu', lines: [{ speaker: 'clu', text: 'x' }] }), /no transcripts with clu/, 'only CLU\'s talks with ISHA or MALVEX');
+  assert.equal(tr.add({ with: 'isha', lines: [] }), null, 'an empty talk is not kept');
+  // Whole and in order, with who said what and when.
+  const one = tr.get(a);
+  assert.deepEqual(one.lines, [{ speaker: 'clu', text: 'The voice works.', at: 101 }, { speaker: 'isha', text: 'It sounds warm.', at: 102 }]);
+  assert.equal(one.with, 'isha'); assert.equal(one.summary, 'Voice work.'); assert.equal(one.count, 2); assert.equal(tr.get(b).ended, 'interrupted');
+  // Newest first, a page at a time, by companion, searched (every word, in any line or the summary).
+  const page = tr.list({ who: 'all', limit: 5 });
+  assert.equal(page.total, 42); assert.equal(page.items.length, 5); assert.equal(page.items[0].preview, 'Line 39'); assert.ok(!('lines' in page.items[0]), 'the list has no lines');
+  assert.equal(tr.list({ who: 'all', offset: 40, limit: 5 }).items.at(-1).id, a);
+  assert.deepEqual(tr.list({ who: 'malvex' }).items.map((x) => x.id), [b]);
+  assert.deepEqual(tr.list({ q: 'sounds WARM' }).items.map((x) => x.id), [a]);
+  assert.deepEqual(tr.list({ q: 'voice work' }).items.map((x) => x.id), [a], 'the summary is searched too');
+  assert.equal(tr.list({ q: 'nothing like this' }).total, 0);
+  // Kept on disk: a new store (CLU started again) reads them back; a broken line doesn't lose the others.
+  writeFileSync(path.join(dir, 'clu-malvex.jsonl'), `${readFileSync(path.join(dir, 'clu-malvex.jsonl'), 'utf8')}{not json\n`);
+  const again = createTranscripts({ dir });
+  assert.equal(again.count(), 42); assert.deepEqual(again.get(a).lines.map((l) => l.speaker), ['clu', 'isha']);
+  // Deleted at the user's word, from the file too.
+  assert.equal(again.remove(b), true); assert.equal(again.get(b), null); assert.equal(createTranscripts({ dir }).count(), 41);
+  assert.equal(again.remove('nope'), false);
+  ok('their talks with CLU, word for word: speakers and times, in order, never capped; paged, by companion, searched; kept on disk; deletable');
+}
+
+// 3c. CLU 2: the transcripts are for the user only. The sidecar reads them for the panel (talksState), writes them from
+// the private talks, and moves old journal lines over; nothing else touches them, so no prompt, memory pass or
+// companion ever gets them. A companion's prompt gets its journal's summaries; MALVEX nothing of CLU's memory.
+{
+  const uses = [...side.matchAll(/transcripts\.(\w+)\(/g)].map((m) => m[1]);
+  assert.deepEqual([...new Set(uses)].sort(), ['add', 'get', 'list', 'remove'], 'only adding, the panel\'s list and talk, and deleting');
+  const fn = (name) => { const i = side.indexOf(`function ${name}(`); return i < 0 ? '' : side.slice(i, side.indexOf('\n}\n', i)); };
+  for (const name of ['memoryPass', 'companionNotesPass', 'shareWithIsha', 'companionTurnSystem']) assert.ok(!/transcripts\./.test(fn(name)), `${name} doesn't read transcripts`);
+  assert.match(side, /journal: companions\.journal\(companion\)/, 'a companion\'s prompt: its journal');
+  let file = null;
+  const store = createCompanionStore({ read: () => file, write: async (d) => { file = JSON.parse(JSON.stringify(d)); }, now: () => 5 });
+  await store.addJournal('malvex', 'MALVEX called it menacing.', 't9');
+  assert.deepEqual(store.journal('malvex'), ['MALVEX called it menacing.'], 'the summary, not the words');
+  const m = companionSystem('malvex', { user: 'Ashtro', version: '1', voice: false, journal: store.journal('malvex') });
+  assert.match(m, /MALVEX called it menacing/); assert.doesNotMatch(m, /What CLU has told you/, 'MALVEX gets nothing of CLU\'s memory');
+  // Old journal entries that carried their lines: moved to transcripts once, then the journal keeps only the summary.
+  file = { isha: { notes: [], fromClu: [], journal: [{ id: 'old', at: 7, gist: 'Old talk.', lines: [{ who: 'clu', text: 'Hello.' }, { who: 'isha', text: 'Hi.' }] }] } };
+  const old = createCompanionStore({ read: () => file, write: async (d) => { file = JSON.parse(JSON.stringify(d)); } });
+  assert.deepEqual(old.withLines().map((x) => x.j.id), ['old']);
+  await old.linkTranscript('isha', 'old', 't1');
+  assert.deepEqual(old.withLines(), []); assert.equal(file.isha.journal[0].transcript, 't1'); assert.ok(!file.isha.journal[0].lines);
+  assert.ok(!('lines' in (old.snapshot().isha.journal[0] ?? {})), 'the panel\'s state has no lines from the journal');
+  ok('transcripts reach only the panel: no prompt, memory pass or companion reads them; companions get summaries; old talks moved over');
+}
+
 {
   const p = sharePrompt('Ashtro');
   for (const word of ['passwords', 'keys', 'addresses', 'health', 'money', 'other people', 'NOTHING']) assert.ok(p.includes(word), word);

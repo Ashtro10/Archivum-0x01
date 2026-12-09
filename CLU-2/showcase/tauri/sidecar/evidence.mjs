@@ -334,7 +334,7 @@ export function redactedEntries(text) {
 export function redactedNote(ev, answer) {
   const r = ev?.redacted ?? [];
   if (!r.length || /redact|unknown|expunge|erase|struck|not known|no record/i.test(String(answer ?? ''))) return '';
-  return `Note from CLU 2: the pages read list ${r.length === 1 ? 'one entry' : `${r.length} entries`} (${list(r, 6)}) as redacted or unknown, so who ${r.length === 1 ? 'it is' : 'they are'} isn't known, and no name is given for ${r.length === 1 ? 'it' : 'them'} here.`;
+  return `Note from CLU: the pages read list ${r.length === 1 ? 'one entry' : `${r.length} entries`} (${list(r, 6)}) as redacted or unknown, so who ${r.length === 1 ? 'it is' : 'they are'} isn't known, and no name is given for ${r.length === 1 ? 'it' : 'them'} here.`;
 }
 /** Rows of a list answer that repeat an earlier row's name ("19. Rogal Dorn – Imperial Fists" a second time). */
 export function duplicateRows(reply) {
@@ -388,12 +388,12 @@ const list = (xs, n = 8) => xs.slice(0, n).join(', ') + (xs.length > n ? ` and $
 export function evidenceNote(r) {
   if (!r) return '';
   const parts = [];
-  if (!r.researched) return `Note from CLU 2: no page was read for this answer, so the sources it names (${list(r.unreadCitations)}) weren't checked and its figures are unverified.`;
-  if (r.nothingRead && (r.figures.length || r.unreadCitations.length)) return 'Note from CLU 2: no page could be read for this answer, so its figures and sources are unverified.';
+  if (!r.researched) return `Note from CLU: no page was read for this answer, so the sources it names (${list(r.unreadCitations)}) weren't checked and its figures are unverified.`;
+  if (r.nothingRead && (r.figures.length || r.unreadCitations.length)) return 'Note from CLU: no page could be read for this answer, so its figures and sources are unverified.';
   if (r.unsupportedNumbers.length) parts.push(`not found in any page read: ${list(r.unsupportedNumbers)}`);
   if (r.unsupportedRelations?.length) parts.push(`not stated together in any page read: ${list(r.unsupportedRelations)}`);
   if (r.unreadCitations.length) parts.push(`cited but never retrieved: ${list(r.unreadCitations)}`);
-  return parts.length ? `Note from CLU 2, checked against the pages read for this answer: ${parts.join('; ')}. Treat these as unverified.` : '';
+  return parts.length ? `Note from CLU, checked against the pages read for this answer: ${parts.join('; ')}. Treat these as unverified.` : '';
 }
 
 /** Numbers plotted by a draw call's graphs and bar charts (draw.mjs marks), to check like the reply's own figures. */

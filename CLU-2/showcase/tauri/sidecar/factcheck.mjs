@@ -52,10 +52,10 @@ export function sourcesNote(plan, { result = '', failed = '' } = {}) {
     ? ' They say your last answer was wrong. Don\'t take their word for it, and don\'t keep yours: go by what these sources say, and say plainly which answer they support (or that they don\'t settle it).'
     : '';
   if (failed) {
-    return `(CLU 2 tried to search the web for this before you answer, and couldn't: ${failed}. If you answer from what you know, say first that it couldn't be checked against any source, and never guess a name or number you aren't sure of.${fix})`;
+    return `(CLU tried to search the web for this before you answer, and couldn't: ${failed}. If you answer from what you know, say first that it couldn't be checked against any source, and never guess a name or number you aren't sure of.${fix})`;
   }
-  return `(CLU 2 searched the web for this before you answer. Answer from these sources: name the site each fact comes from; if they don't state something, say you couldn't confirm it rather than filling it in from memory. Answer in words (no drawing or photo) unless they asked for a picture.${fix}\n<sources>\n${String(result).trim()}\n</sources>)`;
+  return `(CLU searched the web for this before you answer. Answer from these sources: name the site each fact comes from; if they don't state something, say you couldn't confirm it rather than filling it in from memory. Answer in words (no drawing or photo) unless they asked for a picture.${fix}\n<sources>\n${String(result).trim()}\n</sources>)`;
 }
 
 /** The line under an answer that couldn't be checked because the search failed. */
-export const uncheckedNote = (why) => `Note from CLU 2: I couldn't search the web for this (${why}), so this answer comes from the model's own knowledge and hasn't been checked against any source. It may be wrong.`;
+export const uncheckedNote = (why) => `Note from CLU: I couldn't search the web for this (${why}), so this answer comes from the model's own knowledge and hasn't been checked against any source. It may be wrong.`;

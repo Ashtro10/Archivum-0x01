@@ -266,6 +266,30 @@ html, body { height: 100%; background: transparent; }
 /* Memory and commitment rows: no marker, just the text and its tick (done) and X (forget, drop). Pressed, a tick or
    X becomes Confirm in place and the row's other one folds away; both ease in and out. */
 .item.mem { grid-template-columns: minmax(0, 1fr) auto; }
+/* CLU: the memory browser (Memory → What I remember): kinds, a category, Add; the editor's fields; pinned rows. */
+.memtools { display: grid; gap: 6px; margin-bottom: 6px; }
+.memrow { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.memrow .field.select { flex: 1 1 12em; }
+.item.mem.pinned > .text::before { content: "◆ "; color: var(--accent); }
+.memedit { display: grid; gap: 8px; margin: 6px 0 10px; padding: 10px; border: 1px solid var(--line); }
+.memf { display: grid; gap: 4px; }
+.memf > span:first-child { font-size: var(--t-small); color: var(--ink-2); }
+.memf textarea { width: 100%; resize: vertical; font: inherit; font-size: var(--t-small); padding: 8px 10px; background: transparent; color: inherit; border: 0; }
+.memf .field { display: flex; }
+.memf input { width: 100%; }
+.memacts { display: flex; gap: 12px; align-items: center; }
+.memdetail { display: grid; grid-template-columns: max-content 1fr; gap: 2px 10px; margin: 4px 0 0; font-size: var(--t-small); }
+.memdetail dt { color: var(--ink-2); }
+.memdetail dd { margin: 0; }
+.memrev summary { cursor: pointer; font-size: var(--t-small); color: var(--ink-2); }
+/* CLU 2: a talk of CLU's with ISHA or MALVEX, word for word: who spoke (in the accent), when, then what they said. */
+.talk-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.talk-head p { margin: 0; color: var(--ink-2); }
+.talk-sum { margin: 4px 0 6px; }
+.transcript .line { grid-template-columns: minmax(0, 1fr); }
+.transcript .line b { color: var(--accent); font-weight: 700; letter-spacing: 0.04em; }
+.transcript .line small { opacity: 0.7; }
+.transcript .line .said { white-space: normal; }
 .row-btns.icons { gap: 0; }
 .ibtn {
   display: inline-flex; align-items: center; padding: 4px; margin-inline-start: 6px; max-width: 8em; overflow: hidden;

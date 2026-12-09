@@ -45,7 +45,7 @@ ok(`no old creator identity in ${files.length} files`);
   const ctx = { module: { exports: {} } };
   vm.runInNewContext(read('showcase/panel/creator.js'), ctx);
   const C = ctx.module.exports.CREATOR;
-  assert.equal(C.name, 'Ashtro'); assert.equal(C.role, 'Creator of CLU 2');
+  assert.equal(C.name, 'Ashtro'); assert.equal(C.role, 'Creator of CLU');
   assert.ok(Object.isFrozen(C), 'not changed at run time');
   // The avatar: the supplied picture, as it was given (a PNG; its checksum recorded in TEST-REPORT.md).
   const png = readFileSync(path.join(ROOT, 'showcase/panel', C.avatar));
@@ -69,13 +69,13 @@ ok(`no old creator identity in ${files.length} files`);
   const side = read('showcase/tauri/sidecar/sidekick.mjs'), about = read('showcase/tauri/sidecar/about.mjs'), lite = read('showcase/tauri/sidecar/lite.mjs');
   assert.match(side, /an app made by Ashtro \(Mac, Windows and Linux\)/);
   assert.match(lite, /a desktop app made by Ashtro\./);
-  assert.match(about, /By Ashtro under the name/); assert.match(about, /CLU 2 is made by Ashtro \(github\.com\/Ashtro10\/Archivum-0x01\)/);
+  assert.match(about, /By Ashtro under the name/); assert.match(about, /CLU is made by Ashtro \(github\.com\/Ashtro10\/Archivum-0x01\)/);
   const conf = JSON.parse(read('showcase/tauri/src-tauri/tauri.conf.json'));
-  assert.equal(conf.bundle.copyright, 'CLU 2 by Ashtro. AGPL-3.0-only.');
+  assert.equal(conf.bundle.copyright, 'CLU by Ashtro. AGPL-3.0-only.');
   assert.ok(conf.plugins.updater.endpoints.every((u) => u.startsWith('https://github.com/Ashtro10/')), 'no feed of the original app');
   assert.match(side, /const UPDATES_ON = false;/, 'update checks off until CLU 2 has its own signed feed');
   assert.match(read('showcase/tauri/src-tauri/Cargo.toml'), /repository = "https:\/\/github\.com\/Ashtro10\/Archivum-0x01"/);
-  assert.match(read('README.md'), /CLU 2 by Ashtro/);
+  assert.match(read('README.md'), /CLU by Ashtro/);
   ok('prompts, About text, installer copyright, repository links and README name Ashtro');
 }
 console.log('creator identity tests: passed');

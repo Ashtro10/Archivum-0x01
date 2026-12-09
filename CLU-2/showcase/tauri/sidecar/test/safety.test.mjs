@@ -614,6 +614,8 @@ console.log('safety loophole tests: passed');
 {
   const H = '/Users/k', WH = 'C:\\Users\\ashtro';
   assert.equal(checkWrite('~/CLU 2/Data/settings.json', H).level, BLOCK);
+  assert.equal(checkWrite('~/CLU 2/Data/memory-revisions.json', H).level, BLOCK, 'CLU: memories\' earlier versions are written only by the memory editor');
+  assert.equal(checkWrite('C:\\Users\\ashtro\\CLU 2\\Data\\memory-revisions.json', 'C:\\Users\\ashtro').level, BLOCK);
   assert.equal(checkWrite('/Users/k/clu 2/data/memory.json', H).level, BLOCK, 'any case');
   assert.equal(checkWrite('C:\\Users\\ashtro\\CLU 2\\Data\\settings.json', WH).level, BLOCK, 'on Windows too');
   assert.equal(checkRead('~/CLU 2/Data/secrets.json', H).level, BLOCK, 'the Windows key store');

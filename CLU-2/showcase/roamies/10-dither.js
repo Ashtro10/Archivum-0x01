@@ -502,6 +502,8 @@
         // CLU 2: CLU's particle head (clu-avatar.js) isn't drawn in the LED grid: draw() puts it over the grid. Here its
         // area is only kept as part of what's drawn, so the overlay window and the redraws cover it.
         if (J.overlay) {
+          // CLU 2: CLU's head forming or breaking apart: its fragments cross the whole screen, so all of it is drawn on.
+          if (J.spreading?.(jst)) { dx0 = 0; dy0 = 0; dx1 = gw - 1; dy1 = gh - 1; return; }
           const r = (form === 'cursor' ? 26 : R) * 1.4;
           const x0 = Math.floor((bx - r) / P), x1 = Math.ceil((bx + r) / P), y0 = Math.floor((by - r * 1.05) / P), y1 = Math.ceil((by + r) / P);
           dx0 = Math.max(0, Math.min(dx0, x0)); dy0 = Math.max(0, Math.min(dy0, y0)); dx1 = Math.min(gw - 1, Math.max(dx1, x1)); dy1 = Math.min(gh - 1, Math.max(dy1, y1));

@@ -94,7 +94,7 @@ pub(crate) fn start(app: &AppHandle) {
         return;
     }
     let Some(py) = python(app) else {
-        eprintln!("fcc: the bundled Free Claude Code is missing; reinstall CLU 2");
+        eprintln!("fcc: the bundled Free Claude Code is missing; reinstall CLU");
         return;
     };
     if port_taken() {

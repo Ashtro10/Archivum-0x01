@@ -54,13 +54,15 @@ export async function prepareFolder(dir, passphrase) {
     const fresh = { version: 1, kdf: 'scrypt', salt: salt.toString('base64'), check: seal(key, CHECK, 'check') };
     try { await fs.writeFile(file, JSON.stringify(fresh), { flag: 'wx', mode: 0o600 }); return { key }; } catch { head = await read(); }
   }
-  if (head?.version !== 1 || head.kdf !== 'scrypt' || typeof head.salt !== 'string') return { error: 'The sync folder was set up by a newer CLU 2, or its sync.json is damaged.' };
+  if (head?.version !== 1 || head.kdf !== 'scrypt' || typeof head.salt !== 'string') return { error: 'The sync folder was set up by a newer CLU, or its sync.json is damaged.' };
   const key = deriveKey(passphrase, Buffer.from(head.salt, 'base64'));
   try { if (unseal(key, head.check, 'check') === CHECK) return { key }; } catch { /* wrong passphrase */ }
   return { error: "That isn't the passphrase this sync folder was set up with. Use the same one as on your other computer." };
 }
 export const TOMB_DAYS = 60;
-const MAX_FILE = 5 * 1024 * 1024;
+// CLU: a computer's file can hold every memory (none is dropped for their number any more). 5 MB was about 14,000
+// memories; a file over this limit isn't read, and that is reported, never passed over without a word.
+export const MAX_FILE = 64 * 1024 * 1024;
 const SKEW_MS = 24 * 3600_000; // a stamp further ahead than this is a broken clock, not a change
 const VOLATILE = { f: ['usedAt'], c: [] }; // fields that change all the time and never sync
 
@@ -78,12 +80,15 @@ const ID = /^[cf][0-9a-f]{1,16}$/;
 const STATUS = new Set(['open', 'done', 'dropped']);
 function validItem(key, v) {
   if (!v || typeof v !== 'object' || typeof v.id !== 'string' || `${key[0]}:${v.id}` !== key || !ID.test(v.id)) return false;
-  if (typeof v.text !== 'string' || !v.text.trim() || v.text.length > 500) return false;
+  // CLU: a memory (f) typed in the editor may be 4,000 characters with its title, people and places (memorymodel.mjs
+  // LIMITS); these were 500 and 2,000, so such a memory never reached the other computers. Reminders (c) keep theirs.
+  const fact = key[0] === 'f';
+  if (typeof v.text !== 'string' || !v.text.trim() || v.text.length > (fact ? 4000 : 500)) return false;
   if (key[0] === 'c') {
     if (!STATUS.has(v.status) || (v.due != null && !Number.isFinite(v.due)) || !Number.isFinite(v.createdAt)) return false;
     if (v.kind != null && v.kind !== 'reminder' && v.kind !== 'commitment') return false;
   }
-  return Object.keys(v).length <= 20 && JSON.stringify(v).length <= 2000;
+  return Object.keys(v).length <= 20 && JSON.stringify(v).length <= (fact ? 16000 : 2000);
 }
 /** A remote file's contents → { device, items, tombs } with anything malformed dropped, or null. */
 export function cleanRemote(data, now = Date.now()) {
@@ -185,7 +190,7 @@ export function checkFolder(raw, home = os.homedir()) {
  *  don't open with this key (another passphrase, or changed) are counted in out.unreadable. */
 export async function readRemotes(dir, device, key, now = Date.now()) {
   const sub = path.join(dir, SUBDIR), out = [];
-  out.unreadable = 0;
+  out.unreadable = 0; out.tooBig = 0;
   let names = [];
   try { names = await fs.readdir(sub); } catch { return out; }
   for (const n of names) {
@@ -194,7 +199,7 @@ export async function readRemotes(dir, device, key, now = Date.now()) {
     let outer;
     try {
       const f = path.join(sub, n);
-      if ((await fs.stat(f)).size > MAX_FILE) continue;
+      if ((await fs.stat(f)).size > MAX_FILE) { out.tooBig++; continue; }
       outer = JSON.parse(await fs.readFile(f, 'utf8'));
     } catch { continue; } // being written or synced right now
     if (outer?.version !== 1 || outer.device !== id) continue;

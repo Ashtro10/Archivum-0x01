@@ -68,7 +68,7 @@ export function hermesPrompt(content, { dir, userName }) {
   const brief = typeof content === 'string' ? content : (content ?? []).filter((p) => p.type === 'text').map((p) => p.text).join('\n');
   return `${brief}
 
-You are a background agent working for ${userName} through CLU 2. Your working folder is ${dir}: read and write files only with the clu tools (read_file, list_files, find_files, write_file); put everything you make in that folder. Plan with todo when the task has several steps. When you're done, reply with one line saying what you did, then the details.`;
+You are a background agent working for ${userName} through CLU. Your working folder is ${dir}: read and write files only with the clu tools (read_file, list_files, find_files, write_file); put everything you make in that folder. Plan with todo when the task has several steps. When you're done, reply with one line saying what you did, then the details.`;
 }
 
 /** Hermes's quiet output without its session line and its own warnings. */

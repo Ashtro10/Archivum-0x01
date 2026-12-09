@@ -59,6 +59,65 @@ const ok = (m) => console.log(`  ok ${m}`);
     }
     await p.close();
   }
+  // CLU's memory browser (Memory → What I remember; the original CLU's Browse): kinds, a category, add, edit (the version
+  // before kept), pin. The sidecar's answers are the panel preview's stand-in.
+  {
+    const m = await b.newPage({ viewport: { width: 560, height: 760 } });
+    m.on('pageerror', (e) => errors.push(`memory: ${e.message}`));
+    await m.goto(`${ROOT}/panel/index.html`); await m.waitForTimeout(700);
+    await m.click('#nav-memory'); await m.waitForTimeout(400);
+    const rows = () => m.$$eval('#facts-box li .text', (l) => l.map((x) => x.firstChild.textContent));
+    assert.equal((await rows()).length, 5);
+    await m.click('[data-k="mkind:procedural"]'); await m.waitForTimeout(250);
+    assert.deepEqual(await rows(), ['How to deploy: To deploy: run the tests, tag the release, then push the tag.'], 'by kind');
+    await m.click('[data-k="mkind:"]'); await m.waitForTimeout(250);
+    await m.selectOption('[data-k="mcat"]', 'instruction'); await m.waitForTimeout(250);
+    assert.deepEqual(await rows(), ['Keep answers short in the morning.'], 'by category');
+    await m.selectOption('[data-k="mcat"]', ''); await m.waitForTimeout(250);
+    // Add: an empty one is refused in place; a full one is saved with its category.
+    await m.click('[data-k="memadd"]'); await m.waitForTimeout(250);
+    await m.click('[data-k="memsave"]'); await m.waitForTimeout(150);
+    assert.ok(await m.$('#mem-text'), 'empty: the editor stays open');
+    await m.fill('#mem-title', 'Riya'); await m.fill('#mem-text', 'Met Riya at the college fest'); await m.fill('#mem-people', 'Riya, Sam');
+    await m.selectOption('#mem-category', 'experience'); await m.selectOption('#mem-importance', '1');
+    await m.click('[data-k="memsave"]'); await m.waitForTimeout(400);
+    assert.equal((await rows())[0], 'Riya: Met Riya at the college fest', 'added, newest first');
+    assert.match(await m.innerText('#facts-box li:first-child small'), /Relationship \/ experience/);
+    // Edit: the change is saved and the version before is listed.
+    await m.click('[data-k="edit:f3"]'); await m.waitForTimeout(400);
+    assert.equal(await m.inputValue('#mem-text'), 'Has a cat called Miso', 'the editor opens with the memory');
+    await m.fill('#mem-text', 'Has a cat called Miso, who is 4'); await m.selectOption('#mem-category', 'core_fact');
+    await m.click('[data-k="memsave"]'); await m.waitForTimeout(400);
+    assert.ok((await rows()).includes('Has a cat called Miso, who is 4'));
+    await m.click('[data-k="edit:f3"]'); await m.waitForTimeout(400);
+    assert.match(await m.innerText('.memrev summary'), /Earlier versions \(1\)/, 'the version before is kept');
+    assert.match(await m.innerText('.memdetail'), /Where it came from\s+From a conversation with CLU/);
+    await m.click('[data-k="memcancel"]'); await m.waitForTimeout(300);
+    // Pin: the row says so.
+    await m.click('[data-k="pin:f3"]'); await m.waitForTimeout(300);
+    assert.match(await m.innerText('#facts-box li:has([data-k="pin:f3"]) small'), /Pinned/);
+    ok('memory browser: by kind and category; add (empty refused); edit keeps the version before; pin');
+    await m.close();
+  }
+  // CLU's talks with ISHA and MALVEX (Memory → Companions): listed, searched, opened word for word with who and when.
+  {
+    const t = await b.newPage({ viewport: { width: 560, height: 700 } });
+    t.on('pageerror', (e) => errors.push(`talks: ${e.message}`));
+    await t.goto(`${ROOT}/panel/index.html`); await t.waitForTimeout(700);
+    await t.click('#nav-memory'); await t.waitForTimeout(300); await t.click('#tab-companions'); await t.waitForTimeout(300);
+    assert.deepEqual(await t.$$eval('[data-k^="talks:open:"]', (a) => a.map((x) => x.dataset.k)), ['talks:open:t1', 'talks:open:t2'], 'newest first');
+    await t.fill('#find-talks', 'menacing'); await t.press('#find-talks', 'Enter'); await t.waitForTimeout(300);
+    assert.deepEqual(await t.$$eval('[data-k^="talks:open:"]', (a) => a.map((x) => x.dataset.k)), ['talks:open:t2'], 'searched');
+    assert.equal(await t.evaluate(() => document.activeElement?.id), 'find-talks', 'the search field keeps focus');
+    await t.press('#find-talks', 'Escape'); await t.waitForTimeout(300);
+    await t.click('[data-k="talks:open:t1"]'); await t.waitForTimeout(300);
+    const lines = await t.$$eval('.transcript .line', (ls) => ls.map((l) => [l.querySelector('b').textContent, !!l.querySelector('small'), l.querySelector('.said').textContent.trim()]));
+    assert.deepEqual(lines.map((l) => l[0]), ['CLU', 'ISHA', 'CLU', 'ISHA'], 'who said each line, in order'); assert.ok(lines.every((l) => l[1]), 'and when');
+    assert.match(await t.innerText('.talk-sum'), /^Summary: /, 'the summary apart from the words');
+    await t.click('[data-k="talks:close"]'); await t.waitForTimeout(200);
+    ok('Companions: CLU\'s talks with ISHA and MALVEX listed, searched, and read word for word with who and when');
+    await t.close();
+  }
   // The setup guide's voice step (installed): no old service or key there either.
   const o = await b.newPage({ viewport: { width: 900, height: 640 } });
   o.on('pageerror', (e) => errors.push(`onboarding: ${e.message}`));
@@ -78,6 +137,43 @@ const ok = (m) => console.log(`  ok ${m}`);
   const rest = await d.evaluate(() => { const i = document.querySelector('.ab-in'); const cs = getComputedStyle(i); return [cs.opacity, cs.transform, cs.filter]; });
   assert.deepEqual(rest, ['1', 'none', 'none'], 'settled');
   ok('ask bar: typing works during its glitch-in, then it holds still');
+  // CLU's head forms from, and breaks apart to, the whole screen (no square around it), and survives losing WebGL.
+  const v = await b.newPage({ viewport: { width: 1000, height: 640 } });
+  v.on('pageerror', (e) => errors.push(`avatar: ${e.message}`));
+  await v.goto(`${ROOT}/desktop.html?look=clu&only=dither`); await v.waitForTimeout(1500);
+  if (await v.evaluate(() => !!Roamie.cluHead?._gl)) {
+    // Lit pixels, and how many of them are near the screen's edges (outside the middle half).
+    const scan = () => v.evaluate(() => {
+      const c = document.getElementById('stage'), m = new DOMMatrix(getComputedStyle(c).transform), d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+      let lit = 0, edge = 0, l = 0, r = 0;
+      for (let i = 3; i < d.length; i += 4) {
+        if (d[i] < 40) continue;
+        const k = (i - 3) / 4, x = (k % c.width) + m.e, y = Math.floor(k / c.width) + m.f;
+        lit++; if (x < innerWidth / 4 || x > innerWidth * 0.75 || y < innerHeight / 4 || y > innerHeight * 0.75) edge++;
+        if (x < innerWidth / 4) l++; if (x > innerWidth * 0.75) r++;
+      }
+      return { lit, edge, l, r, w: c.width, h: c.height };
+    });
+    await v.evaluate(() => Roamie.tiles[0].creature.vanish()); await v.waitForTimeout(1200);
+    const out = await scan();
+    assert.ok(out.w >= 1000 && out.h >= 640, `breaking apart draws on the whole screen (${out.w}x${out.h})`);
+    assert.ok(out.l > 20 && out.r > 20, `fragments reach both sides (${out.l} left, ${out.r} right)`);
+    await v.waitForTimeout(1500);
+    await v.evaluate(() => Roamie.tiles[0].creature.appear()); await v.waitForTimeout(300);
+    const form = await scan();
+    assert.ok(form.w >= 1000 && form.h >= 640 && form.edge > 20, `forming starts from the screen's edges (${form.edge} lit near them)`);
+    // Formed in ~3.4 s; the canvas gives back the room a second after that.
+    await v.waitForFunction(() => document.getElementById('stage').width < 1000, null, { timeout: 9000 }).catch(() => {});
+    const rest = await scan();
+    assert.ok(rest.w < 1000 && rest.lit > 1000, `formed: the head shows, and the canvas is small again (${rest.w}x${rest.h})`);
+    ok('CLU\'s head forms from and breaks apart to the whole screen, then the canvas is small again');
+    await v.evaluate(() => { window.__lost = Roamie.cluHead._gl; window.__lost.getExtension('WEBGL_lose_context').loseContext(); });
+    await v.waitForTimeout(800);
+    const back = await scan();
+    assert.ok(back.lit > 1000 && await v.evaluate(() => Roamie.cluHead._gl !== window.__lost && !Roamie.cluHead._gl.isContextLost()), 'a new WebGL renderer, the head still showing');
+    ok('losing WebGL: the head stays on screen and a new renderer takes over');
+  } else console.log('  skipped CLU\'s head checks: no WebGL2 in this browser');
+  await v.close();
   assert.deepEqual(errors, [], 'no page errors');
   await b.close();
   console.log('ui check: passed');

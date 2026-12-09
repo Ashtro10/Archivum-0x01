@@ -74,7 +74,7 @@ function connectionTools(a, ask) {
   if (!a.connections?.length) return [];
   const ipc = async (msg, signal) => {
     const r = await request({ t: 'mcp', ...msg }, signal);
-    if (!r || r.error) throw new Error(r?.error ?? 'CLU 2 didn\'t answer.');
+    if (!r || r.error) throw new Error(r?.error ?? 'CLU didn\'t answer.');
     return r.value;
   };
   const trusted = new Set();

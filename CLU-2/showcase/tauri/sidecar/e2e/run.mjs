@@ -591,6 +591,12 @@ const latencyTests = {
   LAT16: { q: 'Hi MALVEX, how are you today?', before: async () => { send({ type: 'menu', id: 'look:malvex' }); await sleep(2500); } },
   LAT17: { keep: true, q: 'Hi CLU, I am back.', before: async () => { send({ type: 'menu', id: 'look:clu' }); await sleep(2500); } },
   LAT18: { keep: true, q: 'What did you tell me earlier about remote work?' },
+  // CLU 2: a free cloud provider through Free Claude Code (E2E_PRIMARY=local/fcc/<provider>/<model>, a slow provider).
+  // FCC lets two requests through at a time: the memory pass of the conversation just ended (started by New chat) and
+  // the next question used to go to it together, and the question waited, silent. Now the question goes first.
+  FC1: { keep: true, q: 'Hello, tell me something about the sea.' },
+  FC2: { q: 'And what is two plus two?', before: async () => { send({ type: 'menu', id: 'new' }); await sleep(400); },
+    check: (r) => ({ answered: !!r.reply && !r.errors.length, stalled: r.routes.some((x) => x.kind === 'stalled') }) },
 };
 // Conversation Mode (convo.mjs), on the stand-in model: which path answered (the sidecar logs it), the handoff, and that
 // a conversation turn is part of the conversation the full agent sees next (the stand-in says how many messages it got).

@@ -7,7 +7,7 @@ const mac = aboutRoamies({ ...base, mac: true, snap: true, pointer: true, voice:
 const win = aboutRoamies(base);
 const linux = aboutRoamies({ ...base, linux: true, voice: true, wake: true });
 assert.match(mac, /lives in the menu bar at the top of the screen/);
-assert.match(mac, /Show CLU, Ask CLU…, Ask About an Area…, Stop, Quit CLU 2/);
+assert.match(mac, /Show CLU, Ask CLU…, Ask About an Area…, Stop, Quit CLU/);
 assert.match(mac, /Look: Classic, CLU or Anime Girl/);
 assert.match(mac, /Wake word \(say "Hey Roamies"/);
 assert.match(mac, /Voice: Supertonic 3, on this computer, with no key or account/);
@@ -16,7 +16,7 @@ assert.ok(!/Fish Audio|VoiceStudio|Voice Provider|Gemini key from the Model page
 assert.match(win, /bottom right of the taskbar/);
 assert.ok(!/Ask About an Area|Wake word|Voice Control|Cursor, a little arrow/.test(win), 'features this copy lacks are left out');
 assert.match(linux, /AppIndicator extension/);
-assert.match(linux, /installs? by themselves when CLU 2 runs as an AppImage/);
+assert.match(linux, /installs? by themselves when CLU runs as an AppImage/);
 assert.match(linux, /Wake word \(say "Hey Roamies"/, 'the wake word on Windows and Linux too (#97)');
 assert.match(linux, /Live conversation \(say the wake word or "let's talk"/, 'live conversation is on the Listening page (#195)');
 assert.match(aboutRoamies({ ...base, voice: true }), /Live conversation \(say "let's talk"/, 'no wake word to offer without one');
@@ -25,7 +25,7 @@ assert.match(mac, /Speaking \(Replies:.*Listening \(Voice Control.*Shortcuts \(.
 assert.match(linux, /Shortcuts \(the commands to bind/, 'no global keys there: the commands to bind');
 for (const t of [mac, win, linux]) assert.ok(!/Behavior \(|, Voice \(/.test(t), 'no old page names');
 // The Model page's local servers (#63, #66): Ollama, LM Studio and any other server, as the panel names them.
-assert.match(win, /Model \(.*Free Claude Code \(the AI proxy CLU 2 ships.*Admin page.*Ollama and LM Studio, each with Connect or Disconnect.*Another server with Add server.*Its models can see images/);
+assert.match(win, /Model \(.*Free Claude Code \(the AI proxy CLU ships.*Admin page.*Ollama and LM Studio, each with Connect or Disconnect.*Another server with Add server.*Its models can see images/);
 for (const t of [mac, win, linux]) {
   assert.match(t, /Save Diagnostics/);
   assert.match(t, /made by Ashtro \(github\.com\/Ashtro10\/Archivum-0x01\)/);

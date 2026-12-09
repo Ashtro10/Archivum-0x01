@@ -227,6 +227,8 @@
   layout(location=0) in vec3 aPos; layout(location=1) in vec3 aCol; layout(location=2) in vec4 aInfo; layout(location=3) in vec4 aGeo;
   uniform float uTime, uForm, uLeave, uVoice, uYaw, uPitch, uSize, uStill, uGlowPass, uK, uEase, uLoose, uEyeLoose, uBlink, uTremble, uGlow, uFlicker, uMouth, uMouthOut;
   uniform vec4 uRF[22], uRT[22], uEF[6], uET[6], uEyeC;
+  uniform vec4 uView; // where the face is on the canvas: centre (clip space) and size (fraction of the canvas)
+  uniform float uWide; // 1: the canvas is the whole screen (forming or breaking apart)
   out vec4 vCol; out vec3 vEm; out float vBit; out float vPx;
   float h(float n) { return fract(sin(n * 127.1) * 43758.5453); }
   float sm(float x) { x = clamp(x, 0.0, 1.0); return x * x * (3.0 - 2.0 * x); }
@@ -357,6 +359,13 @@
         float an = h(gi * 1.7 + 3.0) * 6.2832;
         vec2 dir = normalize(vec2(sx * cos(an), sin(an)) + normalize(aGeo.zw + p.xy * 0.3 + 1e-3) * 0.9), perp = sx * vec2(-dir.y, dir.x);
         vec3 from = vec3(p.xy + dir * (1.3 + h(s * 1.7) * 1.1) + perp * (h(s * 2.3) - 0.5) * 0.7, p.z + (h(s * 5.1) - 0.5) * 1.6);
+        if (uWide > 0.5) {
+          // CLU 2: from across the whole screen: each fragment starts just past one of its four edges, anywhere along it.
+          float side = floor(h(s * 31.0) * 4.0), t = h(s * 37.0) * 2.4 - 1.2;
+          vec2 edge = side < 1.0 ? vec2(-1.12, t) : side < 2.0 ? vec2(1.12, t) : side < 3.0 ? vec2(t, -1.12) : vec2(t, 1.12);
+          from.xy = (edge - uView.xy) / (uView.zw * 0.92 * 0.8);
+          dir = normalize(from.xy - p.xy + 1e-4); perp = vec2(-dir.y, dir.x);
+        }
         float e = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
         vec3 q = mix(from, p, e);
         q.xy += perp * sin(3.14159 * e) * 0.3 * (h(s * 4.4) - 0.5);
@@ -371,10 +380,18 @@
         float f = clamp((uLeave - d) / 0.38, 0.0, 1.0), e = f * f * f;
         p.xy += normalize(aGeo.zw + 1e-3) * 0.025 * sm(uLeave * 5.0) * (kind == 0.0 ? 1.0 : 0.0);
         vec2 o2 = normalize(p.xy - vec2(0.0, 0.05) + (vec2(h(s * 3.0), h(s * 4.0)) - 0.5) * vec2(sx, 1.0) * 0.35 + vec2(sx * 1e-3, 1e-3));
-        p.xy += o2 * e * 2.6 + sx * vec2(-o2.y, o2.x) * e * 0.5 * (h(s * 6.0) - 0.5);
+        float reach = 2.6;
+        if (uWide > 0.5) {
+          // CLU 2: across the whole screen, evenly all round (the face's points lie mostly below its centre, which
+          // sent most of them down): half from where it sits, half a direction of its own, mirrored left and right.
+          float an = h(s * 13.0) * 3.14159;
+          o2 = normalize(o2 + vec2(sx * abs(cos(an)), sin(an * 2.0 - 1.5708)) * 1.2);
+          reach = (1.4 + h(s * 17.0) * 0.6) * 2.0 / min(uView.z, uView.w); // past the screen's edges
+        }
+        p.xy += o2 * e * reach + sx * vec2(-o2.y, o2.x) * e * 0.5 * (h(s * 6.0) - 0.5);
         p.z += e * (h(s * 8.0) - 0.3) * 1.2;
         em *= 1.0 + f * 1.5; fly = max(fly, f);
-        a *= 1.0 - smoothstep(0.6, 1.0, f);
+        a *= 1.0 - smoothstep(uWide > 0.5 ? 0.85 : 0.6, 1.0, f);
       }
     } else {
       a *= 1.0 - uLeave;
@@ -383,7 +400,7 @@
     float cy = cos(uYaw), sy = sin(uYaw), cp = cos(uPitch), sp = sin(uPitch);
     p.xz = mat2(cy, -sy, sy, cy) * p.xz; p.yz = mat2(cp, -sp, sp, cp) * p.yz;
     float persp = 1.0 / (1.35 - p.z * 0.45);
-    gl_Position = vec4(p.xy * persp * 0.92, clamp(-p.z * 0.4, -0.99, 0.99), 1.0);
+    gl_Position = vec4(uView.xy + p.xy * persp * 0.92 * uView.zw, clamp(-p.z * 0.4, -0.99, 0.99), 1.0);
     float size = uSize * persp * (kind == 1.0 ? 0.88 * eyeK : kind == 4.0 ? 3.4 : kind == 2.0 ? (vBit >= 0.0 ? 3.2 : 0.8 + pow(h(s * 21.0), 3.0) * 1.6) : 1.0);
     if (uGlowPass > 0.5) { size *= kind == 4.0 || vBit >= 0.0 ? 1.3 : 3.4; a *= clamp(dot(em, vec3(0.33)) * 1.6, 0.0, 1.0) * (kind == 1.0 ? 0.32 / (eyeK * eyeK) : kind == 4.0 ? 0.1 : 0.12); }
     // Digits only where they can be drawn cleanly (7 px or more); smaller, the face is pixels alone.
@@ -419,7 +436,7 @@
     vec3 c = vCol.rgb * bevel;
     o = vec4(c * vCol.a, vCol.a);
   }`;
-  const UNIFORMS = ['uTime', 'uForm', 'uLeave', 'uVoice', 'uYaw', 'uPitch', 'uSize', 'uStill', 'uGlowPass', 'uK', 'uEase', 'uLoose', 'uEyeLoose', 'uBlink', 'uTremble', 'uGlow',
+  const UNIFORMS = ['uView', 'uWide', 'uTime', 'uForm', 'uLeave', 'uVoice', 'uYaw', 'uPitch', 'uSize', 'uStill', 'uGlowPass', 'uK', 'uEase', 'uLoose', 'uEyeLoose', 'uBlink', 'uTremble', 'uGlow',
     'uFlicker', 'uMouth', 'uMouthOut', 'uRF', 'uRT', 'uEF', 'uET', 'uEyeC'];
 
   function makeGL(canvas) {
@@ -444,11 +461,14 @@
   // notch lens, the panel's header and tiles). Each new canvas used to make its own context, compile the shaders and
   // upload the 25,000 particles again: a 0.3-0.4 s stall of the page per canvas. Each head keeps its own animation.
   let shared = null; // { canvas, gl } (gl null without WebGL2)
+  const said = new Set(); const logOnce = (m) => { if (!said.has(m)) { said.add(m); console.warn(m); } };
   const renderer = () => {
     if (shared) return shared;
     const canvas = document.createElement('canvas');
     let gl = null;
+    canvas.addEventListener('webglcontextlost', (e) => e.preventDefault()); // so it can come back; draw() rebuilds
     try { gl = particles() ? makeGL(canvas) : null; } catch (e) { console.warn('clu-avatar: WebGL2 failed, drawing it still', e); gl = null; }
+    if (!gl) logOnce('clu-avatar: no WebGL2 here; the head is drawn still (2D)');
     return (shared = { canvas, gl });
   };
   const heads = new WeakMap();
@@ -509,6 +529,8 @@
     overlay: true,
     leaveSecs: LEAVE_SECS,
     busy: false, // a request is under way (host.js): rendered at half the frame rate
+    /** Whether the head is forming or breaking apart (or about to): the kit then gives it the whole screen to draw on. */
+    spreading(jst = {}) { return !!R.cluHead._spread || jst.pres === 'in' || jst.pres === 'out'; },
     body() {}, cursor() {}, // nothing in the LED grid: drawn over it (draw)
     /** The expressions it knows (the chart, and the grin: 'menace'). */
     EXPRESSIONS: Object.keys(EXPR),
@@ -556,10 +578,30 @@
         ctx.drawImage(h.cache, 0, 0, size, size, dx, dy, sz, sz);
         return;
       }
+      // Lost WebGL (a driver reset, the computer waking): a new renderer is made; meanwhile the still drawing shows.
+      // The head keeps its own animation (it doesn't form again); only the renderer is new. Each head sharing the lost one
+      // swaps over the same way. If the new one has no WebGL either, the still 2D drawing is what shows.
+      if (h.gl && h.gl.gl.isContextLost()) {
+        if (shared?.gl === h.gl) shared = null;
+        logOnce('clu-avatar: WebGL context lost; rebuilding');
+        const r = renderer(); h.canvas = r.canvas; h.gl = r.gl; h.cache = null;
+      }
       if (!h.gl) { if (leave < 1) { ctx.save(); ctx.globalAlpha = 1 - leave; ctx.drawImage(flat(h, full), dx, dy, sz, sz); ctx.restore(); } return; }
       const { gl, prog, vao, u, n } = h.gl;
-      if (h.canvas.width < size) { h.canvas.width = h.canvas.height = size; } // shared: only grows (resizing every frame for two sizes would cost more)
-      gl.viewport(0, 0, size, size);
+      // CLU 2: forming and breaking apart cover the whole canvas the kit gives it (the whole screen then: spreading()),
+      // so fragments come in from, and fly off to, its edges. Otherwise only the square around the face is drawn.
+      const wide = !still && (form < 1 || leave > 0) && !!ctx.canvas?.width;
+      R.cluHead._spread = wide;
+      let vw = size, vh = size, view = [0, 0, 1, 1], ptSize = size;
+      if (wide) {
+        const m = ctx.getTransform(), cx = dx + sz / 2, cy = dy + sz / 2;
+        vw = ctx.canvas.width; vh = ctx.canvas.height;
+        const px = m.a * cx + m.c * cy + m.e, py = m.b * cx + m.d * cy + m.f, fs = sz * Math.hypot(m.a, m.b);
+        view = [(px / vw) * 2 - 1, 1 - (py / vh) * 2, fs / vw, fs / vh]; ptSize = fs;
+      }
+      if (h.canvas.width < vw) h.canvas.width = vw; // shared: only grows (resizing every frame for two sizes would cost more)
+      if (h.canvas.height < vh) h.canvas.height = vh;
+      gl.viewport(0, 0, vw, vh);
       gl.depthMask(true); gl.clearColor(0, 0, 0, 0); gl.clearDepth(1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
       gl.useProgram(prog); gl.bindVertexArray(vao);
       const look = st.look ?? [0, 0], x0 = EXPR[h.cur];
@@ -567,7 +609,9 @@
       const eyeC = (o, sx) => { let ys = 0; for (let k = 0; k < 5; k++) ys += e[o + 2 + k] + e[o + 7 + k]; return [sx * (e[o] + e[o + 1]) / 2, ys / 10]; };
       gl.uniform1f(u.uTime, now % 3600); gl.uniform1f(u.uForm, form); gl.uniform1f(u.uLeave, leave); gl.uniform1f(u.uVoice, clamp(st.voice ?? 0, 0, 1));
       gl.uniform1f(u.uYaw, still ? 0 : clamp(look[0], -1, 1) * 0.26); gl.uniform1f(u.uPitch, (still ? 0 : clamp(-look[1], -1, 1) * 0.14) + h.fx.pitch);
-      gl.uniform1f(u.uSize, size * 0.0049 * 180 / (R.CLU_HEAD.grid || 180)); // one cell of the face grid gl.uniform1f(u.uStill, still ? 1 : 0);
+      gl.uniform1f(u.uSize, ptSize * 0.0049 * 180 / (R.CLU_HEAD.grid || 180)); // one cell of the face grid
+      gl.uniform1f(u.uStill, still ? 1 : 0); // (was lost in a comment: reduced motion still animated)
+      gl.uniform4f(u.uView, ...view); gl.uniform1f(u.uWide, wide ? 1 : 0);
       gl.uniform1f(u.uK, h.k); gl.uniform1f(u.uEase, EASES[x0.ease]); gl.uniform1f(u.uLoose, x0.loose); gl.uniform1f(u.uEyeLoose, x0.eyeLoose);
       gl.uniform1f(u.uBlink, blink); gl.uniform1f(u.uTremble, h.fx.tremble); gl.uniform1f(u.uGlow, h.fx.glow); gl.uniform1f(u.uFlicker, h.fx.flicker);
       gl.uniform1f(u.uMouth, h.mouth); gl.uniform1f(u.uMouthOut, h.out);
@@ -578,8 +622,9 @@
       gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.depthMask(true);
       gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.uniform1f(u.uGlowPass, 0); gl.drawArrays(gl.POINTS, 0, n);
       if (h.quality >= 2) { gl.disable(gl.DEPTH_TEST); gl.depthMask(false); gl.blendFunc(gl.ONE, gl.ONE); gl.uniform1f(u.uGlowPass, 1); gl.drawArrays(gl.POINTS, 0, n); }
-      ctx.drawImage(h.canvas, 0, h.canvas.height - size, size, size, dx, dy, sz, sz); // the viewport is the bottom-left square
-      if (R.cluHead.busy) { // kept for the frames in between (the shared WebGL canvas is drawn over by other heads)
+      if (wide) { ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.drawImage(h.canvas, 0, h.canvas.height - vh, vw, vh, 0, 0, vw, vh); ctx.restore(); }
+      else ctx.drawImage(h.canvas, 0, h.canvas.height - size, size, size, dx, dy, sz, sz); // the viewport is the bottom-left rectangle
+      if (R.cluHead.busy && !wide) { // kept for the frames in between (the shared WebGL canvas is drawn over by other heads)
         h.cache ??= document.createElement('canvas');
         if (h.cache.width !== size) h.cache.width = h.cache.height = size;
         const c2 = h.cache.getContext('2d'); c2.clearRect(0, 0, size, size); c2.drawImage(h.canvas, 0, h.canvas.height - size, size, size, 0, 0, size, size);
@@ -594,6 +639,8 @@
         leaving: h.leaveAt ? clamp((now - h.leaveAt) / LEAVE_SECS, 0, 1) : 0, webgl: !!h.gl } : null;
     },
     /** How it's running: frames a second, milliseconds of the main thread per frame, quality (2 full, 1 no glow, 0 lower resolution). */
+    /** For checks: the shared renderer's WebGL context (null without one). */
+    get _gl() { return shared?.gl?.gl ?? null; },
     stats(ctx) { const h = heads.get(ctx); return h ? { fps: Math.round(h.fps), drawMs: +h.drawMs.toFixed(2), quality: h.quality, particles: h.gl?.n ?? particles()?.n } : null; },
     wanted,
   };

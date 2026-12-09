@@ -3,7 +3,7 @@
 # and a tool call through the proxy against a local mock provider, settings kept across a restart, the proxy ending
 # with the app, the file tools (edit_file, find_files) working and refusing through the installed sidecar, and a
 # silent uninstall. Adapted from the Windows leg of Roamies' release.yml.
-name: CLU 2 Windows installer
+name: CLU Windows installer
 
 on:
   push:
@@ -155,19 +155,19 @@ jobs:
             if ($ok) { Write-Host "::notice title=${name}::PASS $detail" } else { Write-Host "::error title=${name}::FAIL $detail" }
           }
           function Health { try { (Invoke-WebRequest -UseBasicParsing -TimeoutSec 2 http://127.0.0.1:8082/health).StatusCode -eq 200 } catch { $false } }
-          function FccPythons { @(Get-CimInstance Win32_Process -Filter "Name = 'python.exe'" | Where-Object { $_.ExecutablePath -like '*CLU 2*' }) }
+          function FccPythons { @(Get-CimInstance Win32_Process -Filter "Name = 'python.exe'" | Where-Object { $_.ExecutablePath -like '*\CLU\fcc\*' }) }
 
           # 1. Install, silently and per user, as Roamies' release smoke test does.
           $p = Start-Process -FilePath (Resolve-Path out/CLU-2-Setup.exe) -ArgumentList '/S' -Wait -PassThru
-          $app = Get-ChildItem (Join-Path $env:LOCALAPPDATA 'CLU 2'), (Join-Path $env:ProgramFiles 'CLU 2') -Filter clu-2.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+          $app = Get-ChildItem (Join-Path $env:LOCALAPPDATA 'CLU'), (Join-Path $env:ProgramFiles 'CLU') -Filter clu-2.exe -ErrorAction SilentlyContinue | Select-Object -First 1
           Result 'install' ((-not $p.ExitCode) -and $app) "exit $($p.ExitCode), app at $($app.FullName)"
           if (-not $app) { exit 1 }
           $dir = $app.DirectoryName
           $missing = @('roamies-node.exe', 'roamies-voice.exe', 'roamies-hands.exe', 'sidecar/sidekick.mjs', 'sidecar/supertonic-worker.mjs', 'sidecar/node_modules/onnxruntime-node/bin/napi-v6/win32/x64/onnxruntime_binding.node', 'msvcp140.dll', 'vcruntime140.dll', 'onnxruntime.dll', 'fcc/python/python.exe') | Where-Object { -not (Test-Path (Join-Path $dir $_)) }
           Result 'installed-files' (-not $missing) "missing: $($missing -join ', ')"
-          $lnk = @(Get-ChildItem (Join-Path $env:APPDATA 'Microsoft/Windows/Start Menu/Programs') -Recurse -Filter '*.lnk' -ErrorAction SilentlyContinue | Where-Object { $_.Name -like 'CLU 2*' })
+          $lnk = @(Get-ChildItem (Join-Path $env:APPDATA 'Microsoft/Windows/Start Menu/Programs') -Recurse -Filter '*.lnk' -ErrorAction SilentlyContinue | Where-Object { $_.Name -like 'CLU*' })
           Result 'start-menu-shortcut' ($lnk.Count -gt 0) "$($lnk.FullName -join ', ')"
-          $uninst = Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall', 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall' -ErrorAction SilentlyContinue | ForEach-Object { Get-ItemProperty $_.PSPath } | Where-Object { $_.DisplayName -eq 'CLU 2' } | Select-Object -First 1
+          $uninst = Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall', 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall' -ErrorAction SilentlyContinue | ForEach-Object { Get-ItemProperty $_.PSPath } | Where-Object { $_.DisplayName -eq 'CLU' } | Select-Object -First 1
           Result 'apps-and-features-entry' ([bool]$uninst) "DisplayName=$($uninst.DisplayName) Publisher=$($uninst.Publisher)"
 
           # 2. The Windows helpers start from where they were installed.
@@ -310,7 +310,7 @@ jobs:
           $un = Get-ChildItem $dir -Filter 'uninstall.exe' | Select-Object -First 1
           $u = Start-Process -FilePath $un.FullName -ArgumentList '/S' -Wait -PassThru
           $gone = WaitFor { -not (Test-Path (Join-Path $dir 'clu-2.exe')) } 60
-          $entry = Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall', 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall' -ErrorAction SilentlyContinue | ForEach-Object { Get-ItemProperty $_.PSPath } | Where-Object { $_.DisplayName -eq 'CLU 2' }
+          $entry = Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall', 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall' -ErrorAction SilentlyContinue | ForEach-Object { Get-ItemProperty $_.PSPath } | Where-Object { $_.DisplayName -eq 'CLU' }
           Result 'uninstall' ($gone -and -not $entry -and -not $u.ExitCode) "exit $($u.ExitCode); app files left: $(-not $gone); entry left: $([bool]$entry)"
           Result 'user-data-kept-after-uninstall' (Test-Path $settings)
 

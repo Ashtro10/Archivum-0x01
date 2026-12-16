@@ -8,16 +8,16 @@ The source of truth for what is done. Updated at the end of each batch. Branch `
 |---|---|---|---|
 | 0 | Audit, OpenUltron analysis, checkpoints | DONE | This file; comparison below |
 | 17 (early) | Durable Windows releases | IN PROGRESS | `clu-dev` release published by CI after every passing build |
-| 1 | Model routing (NVIDIA, OpenRouter, local fallback) | NOT STARTED | |
-| 2 | Latency | NOT STARTED | |
+| 1 | Model routing (NVIDIA, OpenRouter, local fallback) | PARTIAL | NVIDIA and OpenRouter presets in Model → Another server (OpenUltron's tested defaults); CLU's existing routing, hybrid models and backups unchanged. Not run against the real services (no keys here) |
+| 2 | Latency | PARTIAL | Name / who-are-you / who-made-you answered with no model: 5–7 ms in the real sidecar (was up to ~2 min). General first-token latency still depends on the model; not re-measured on the owner's PC |
 | 3 | Screenshots, screen understanding | NOT STARTED | |
 | 4 | Computer use | NOT STARTED | |
 | 5 | Web research | NOT STARTED | |
 | 6 | Drawing, images, charts | NOT STARTED | |
 | 7 | Coding and commands | NOT STARTED | |
 | 8 | Five agents | NOT STARTED | |
-| 9 | Speech separation | NOT STARTED | |
-| 10–12 | Avatar profiles, CLU Neural, MALVEX neural, icon | NOT STARTED | Original designs |
+| 9 | Speech separation | DONE (unit) | Citations, tool/agent notes, asides and URLs never spoken; cues and real words kept; tests in identity.test.mjs. Not heard on Windows |
+| 10–12 | Avatar profiles, CLU Neural, MALVEX neural, icon | DONE (rendered in Chromium) | neural-orb.js on the kit interface; Appearance setting; ~2–3 ms a frame, ~1,900 particles; new hexagonal emblem icon. Not seen on the Radeon 860M |
 | 13 | Third companion avatar | BLOCKED (scope) | See BLOCKERS.md: no film-character likeness; reference not supplied |
 | 14 | Privacy and security | NOT STARTED | |
 | 15 | Hardware | NOT STARTED | |
@@ -43,6 +43,8 @@ Tauri desktop shell and a React frontend. CLU is a Node sidecar with a Tauri she
 | Neural orb | `frontend/src/lib/neuralOrb.ts` with orb states | Particle face (WebGL) for CLU, MALVEX, ISHA | Build CLU's own neural appearance on its particle engine (not a copy) |
 
 ## Next
-1. Publish the first `clu-dev` release (this push) and confirm the download link.
-2. Stage 1–2: NVIDIA/OpenRouter presets; measure the identity-question path and fix its latency.
-3. Stage 9: speech separation. Stage 10–12: avatar profiles and icon.
+1. Push d7d0c47 and the presets once the `clu-dev` release build finishes; confirm the release download.
+2. Stage 3–4: inspect take_screenshot / act_in_app on Windows (the native helper) and add a Windows CI check that
+   captures a real screenshot through the installed app.
+3. Stage 5–6: real-model runs of research and drawing (ozone, Prime) on a machine where the full prompt is fast.
+4. Stage 8: re-run the Scout → Builder → Reviewer → Tidier chain (it ran with a stand-in model in the restoration).

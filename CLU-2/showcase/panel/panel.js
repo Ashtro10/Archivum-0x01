@@ -1070,6 +1070,12 @@
   // Any other OpenAI-compatible server (llama.cpp, vLLM, oMLX…): a name, its address, a key if it needs one, and
   // whether its models can see images (most servers don't say). Saved once it answers; the sidecar says if it didn't.
   const ADD = 'local-add';
+  const PRESETS = [
+    { id: 'nvidia', label: 'NVIDIA', url: 'https://integrate.api.nvidia.com/v1', images: true,
+      note: 'NVIDIA: paste a free key from build.nvidia.com. For chat pick a model that sees images (e.g. nemotron-3-nano-omni); text-only ones such as nemotron-3.5-lightning work as subagents. Free use is rate-limited.' },
+    { id: 'openrouter', label: 'OpenRouter', url: 'https://openrouter.ai/api/v1', images: false,
+      note: 'OpenRouter: paste a key from openrouter.ai. Models ending in :free cost nothing but are rate-limited; turn on "Its models can see images" only for a vision model.' },
+  ];
   function addServerRow() {
     const a = ui.add, open = ui.key === ADD;
     const field = (id, prop, label, o = {}) => el('span', { className: 'px field' }, el('input', {
@@ -1087,6 +1093,10 @@
         el('span', { className: 'acct-label', 'data-tip': 'llama.cpp, vLLM, oMLX or any OpenAI-compatible server.' }, 'Another server'),
         el('span', { className: 'row-btns' }, link(open ? 'Cancel' : 'Add server', () => toggleKey(ADD), { k: `addkey:${ADD}`, aria: open ? 'Cancel adding a server' : 'Add a server' }))),
       open ? el('div', { className: 'addserver', 'data-anim': `key-${ADD}` },
+        // CLU overhaul: free online providers with an OpenAI-compatible API (the routes OpenUltron uses). Each needs a
+        // free account and its API key; free tiers have rate limits. Nothing is sent anywhere until Save.
+        el('div', { className: 'links' }, el('span', { className: 'muted', textContent: 'Presets: ' }),
+          ...PRESETS.map((p) => link(p.label, () => { Object.assign(a, { label: p.label, url: p.url, images: p.images }); render(`${ADD}-key`); note(p.note); }, { k: `preset:${p.id}`, aria: `Fill in ${p.label}` }))),
         el('div', { className: 'keyform' }, field(`key-${ADD}`, 'label', 'Server name', { placeholder: 'Name', max: 40 }), field(`${ADD}-url`, 'url', 'Server address', { placeholder: 'http://127.0.0.1:8080', max: 500 })),
         el('div', { className: 'keyform' }, field(`${ADD}-key`, 'key', 'API key (optional)', { type: 'password', max: 1000 }), btn('Save', save, { k: `save:${ADD}` })),
         toggle('Its models can see images', 'Most servers don\'t say, so tell me.', a.images, () => { a.images = !a.images; render(`img:${ADD}`); }, `img:${ADD}`)) : null);

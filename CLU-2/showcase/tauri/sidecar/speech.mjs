@@ -129,8 +129,17 @@ function mathWords(s) {
   return s;
 }
 
+// CLU overhaul: what is shown but never said. Citation markers ([1], [1, 3], [^2], 【4】), bracketed notes about what
+// CLU, a tool or an agent is doing ("[Scout is researching …]", "[Tool: web_search]"), and asides about the work
+// ("(searching the web…)", "(source: …)", "(see …)"). Voice cues ([happy]) and short placeholders stay as before.
+const CITATION = /\[\^?\d{1,3}(?:\s*[,–-]\s*\d{1,3})*\]|【\d{1,3}】/g;
+const INTERNAL = /\b(?:scout|builder|writer|reviewer|tidier|agents?|subagents?|tools?|searching|researching|reading|opening|checking|looking|running|calling|using|fetching|loading|thinking|working|sending|launching|model|routing|debug|internal|system)\b/i;
+const ASIDE = /\(\s*(?:searching|researching|reading|opening|checking|looking|running|calling|using|fetching|loading|thinking|working|sending|launching|via|source|sources|see|cf\.?|scout|builder|writer|reviewer|tidier|agents?|tools?)\b[^()]*\)/gi;
 export function speakable(text) {
   let s = String(text ?? '');
+  s = s.replace(CITATION, '')
+    .replace(/\[([^\]]{1,200})\](?!\()/g, (m, inner) => (IS_CUE.test(m) ? m : inner.includes(':') || inner.includes('_') || inner.trim().split(/\s+/).length > 3 || INTERNAL.test(inner) ? '' : m))
+    .replace(ASIDE, '');
   s = s.replace(/\[([^\]]*)\]\((?:https?:|mailto:)[^)]*\)/g, '$1') // [name](url) → name
     .replace(/<?\b(?:https?:\/\/|www\.)\S+/gi, (u) => u.match(/[.,!?;:)>]*$/)[0].replace(/>/g, '')) // bare URLs (keep the full stop)
     .replace(/`([^`]*)`/g, (_, c) => (c.length > 24 || /[/\\{}();=<>]|^\S+\.[a-z0-9]{1,5}$/i.test(c) ? '' : c)) // code: short words only
@@ -140,6 +149,7 @@ export function speakable(text) {
     .replace(/[\s\S]+/, mathWords)
     .replace(/[\p{Extended_Pictographic}\u{1F1E6}-\u{1F1FF}\u{FE0F}\u{200D}\u{20E3}]/gu, '')
     .replace(/\(\s*\)|\[\s*\]/g, '')
+    .replace(/\s+(?:at|on|from|via|see)\s*(?=[.!?]$)/i, '') // "Read more at <url>." → "Read more."
     .replace(/\s+([,.!?;:])/g, '$1')
     .replace(/\s+/g, ' ')
     .trim();

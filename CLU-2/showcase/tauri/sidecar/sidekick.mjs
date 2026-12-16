@@ -70,6 +70,7 @@ import { createGesturePack } from './gesturepack.mjs';
 import { agendaOf, createHandsServer } from './hands.mjs';
 import { applyPendingRestore, createBackups } from './backup.mjs';
 import { checkHealth, healthLine } from './health.mjs';
+import { identityAnswer, identityAsked } from './identity.mjs';
 import { createProactive, settingsOf as proactiveOf } from './proactive.mjs';
 import { FORMATION, createSuggestions, formationOf } from './suggestions.mjs';
 import { usedLately } from './tooldefer.mjs';
@@ -164,6 +165,8 @@ const DEFAULTS = {
   // pronunciation fixes and the metallic tone for spoken replies; quiet hours (no proactive messages; speech muted if chosen).
   // CLU: speaking first (proactive.mjs) and how the memory pass saves (suggestions.mjs: auto, suggest, off).
   proactive: {}, formation: 'auto',
+  // CLU overhaul: CLU's appearance ('original': his particle face; 'neural': the neural orb) and MALVEX's ('neural' or 'classic').
+  appearance: { clu: 'original', malvex: 'neural' },
   persona: {}, pronunciations: [], metallic: 0, quiet: { ...QUIET_DEFAULT }, endPhrases: [...END_PHRASES],
   hermes: false, hermesBin: '', // CLU 2: background agents run on Hermes Agent when on and installed (hermes.mjs)
   keepModelMinutes: 30, // CLU 2: how long Ollama keeps the chat model loaded after it was last used (0: Ollama's own 5 minutes)
@@ -473,6 +476,7 @@ const ttsReady = () => ttsModel.state === 'ready' && !ttsModel.installing;
 const voiceEngine = createVoiceEngine({ dir: ttsDir, log: (kind, data) => logLine(kind, data) });
 const ttsSettings = () => ({ voice: config.ttsVoice, lang: config.ttsLang, speed: config.ttsSpeed, steps: config.ttsSteps, pronunciations: cleanPronunciations(config.pronunciations), metallic: metallicNow() });
 const endPhrases = () => { const p = cleanEndPhrases(config.endPhrases); return p.length ? p : [...END_PHRASES]; };
+const appearanceNow = () => ({ clu: config.appearance?.clu === 'neural' ? 'neural' : 'original', malvex: config.appearance?.malvex === 'classic' ? 'classic' : 'neural' });
 const metallicNow = () => Math.min(1, Math.max(0, Math.round((Number(config.metallic) || 0) * 100) / 100));
 // CLU: quiet hours with "mute speech" on: replies are text only inside the window (the original's quiet.muteSpeech).
 const quietMuted = () => { const q = quietOf(config.quiet); return q.muteSpeech && inQuiet(q); };
@@ -2235,6 +2239,18 @@ function keepChatTurn(c) {
 }
 
 /** A diary phrase: the entry written and read back (the original's DiaryAddTool), and said; no model is asked. */
+function identityTurn(kind, text) {
+  const t0 = Date.now();
+  if (!intro && !String(text).startsWith('(')) activity.asked(text);
+  const answer = identityAnswer(kind, { name: lookName(), character: persona(), maker: 'Ashtro', userName: userName && userName !== 'The user' ? userName : '' });
+  ui({ kind: 'agent', e: { type: 'start' } });
+  ui({ kind: 'agent', e: { type: 'text', text: answer } });
+  ui({ kind: 'agent', e: { type: 'done' } });
+  if (VOICE_ON() && !quietMuted()) { const v = speech.start(); if (v) { v.say(answer); v.end(); } }
+  // Kept in the conversation, so a follow-up ("and what can you do?") has it.
+  if (session) { session.messages.push({ role: 'user', content: String(text) }, { role: 'assistant', content: [{ type: 'text', text: answer }] }); saveSession(session).catch(() => {}); }
+  logLine('identity', { kind, ms: Date.now() - t0 });
+}
 async function diaryTurn(d, text) {
   if (!intro && !String(text).startsWith('(')) activity.asked(text);
   if (persona() !== 'clu' || companionOn()) { say(`${lookName()} has no access to your diary. Switch to CLU to write in it.`, 'concerned'); logLine('diary', { refused: 'companion' }); return; }
@@ -2259,6 +2275,9 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
   // CLU: "add to my diary: …", "diary: …", "save this conversation to my diary": the original's exact phrases, handled
   // here with no model call. CLU's only: a companion has no access to the diary (the original's rule).
   { const d = turnWords && !news && !intro && !image ? diaryRoute(turnWords) : null; if (d) return diaryTurn(d, text); }
+  // CLU overhaul: "what's your name?", "who are you?", "who made you?": a fact the app holds, answered at once with no
+  // model call (it took up to two minutes on a slow or cold model). Any other wording goes to the model as before.
+  { const k = turnWords && !news && !intro && !image ? identityAsked(turnWords) : null; if (k) return identityTurn(k, text); }
   // CLU 2: a face they asked CLU to make (the grin, or an expression by name) shows on his head while he answers.
   { const face = !companionOn() && turnWords ? expressionAsked(turnWords) : null; if (face) { ui({ kind: 'expression', name: face, secs: face === 'menace' ? 6 : 5 }); logLine('expression', { name: face }); } }
   nextMessageLearn(turnWords);
@@ -3275,6 +3294,7 @@ function panelState() {
     diary: diaryState(),
     archive: archiveState(),
     personality: personaState(),
+    appearance: appearanceNow(),
     hands: { ...gesturePack.status(), running: handsServer.running },
     suggest: { formation: formationOf(config.formation), choices: FORMATION, items: suggestions.list().slice(0, 50), count: suggestions.count() },
     proactive: { ...proactiveOf(config.proactive), history: proactive.history(10) },
@@ -3578,6 +3598,14 @@ async function onMenu(id, via) {
   else if (id.startsWith('local:remove:')) removeServer(id.slice(13));
   else if (id.startsWith('size:') && SIZES.some(([s]) => s === id.slice(5))) { config.size = id.slice(5); saveConfig(); ui({ kind: 'size', size: config.size }); menu(); }
   else if (id.startsWith('look:')) setLook(id.slice(5));
+  else if (id.startsWith('appearance:')) {
+    // CLU overhaul: e.g. appearance:clu:neural. Kept in the settings, so it holds after a restart; memory, personality
+    // and the conversation are untouched (only how the character is drawn changes).
+    const [, who, v] = id.split(':');
+    if ((who === 'clu' && ['original', 'neural'].includes(v)) || (who === 'malvex' && ['neural', 'classic'].includes(v))) {
+      config.appearance = { ...appearanceNow(), [who]: v }; saveConfig(); ui({ kind: 'appearance', ...appearanceNow() }); logLine('appearance', { [who]: v }); panel();
+    }
+  }
   else if (id === 'replies:text') setReplies('text');
   else if (id === 'replies:voice') setReplies('voice');
   // CLU 2: the voice (Supertonic 3): pick, hear, language, speed, quality; install, repair, cancel; its folder.
@@ -4023,6 +4051,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     ui({ kind: 'volume', v: volumeNow() / 100 });
     notchUi();
     ui({ kind: 'size', size: sizeNow() });
+    ui({ kind: 'appearance', ...appearanceNow() });
     ui({ kind: 'look', look: persona() });
     if (config.avatarPin) ui({ kind: 'avatar_pin', ...config.avatarPin }); // pinned before a restart: back where they left it
     if (config.onboarded) ui({ kind: 'greet' });

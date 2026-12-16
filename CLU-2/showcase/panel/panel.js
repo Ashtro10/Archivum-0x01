@@ -1095,7 +1095,14 @@
     const tabs = [['look', 'Look'], ['size', 'Size']], t = pageTab('appearance', tabs);
     const head = el('div', { className: 'mhead' }, tabRow('Appearance', 'look-panel', tabs, t, (id) => { ui.tabs.appearance = id; }));
     return [head, tabPanel('look-panel', t, t === 'look'
-      ? group(null, 'Each look has its own name and voice.', null, lookTiles())
+      ? [group(null, 'Each look has its own name and voice.', null, lookTiles()),
+        state.appearance ? group('How they appear', 'Only how they are drawn: memory, personality and the conversation stay as they are.', null,
+          el('p', { className: 'sub', textContent: 'CLU' }),
+          picks('CLU appearance', [['original', 'Original'], ['neural', 'Neural']], state.appearance.clu, (v) => act(`appearance:clu:${v}`), 'appearance-clu',
+            { original: 'His particle face: the original design.', neural: 'A neural orb: a lattice shell, turning rings, plates and a living core.' }),
+          el('p', { className: 'sub', textContent: 'MALVEX' }),
+          picks('MALVEX appearance', [['neural', 'Neural'], ['classic', 'Classic']], state.appearance.malvex, (v) => act(`appearance:malvex:${v}`), 'appearance-malvex',
+            { neural: 'His own neural orb: red, spined and restless.', classic: 'The chrome machine.' })) : null]
       : group(null, 'How big I am on your screen.', null, picks('Size', state.sizes, state.size, (x) => act(`size:${x}`), 'size', SIZE_TIPS)))];
   }
   // The looks as live tiles: each one's character, playing, at the size picked below. Kept between renders (a state update mustn't restart

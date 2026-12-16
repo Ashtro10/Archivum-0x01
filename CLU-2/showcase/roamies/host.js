@@ -280,6 +280,7 @@
     // CLU 2 latency round 12: while a request is under way the model has the computer's cores; CLU's head draws at half
     // the frame rate then (clu-avatar.js).
     if (Roamie.cluHead) Roamie.cluHead.busy = e.type !== 'done' && e.type !== 'error';
+    for (const n of [Roamie.cluNeural, Roamie.malvexNeural]) if (n) n.busy = e.type !== 'done' && e.type !== 'error';
     if (e.type === 'start' || e.type === 'error') flushDeferred();
     // Notch mode: the words and the end of the turn go to the capsule, never held behind a drawing.
     if (capR() && (e.type === 'text' || e.type === 'done') && !deferred) { agentEvent(e); return; }
@@ -560,8 +561,11 @@
     if (m.kind === 'keep_replies') { Roamie.keepReplies = !!m.on; return; }
     if (m.kind === 'size') { for (const t of Roamie.tiles ?? []) t.creature.setForm?.(m.size); return; }
     // CLU 2: a face for CLU's head to make for a while (clu-avatar.js): the grin ('menace') or an expression of the chart.
-    if (m.kind === 'expression') { Roamie.cluHead?.express(m.name, m.secs ?? 5); return; }
+    if (m.kind === 'expression') { Roamie.cluHead?.express(m.name, m.secs ?? 5); Roamie.cluNeural?.express(m.name, m.secs ?? 5); Roamie.malvexNeural?.express(m.name, m.secs ?? 5); return; }
+    // CLU overhaul: which appearance CLU and MALVEX use (neural-orb.js); the current look is drawn again with it.
+    if (m.kind === 'appearance') { Roamie.setAppearance?.(m); if (Roamie.lastLook) for (const t of Roamie.tiles ?? []) t.creature.setLook?.(Roamie.lastLook); return; }
     if (m.kind === 'look') {
+      Roamie.lastLook = m.look;
       for (const t of Roamie.tiles ?? []) t.creature.setLook?.(m.look);
       field.setAttribute('aria-label', `Message for ${NAMES[m.look] ?? NAMES.clu}`);
       if (Roamie.notch) { Roamie.notch.name = NAMES[m.look] ?? NAMES.clu; Roamie.notch.look = m.look; }

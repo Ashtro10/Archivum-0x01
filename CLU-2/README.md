@@ -20,8 +20,10 @@ LM Studio), or GLM online, chosen automatically at each request.
 
 ## Get started (Windows)
 
-1. Download `CLU-2-Setup.exe` from the latest successful **CLU Windows installer** run on
-   [GitHub Actions](https://github.com/Ashtro10/Archivum-0x01/actions) (the `CLU-2-Setup` artifact), and run it.
+1. Download **[CLU-Setup.exe](https://github.com/Ashtro10/Archivum-0x01/releases/download/clu-dev/CLU-Setup.exe)**
+   (the latest development build that passed every Windows check; its release page lists the commit and SHA-256)
+   and run it. Stable versions, when there are any, are on the [Releases](https://github.com/Ashtro10/Archivum-0x01/releases)
+   page. The installer isn't code-signed, so Windows SmartScreen may ask you to confirm (More info, then Run anyway).
 2. Open the panel from the tray icon → Model. Connect a provider in Free Claude Code's Admin page
    (Model → Accounts → Free Claude Code → Admin), or a model on this computer (Ollama, LM Studio), or a GLM key.
 3. Local models: load them with a context of 32k tokens or more. CLU's requests don't fit in a smaller one.

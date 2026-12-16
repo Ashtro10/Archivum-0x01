@@ -1,4 +1,4 @@
-# CLU 2: builds the Windows installer (CLU-2-Setup.exe) on a Windows runner and tests it the way a user installs it:
+# CLU 2: builds the Windows installer (CLU-Setup.exe) on a Windows runner and tests it the way a user installs it:
 # silent install, every part in place, first launch (the sidecar and the Free Claude Code proxy start), a chat stream
 # and a tool call through the proxy against a local mock provider, settings kept across a restart, the proxy ending
 # with the app, the file tools (edit_file, find_files) working and refusing through the installed sidecar, and a
@@ -11,6 +11,15 @@ on:
       - 'CLU-2/**'
       - '.github/workflows/clu2-windows.yml'
   workflow_dispatch:
+    inputs:
+      stable:
+        description: 'Also publish this build as a stable release (only after it passes every check)'
+        type: boolean
+        default: false
+      version:
+        description: 'Stable version, e.g. 1.0.0 (used only with stable)'
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -126,20 +135,21 @@ jobs:
           $setup = Get-ChildItem "src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*-setup.exe" | Select-Object -First 1
           if (-not $setup) { throw 'No installer was built' }
           New-Item -ItemType Directory -Force out | Out-Null
-          Copy-Item $setup.FullName out/CLU-2-Setup.exe
-          $hash = (Get-FileHash out/CLU-2-Setup.exe -Algorithm SHA256).Hash.ToLower()
-          "$hash  CLU-2-Setup.exe" | Out-File -Encoding ascii out/CLU-2-Setup.exe.sha256
-          $size = [math]::Round((Get-Item out/CLU-2-Setup.exe).Length / 1MB, 1)
+          Copy-Item $setup.FullName out/CLU-Setup.exe
+          $hash = (Get-FileHash out/CLU-Setup.exe -Algorithm SHA256).Hash.ToLower()
+          "$hash  CLU-Setup.exe" | Out-File -Encoding ascii out/CLU-Setup.exe.sha256
+          $size = [math]::Round((Get-Item out/CLU-Setup.exe).Length / 1MB, 1)
           "Built from $($setup.Name): $size MB"
-          Write-Host "::notice title=CLU-2-Setup.exe SHA-256::$hash ($size MB)"
+          Write-Host "::notice title=CLU-Setup.exe SHA-256::$hash ($size MB)"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: CLU-2-Setup
+          name: CLU-Setup
           path: |
-            CLU-2/showcase/tauri/out/CLU-2-Setup.exe
-            CLU-2/showcase/tauri/out/CLU-2-Setup.exe.sha256
+            CLU-2/showcase/tauri/out/CLU-Setup.exe
+            CLU-2/showcase/tauri/out/CLU-Setup.exe.sha256
           if-no-files-found: error
+          retention-days: 90
 
       # Each check below prints a "RESULT <name>: PASS|FAIL" line and an annotation, so the test report can quote them.
       - name: Smoke test the installed app
@@ -158,7 +168,7 @@ jobs:
           function FccPythons { @(Get-CimInstance Win32_Process -Filter "Name = 'python.exe'" | Where-Object { $_.ExecutablePath -like '*\CLU\fcc\*' }) }
 
           # 1. Install, silently and per user, as Roamies' release smoke test does.
-          $p = Start-Process -FilePath (Resolve-Path out/CLU-2-Setup.exe) -ArgumentList '/S' -Wait -PassThru
+          $p = Start-Process -FilePath (Resolve-Path out/CLU-Setup.exe) -ArgumentList '/S' -Wait -PassThru
           $app = Get-ChildItem (Join-Path $env:LOCALAPPDATA 'CLU'), (Join-Path $env:ProgramFiles 'CLU') -Filter clu-2.exe -ErrorAction SilentlyContinue | Select-Object -First 1
           Result 'install' ((-not $p.ExitCode) -and $app) "exit $($p.ExitCode), app at $($app.FullName)"
           if (-not $app) { exit 1 }
@@ -328,3 +338,52 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         working-directory: CLU-2/showcase/tauri/src-tauri
         run: cargo test --locked
+
+  # CLU: durable downloads. Only after the build and every smoke check above passed: the installer goes to the GitHub
+  # Release "clu-dev" (experimental, replaced by each newer passing build, with its commit and SHA-256), and, when a
+  # build is started by hand with "stable", to its own versioned release. A failed build never replaces either.
+  publish:
+    needs: windows
+    if: ${{ success() }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: CLU-Setup
+          path: out
+      - name: Publish the development release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+          BRANCH: ${{ github.ref_name }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          cd out
+          size=$(du -m CLU-Setup.exe | cut -f1)
+          hash=$(cut -d' ' -f1 CLU-Setup.exe.sha256)
+          printf '%s\n' "Experimental development build of CLU (Windows 11, 64-bit)." "" \
+            "- Commit: \`${SHA:0:7}\` on \`$BRANCH\`" "- Built and smoke-tested: $RUN" "- Installer: CLU-Setup.exe, ${size} MB" "- SHA-256: \`$hash\`" "" \
+            "Not code-signed: Windows SmartScreen may ask you to confirm (More info, then Run anyway)." \
+            "Installs as CLU beside an older CLU 2 and shares its data folder. Known limitations: docs/overhaul/PROJECT-STATUS.md." > notes.md
+          gh release view clu-dev -R "$REPO" >/dev/null 2>&1 || gh release create clu-dev -R "$REPO" --target "$SHA" --prerelease --title "CLU development build" --notes "Created"
+          gh release edit clu-dev -R "$REPO" --prerelease --title "CLU development build (${SHA:0:7})" --notes-file notes.md --target "$SHA"
+          gh release upload clu-dev -R "$REPO" CLU-Setup.exe CLU-Setup.exe.sha256 --clobber
+          echo "::notice title=Development release::https://github.com/$REPO/releases/download/clu-dev/CLU-Setup.exe"
+      - name: Publish a stable release
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.stable && inputs.version != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "version must look like 1.2.3"; exit 1; }
+          cd out
+          gh release create "clu-v$VERSION" -R "$REPO" --target "$SHA" --title "CLU $VERSION" \
+            --notes "Stable build of CLU $VERSION (commit ${SHA:0:7}), regression-tested on a Windows runner. SHA-256: $(cut -d' ' -f1 CLU-Setup.exe.sha256)" \
+            CLU-Setup.exe CLU-Setup.exe.sha256

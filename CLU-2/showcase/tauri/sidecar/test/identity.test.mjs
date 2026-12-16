@@ -65,3 +65,18 @@ console.log('identity (overhaul) tests: passed');
   assert.match(page, /clu-avatar\.js"><\/script>\r?\n<script src="roamies\/neural-orb\.js">/, 'loaded with the original face, before the kit');
   console.log('  ok appearance: CLU original or neural, MALVEX neural or classic; saved; sent at start; drawn by neural-orb.js');
 }
+
+// ISHA's face from the owner's references (tools/isha-from-reference.py → roamies/isha-face-data.js): the portrait's
+// grid and the chart's 30 expressions; loaded before the renderer.
+{
+  const html = readFileSync(fileURLToPath(new URL('../../../desktop.html', import.meta.url)), 'utf8');
+  assert.match(html, /isha-face-data\.js"><\/script>\r?\n<script src="roamies\/isha-face\.js">/);
+  const data = readFileSync(fileURLToPath(new URL('../../../roamies/isha-face-data.js', import.meta.url)), 'utf8');
+  const d = JSON.parse(data.slice(data.indexOf('{'), data.lastIndexOf('}') + 1));
+  assert.equal(d.G, 160);
+  assert.equal(d.names.length, 30);
+  assert.deepEqual(d.names.slice(0, 6), ['neutral', 'smile', 'playful', 'serious', 'angry', 'sad']);
+  assert.equal(Object.keys(d.deltas).length, 29, 'every expression but neutral has its change');
+  assert.equal(Buffer.from(d.base, 'base64').length, 160 * 160);
+  console.log('  ok ISHA: the portrait\'s 160 x 160 grid and the chart\'s 30 expressions, loaded before the renderer');
+}

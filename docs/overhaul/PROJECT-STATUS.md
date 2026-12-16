@@ -18,7 +18,7 @@ The source of truth for what is done. Updated at the end of each batch. Branch `
 | 8 | Five agents | NOT STARTED | |
 | 9 | Speech separation | DONE (unit) | Citations, tool/agent notes, asides and URLs never spoken; cues and real words kept; tests in identity.test.mjs. Not heard on Windows |
 | 10–12 | Avatar profiles, CLU Neural, MALVEX neural, icon | DONE (rendered in Chromium) | neural-orb.js on the kit interface; Appearance setting; ~2–3 ms a frame, ~1,900 particles; new hexagonal emblem icon. Not seen on the Radeon 860M |
-| 13 | Third companion avatar | PARTIAL | ISHA's new original particle face (isha-face.js): her own shapes and lilac/rose colours, formation, blinks, expressions, speech; selectable with her old look. Not a Quorra likeness (see BLOCKERS.md). Rendered in Chromium; not seen on Windows |
+| 13 | ISHA's avatar | PARTIAL | Built from the owner's references (art/isha-reference.png, art/isha-expression-chart.png) by tools/isha-from-reference.py: the portrait as ~11,600 particles, the chart's 30 expressions as feature changes, blinks, speech, formation and leaving on the kit. Rendered in Chromium (~8–9 ms a frame); a few expressions show smudges where the chart's hair crosses the brows; not seen on Windows |
 | 9b | Remarks while working | DONE (real sidecar, stand-in model) | remarks.mjs: context lines for real events only, no model call; settings on Personality; slow research request → 1 remark, chat → 0, quick → 0, off → 0 |
 | 14 | Privacy and security | NOT STARTED | |
 | 15 | Hardware | NOT STARTED | |

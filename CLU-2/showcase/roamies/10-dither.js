@@ -52,7 +52,7 @@
       // Look (CLU 2: the characters map to art in core.js, R.artOf): 'classic' (the goo blob, and the arrow at cursor size), 'jarvis' (roamies/jarvis.js: a globe of
       // points with a lit heart, and a HUD reticle at cursor size) or a character from roamies/people.js
       // ('sarah', 'ultren'). Moves, sizes and everything else are shared.
-      const drawn = (l) => (l === 'jarvis' ? Roamie.jarvis : l === 'cluhead' ? Roamie.cluHead : l === 'cluneural' ? Roamie.cluNeural : l === 'malvexneural' ? Roamie.malvexNeural : Roamie.people?.[l]); // CLU overhaul: the neural appearances (neural-orb.js)
+      const drawn = (l) => (l === 'jarvis' ? Roamie.jarvis : l === 'cluhead' ? Roamie.cluHead : l === 'cluneural' ? Roamie.cluNeural : l === 'malvexneural' ? Roamie.malvexNeural : l === 'ishaface' ? Roamie.ishaFace : Roamie.people?.[l]); // CLU overhaul: the neural appearances (neural-orb.js)
       const pickLook = (l) => (drawn(l) ? l : 'classic');
       let look = pickLook(Roamie.artOf?.(typeof location !== 'undefined' ? new URLSearchParams(location.search).get('look') : null) ?? null);
       const jst = { spin: 0, dt: 0.016 };

@@ -1112,7 +1112,10 @@
             { original: 'His particle face: the original design.', neural: 'A neural orb: a lattice shell, turning rings, plates and a living core.' }),
           el('p', { className: 'sub', textContent: 'MALVEX' }),
           picks('MALVEX appearance', [['neural', 'Neural'], ['classic', 'Classic']], state.appearance.malvex, (v) => act(`appearance:malvex:${v}`), 'appearance-malvex',
-            { neural: 'His own neural orb: red, spined and restless.', classic: 'The chrome machine.' })) : null]
+            { neural: 'His own neural orb: red, spined and restless.', classic: 'The chrome machine.' }),
+          el('p', { className: 'sub', textContent: 'ISHA' }),
+          picks('ISHA appearance', [['face', 'Face'], ['classic', 'Classic']], state.appearance.isha ?? 'face', (v) => act(`appearance:isha:${v}`), 'appearance-isha',
+            { face: 'Her particle face: lilac and rose light, with expressions and speech.', classic: 'The earlier hologram.' })) : null]
       : group(null, 'How big I am on your screen.', null, picks('Size', state.sizes, state.size, (x) => act(`size:${x}`), 'size', SIZE_TIPS)))];
   }
   // The looks as live tiles: each one's character, playing, at the size picked below. Kept between renders (a state update mustn't restart
@@ -1250,6 +1253,16 @@
             el('p', { className: 'sub', textContent: 'At most a day' }), picks('At most a day', [1, 2, 3, 4].map((n) => [n, String(n)]), pr.maxPerDay, (v) => act(`proactive:max:${v}`), 'proactive-max'),
             el('p', { className: 'sub', textContent: 'Hours apart' }), picks('Hours apart', [2, 4, 8].map((n) => [n, String(n)]), pr.gapHours, (v) => act(`proactive:gap:${v}`), 'proactive-gap'),
             pr.history?.length ? el('p', { className: 'why wrap', textContent: `Last: “${pr.history[0].text}” (${stamp(pr.history[0].ts)})` }) : null) : null);
+      })(),
+      (() => { const r = p.remarks; if (!r) return null;
+        return group('While I work', 'Short remarks during longer jobs ("Let me check a few sources."), only when something really starts. Simple questions get a straight answer.', null,
+          toggle('Remarks while working', 'Off: the short "One sec." I used to say instead.', r.on, () => setp('remarks', { on: !r.on }), 'remarks-on'),
+          r.on ? toggle('Say them out loud', 'Off: shown in the console only; my answers are still spoken.', r.spoken, () => setp('remarks', { spoken: !r.spoken }), 'remarks-spoken') : null,
+          r.on ? el('div', { className: 'reveal' }, el('p', { className: 'sub', textContent: 'How often' }),
+            picks('How often', [['minimal', 'Minimal'], ['balanced', 'Balanced'], ['expressive', 'Expressive']], r.frequency, (v) => setp('remarks', { frequency: v }), 'remarks-frequency',
+              { minimal: 'Only on a long wait.', balanced: 'At the start of a longer job and when a search or the work begins.', expressive: 'A little more, still never on simple questions.' }),
+            el('p', { className: 'sub', textContent: 'Humour' }),
+            picks('Humour in remarks', [['off', 'Off'], ['subtle', 'Subtle'], ['normal', 'Normal']], r.humour, (v) => setp('remarks', { humour: v }), 'remarks-humour')) : null);
       })(),
       group('Ending a live conversation', 'Besides “bye” and the like, saying one of these ends it.', null,
         el('label', { className: 'memf' }, el('span', {}, 'End phrases'),
@@ -1878,7 +1891,7 @@
         backups: [{ name: 'clu-20261209-020000-auto', label: 'auto', createdAt: at - 5e6, files: 31, bytes: 482000, memories: 42 }, { name: 'clu-20261208-191500-manual', label: 'manual', createdAt: at - 3e7, files: 30, bytes: 470000, memories: 41 }] },
       hands: { installed: false, installing: false, version: '0.10.14', bytes: 17589787, progress: '', licence: 'Apache-2.0 (Google MediaPipe)', running: false },
       personality: { character: 'clu', address: '', custom: '', limits: { address: 40, custom: 2000, pronunciations: 50, pronunciation: 120 }, pronunciations: ['Ashutosh=Aa-shu-tosh'], metallic: 0,
-        quiet: { on: true, start: '22:30', end: '07:00', muteSpeech: false, now: false }, endPhrases: ['end of the line'],
+        quiet: { on: true, start: '22:30', end: '07:00', muteSpeech: false, now: false }, endPhrases: ['end of the line'], remarks: { on: true, spoken: true, frequency: 'balanced', humour: 'subtle' },
         settings: [['responseLength', 'Response length', 'balanced', [['brief', 'Brief'], ['balanced', 'Balanced'], ['detailed', 'Detailed']]], ['formality', 'Formality', 'neutral', [['casual', 'Casual'], ['neutral', 'Neutral'], ['formal', 'Formal']]],
           ['humor', 'Humour', 'dry', [['none', 'None'], ['dry', 'Dry, occasional'], ['frequent', 'Frequent']]], ['sarcasm', 'Sarcasm', 'light', [['off', 'Off'], ['light', 'Light'], ['sharp', 'Sharp']]],
           ['directness', 'Directness', 'direct', [['diplomatic', 'Diplomatic'], ['direct', 'Direct'], ['blunt', 'Blunt']]], ['explanation', 'Explanations', 'balanced', [['minimal', 'Conclusions only'], ['balanced', 'Brief reasoning'], ['thorough', 'Step-by-step reasoning']]],
@@ -1994,7 +2007,7 @@
       if (id.startsWith('arch:deldoc:')) { s.archive.documents.list = s.archive.documents.list.filter((d) => d.id !== id.slice(12)); setTimeout(() => window.__panel({ kind: 'state', state: s }), 60); }
       // CLU: the diary, as the sidecar answers it.
       if (args.msg?.type === 'panel_persona') { const { key, value } = args.msg, P = s.personality; const st = P.settings.find((x) => x.key === key);
-        if (st) st.value = value; else if (key === 'address' || key === 'custom') P[key] = String(value).trim(); else if (key === 'metallic') P.metallic = value; else if (key === 'pronunciations') P.pronunciations = String(value).split('\n').map((x) => x.trim()).filter((x) => /^[^=]+=.+$/.test(x)); else if (key === 'quiet') Object.assign(P.quiet, value); else if (key === 'endPhrases') P.endPhrases = String(value).split('\n').map((x) => x.trim()).filter(Boolean);
+        if (st) st.value = value; else if (key === 'address' || key === 'custom') P[key] = String(value).trim(); else if (key === 'metallic') P.metallic = value; else if (key === 'pronunciations') P.pronunciations = String(value).split('\n').map((x) => x.trim()).filter((x) => /^[^=]+=.+$/.test(x)); else if (key === 'quiet') Object.assign(P.quiet, value); else if (key === 'remarks') Object.assign(P.remarks, value); else if (key === 'endPhrases') P.endPhrases = String(value).split('\n').map((x) => x.trim()).filter(Boolean);
         P.sent = (P.sent ?? 0) + 1; setTimeout(() => window.__panel({ kind: 'state', state: s }), 40); }
       if (args.msg?.type === 'panel_diary') { const e = args.msg.entry, D = s.diary; const o = e.id && D.all.find((x) => x.id === e.id); const row = { date: e.date, title: e.title || e.body.split(/\s+/).slice(0, 8).join(' '), body: e.body };
         if (o) Object.assign(o, row); else D.all.push({ ...row, id: `d${Date.now()}`, source: 'manual', memoryId: null, kept: false, createdAt: Date.now() });

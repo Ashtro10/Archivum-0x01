@@ -145,6 +145,20 @@ export function createSpeaker({ engine, settings, ready, muted = () => false, em
         }).catch(() => {});
         return true;
       },
+      /** CLU overhaul: a remark (remarks.mjs) instead of a fixed beat. Said only while nothing of the answer has been,
+       *  made in the background (cached like the beats), dropped if the answer starts first. Never blocks anything. */
+      remark(phrase) {
+        if (done || queued || heard || !phrase) return false;
+        const have = beats.get(keyOf(s))?.get(phrase);
+        if (have) { play(have.pcm, have.rate, PAUSES.other); return true; }
+        make(phrase, `${id}-beat`, s).then((r) => {
+          if (!r) return;
+          if (!beats.has(keyOf(s))) beats.set(keyOf(s), new Map());
+          beats.get(keyOf(s)).set(phrase, r);
+          if (!queued && !heard) play(r.pcm, r.rate, PAUSES.other);
+        }).catch(() => {});
+        return true;
+      },
       end() { if (done || ended) return; ended = true; chain = chain.then(() => finish(true)); },
       abort() { if (done) return; done = true; engine.cancel(id); engine.cancel(`${id}-beat`); if (current === me) current = null; },
     };

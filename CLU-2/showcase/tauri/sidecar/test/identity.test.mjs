@@ -54,7 +54,7 @@ console.log('identity (overhaul) tests: passed');
 // values saved; sent to the overlay at start and on change; the overlay maps it to the renderers (neural-orb.js).
 {
   const sideSrc = readFileSync(fileURLToPath(new URL('../sidekick.mjs', import.meta.url)), 'utf8');
-  assert.match(sideSrc, /appearance: \{ clu: 'original', malvex: 'neural' \},/, 'CLU original and MALVEX neural by default');
+  assert.match(sideSrc, /appearance: \{ clu: 'original', malvex: 'neural', isha: 'face' \},/, 'CLU original and MALVEX neural by default');
   assert.match(sideSrc, /\(who === 'clu' && \['original', 'neural'\]\.includes\(v\)\) \|\| \(who === 'malvex' && \['neural', 'classic'\]\.includes\(v\)\)/);
   assert.match(sideSrc, /ui\(\{ kind: 'appearance', \.\.\.appearanceNow\(\) \}\);\n    ui\(\{ kind: 'look', look: persona\(\) \}\);/, 'sent before the look at start');
   const orb = readFileSync(fileURLToPath(new URL('../../../roamies/neural-orb.js', import.meta.url)), 'utf8');

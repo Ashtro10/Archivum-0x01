@@ -71,6 +71,7 @@ import { agendaOf, createHandsServer } from './hands.mjs';
 import { applyPendingRestore, createBackups } from './backup.mjs';
 import { checkHealth, healthLine } from './health.mjs';
 import { identityAnswer, identityAsked } from './identity.mjs';
+import { createRemarks, settingsOf as remarksOf } from './remarks.mjs';
 import { createProactive, settingsOf as proactiveOf } from './proactive.mjs';
 import { FORMATION, createSuggestions, formationOf } from './suggestions.mjs';
 import { usedLately } from './tooldefer.mjs';
@@ -166,7 +167,9 @@ const DEFAULTS = {
   // CLU: speaking first (proactive.mjs) and how the memory pass saves (suggestions.mjs: auto, suggest, off).
   proactive: {}, formation: 'auto',
   // CLU overhaul: CLU's appearance ('original': his particle face; 'neural': the neural orb) and MALVEX's ('neural' or 'classic').
-  appearance: { clu: 'original', malvex: 'neural' },
+  appearance: { clu: 'original', malvex: 'neural', isha: 'face' },
+  // CLU overhaul: brief remarks while working (remarks.mjs): on, spoken, frequency (minimal | balanced | expressive), humour.
+  remarks: {},
   persona: {}, pronunciations: [], metallic: 0, quiet: { ...QUIET_DEFAULT }, endPhrases: [...END_PHRASES],
   hermes: false, hermesBin: '', // CLU 2: background agents run on Hermes Agent when on and installed (hermes.mjs)
   keepModelMinutes: 30, // CLU 2: how long Ollama keeps the chat model loaded after it was last used (0: Ollama's own 5 minutes)
@@ -374,7 +377,7 @@ function personaState() {
   const p = styleOf(config.persona);
   return { settings: Object.entries(PERSONA).map(([key, d]) => ({ key, label: d.label, value: p[key], def: d.def, choices: d.choices })),
     address: p.address, custom: p.custom, limits: PERSONA_LIMITS, pronunciations: cleanPronunciations(config.pronunciations), metallic: metallicNow(),
-    quiet: { ...quietOf(config.quiet), now: inQuiet(config.quiet) }, endPhrases: endPhrases(), character: persona() };
+    quiet: { ...quietOf(config.quiet), now: inQuiet(config.quiet) }, endPhrases: endPhrases(), remarks: remarksOf(config.remarks), character: persona() };
 }
 /** For about_roamies: what CLU can do right now, from the tools it has and how they have gone (no content). */
 function capabilityReport() {
@@ -476,7 +479,9 @@ const ttsReady = () => ttsModel.state === 'ready' && !ttsModel.installing;
 const voiceEngine = createVoiceEngine({ dir: ttsDir, log: (kind, data) => logLine(kind, data) });
 const ttsSettings = () => ({ voice: config.ttsVoice, lang: config.ttsLang, speed: config.ttsSpeed, steps: config.ttsSteps, pronunciations: cleanPronunciations(config.pronunciations), metallic: metallicNow() });
 const endPhrases = () => { const p = cleanEndPhrases(config.endPhrases); return p.length ? p : [...END_PHRASES]; };
-const appearanceNow = () => ({ clu: config.appearance?.clu === 'neural' ? 'neural' : 'original', malvex: config.appearance?.malvex === 'classic' ? 'classic' : 'neural' });
+const appearanceNow = () => ({ clu: config.appearance?.clu === 'neural' ? 'neural' : 'original', malvex: config.appearance?.malvex === 'classic' ? 'classic' : 'neural', isha: config.appearance?.isha === 'classic' ? 'classic' : 'face' });
+const remarkLines = []; // lately said, shared between requests so a line isn't repeated
+const remarker = createRemarks({ settings: () => config.remarks, recent: remarkLines });
 const metallicNow = () => Math.min(1, Math.max(0, Math.round((Number(config.metallic) || 0) * 100) / 100));
 // CLU: quiet hours with "mute speech" on: replies are text only inside the window (the original's quiet.muteSpeech).
 const quietMuted = () => { const q = quietOf(config.quiet); return q.muteSpeech && inQuiet(q); };
@@ -2310,6 +2315,20 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
   const voice = VOICE_ON() ? speech.start() : (speech.stop(), null);
   turnVoice = voice;
   if (voice && intro) guideVoices.add(voice.id);
+  // CLU overhaul: remarks while it works (remarks.mjs). Only for real events, never once the answer has begun, never a
+  // model call; spoken in the background (the speaker drops one the answer overtakes). Off: the old short beats.
+  const rmk = remarker.begin(intro || news ? '' : turnWords ?? '', { quick: !!intro || !!news || companionOn() });
+  let answerShown = false;
+  const remarkNow = (line) => {
+    if (!line || answerShown) return false;
+    consoleSink?.emit({ kind: 'remark', text: line });
+    logLine('remark', { kind: rmk.kind, spoken: !!(rmk.spoken && voice) });
+    return rmk.spoken ? !!voice?.remark(line) : true;
+  };
+  const remarksOn = () => remarksOf(config.remarks).on && !intro && !companionOn();
+  const beatOr = (line) => (remarksOn() ? remarkNow(line) : voice?.beat());
+  const remarkOpen = setTimeout(() => { if (busy && turnVoice === voice && remarksOn()) remarkNow(rmk.opening()); }, 1500);
+  const remarkWait = setTimeout(() => { if (busy && turnVoice === voice && remarksOn()) remarkNow(rmk.waiting()); }, rmk.waitMs);
   // CLU 2 latency: the first chunk ends at its first comma, semicolon, colon or dash (30+ characters in): the voice
   // starts after the first clause instead of the whole first sentence (on a CPU the model writes ~30 characters a
   // second). Never mid-phrase; the rest goes sentence by sentence, as before.
@@ -2326,6 +2345,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     let beatText = voice ? '' : null, trimNext = false;
     const showText = (text) => {
       if (trimNext) { text = text.replace(/^\s+/, ''); if (!text) return; trimNext = false; }
+      answerShown = true;
       ui({ kind: 'agent', e: { type: 'text', text } });
     };
     const releaseBeat = (drop) => {
@@ -2486,14 +2506,15 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
       else if (e.type === 'toolcall_delta') {
         spoken?.flush();
         // Still writing a tool call after a second with nothing said (a drawing on a slow model): a short beat.
-        writing ??= setTimeout(() => { if (busy && turnVoice === voice) voice?.beat(); }, 1000); // not after the request ended
+        writing ??= setTimeout(() => { if (busy && turnVoice === voice) beatOr(rmk.opening()); }, 1000); // not after the request ended
       }
       else if (e.type === 'tool_call_start') {
         if (e.name !== 'send_agent') release();
         doneWriting();
         spoken?.flush(); // a beat before a tool is said now, not after the tool
         releaseBeat(true);
-        if (SLOW_TOOLS.has(e.name)) voice?.beat(); // nothing said yet: "One sec." so it's never silent
+        if (remarksOn()) remarkNow(rmk.tool(e.name)); // a remark for the kind of work that just started (remarks.mjs)
+        else if (SLOW_TOOLS.has(e.name)) voice?.beat(); // nothing said yet: "One sec." so it's never silent
         use.tools++;
         noteTool(e.name);
         logLine('tool', { turn, id: e.toolCallId, name: e.name, args: redactArgs(e.name, e.args ?? {}) });
@@ -2514,7 +2535,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
         if (process.env.ROAMIES_USAGE) console.error(`[tool_end] ${e.isError ? 'ERROR' : 'ok'} ${Date.now() - (toolT.get(e.toolCallId) ?? Date.now())}ms ${String(typeof e.result === 'string' ? e.result : JSON.stringify(e.result ?? '')).replace(/\s+/g, ' ').slice(0, 160)}`);
         ui({ kind: 'agent', e: { type: 'tool_end', id: e.toolCallId, isError: e.isError } });
       }
-      else if (e.type === 'server_tool_call' && (spoken?.flush(), releaseBeat(true), voice?.beat(), true)) { ui({ kind: 'agent', e: { type: 'tool', id: e.id, anim: anim('web_search', {}) } }); activity.start(e.id, 'web_search', {}); panel(); }
+      else if (e.type === 'server_tool_call' && (spoken?.flush(), releaseBeat(true), beatOr(rmk.tool('web_search')), true)) { ui({ kind: 'agent', e: { type: 'tool', id: e.id, anim: anim('web_search', {}) } }); activity.start(e.id, 'web_search', {}); panel(); }
       else if (e.type === 'server_tool_result') { ui({ kind: 'agent', e: { type: 'tool_end', id: e.toolUseId ?? e.id, isError: false } }); activity.end(e.toolUseId ?? e.id, false); panel(); }
       else if (e.type === 'error') throw e.error;
     }
@@ -2627,7 +2648,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
   } finally {
     watch?.stop();
     clearTimeout(deadline); onModelActivity = null; onToolStop = null;
-    busy = false; turnVoice = null; turnImage = null; waitNote = null; clearTimeout(waitTimer);
+    busy = false; turnVoice = null; turnImage = null; waitNote = null; clearTimeout(waitTimer); clearTimeout(remarkOpen); clearTimeout(remarkWait);
     if (controller.signal.aborted) holdWake(false); // stopped: let go of the wake hold now, not when the reply would have ended
     stir(); saidCap = setTimeout(() => { saidPending = false; holdWake(false); stir(); }, 90_000);
     // A tool cut off by Stop never reports back: end its tag too, or the Sidekick kept showing it ("looking at
@@ -3602,7 +3623,7 @@ async function onMenu(id, via) {
     // CLU overhaul: e.g. appearance:clu:neural. Kept in the settings, so it holds after a restart; memory, personality
     // and the conversation are untouched (only how the character is drawn changes).
     const [, who, v] = id.split(':');
-    if ((who === 'clu' && ['original', 'neural'].includes(v)) || (who === 'malvex' && ['neural', 'classic'].includes(v))) {
+    if ((who === 'clu' && ['original', 'neural'].includes(v)) || (who === 'malvex' && ['neural', 'classic'].includes(v)) || (who === 'isha' && ['face', 'classic'].includes(v))) {
       config.appearance = { ...appearanceNow(), [who]: v }; saveConfig(); ui({ kind: 'appearance', ...appearanceNow() }); logLine('appearance', { [who]: v }); panel();
     }
   }
@@ -4027,6 +4048,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     else if (k === 'address' || k === 'custom') config.persona = { ...config.persona, [k]: styleOf({ [k]: m.value })[k] };
     else if (k === 'pronunciations') config.pronunciations = cleanPronunciations(String(m.value ?? '').split('\n'));
     else if (k === 'endPhrases') { const p = cleanEndPhrases(String(m.value ?? '').split('\n')); config.endPhrases = p.length ? p : [...END_PHRASES]; }
+    else if (k === 'remarks') config.remarks = remarksOf({ ...remarksOf(config.remarks), ...(m.value && typeof m.value === 'object' ? m.value : {}) });
     else if (k === 'metallic') config.metallic = Math.min(1, Math.max(0, Number(m.value) || 0));
     else if (k === 'quiet') config.quiet = quietOf({ ...config.quiet, ...(m.value && typeof m.value === 'object' ? m.value : {}) });
     else return;

@@ -78,7 +78,8 @@
       }
       else if (e.type === "done") { setStage("output"); busy = false; streaming = null; setStatus("Ready"); activity("Answered"); setTimeout(() => { if (!busy) setStage(null); }, 1500); refresh(); }
       else if (e.type === "error") { busy = false; streaming = null; setStage(null); line("err", e.message || "Something went wrong."); setStatus("Problem", "bad"); refresh(); }
-    } else if (m.kind === "say") {
+    } else if (m.kind === "remark") { line("sys", m.text); activity(m.text); }
+    else if (m.kind === "say") {
       line("sys", m.text);
       // CLU answered without starting a request (no model chosen, a diary phrase…): the request is over.
       if (busy && stage === "input") { busy = false; setStage(null); setStatus("Ready"); }

@@ -62,6 +62,6 @@ console.log('identity (overhaul) tests: passed');
   const kit = readFileSync(fileURLToPath(new URL('../../../roamies/10-dither.js', import.meta.url)), 'utf8');
   assert.match(kit, /l === 'cluneural' \? Roamie\.cluNeural : l === 'malvexneural' \? Roamie\.malvexNeural/);
   const page = readFileSync(fileURLToPath(new URL('../../../desktop.html', import.meta.url)), 'utf8');
-  assert.match(page, /clu-avatar\.js"><\/script>\n<script src="roamies\/neural-orb\.js">/, 'loaded with the original face, before the kit');
+  assert.match(page, /clu-avatar\.js"><\/script>\r?\n<script src="roamies\/neural-orb\.js">/, 'loaded with the original face, before the kit');
   console.log('  ok appearance: CLU original or neural, MALVEX neural or classic; saved; sent at start; drawn by neural-orb.js');
 }

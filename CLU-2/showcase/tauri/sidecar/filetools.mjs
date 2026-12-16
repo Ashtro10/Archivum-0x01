@@ -203,8 +203,10 @@ export function alive(pid) {
 
 /** A lock on one file across CLU 2's processes (background agents are separate processes): an exclusive lock file
  *  in the backup folder, holding its process id. A lock whose process has ended (killed mid-edit) is taken over at
- *  once; one with an unreadable owner after 30 s. */
-export async function withFileLock(lockDir, file, fn, { waitMs = 10_000, staleMs = 30_000 } = {}) {
+ *  once. CLU overhaul: the holder also touches the lock every 0.75 s while it works, and a lock not touched for
+ *  staleMs (3 s) is taken over whoever owns that process id now: Windows hands a dead process's id to a new process
+ *  quickly, so "is that pid alive?" alone could keep a killed agent's lock for half a minute. */
+export async function withFileLock(lockDir, file, fn, { waitMs = 10_000, staleMs = 3_000, beatMs = 750 } = {}) {
   await fs.mkdir(lockDir, { recursive: true });
   const lock = path.join(lockDir, `${sha(file).slice(0, 24)}.lock`), until = Date.now() + waitMs;
   for (;;) {
@@ -217,7 +219,9 @@ export async function withFileLock(lockDir, file, fn, { waitMs = 10_000, staleMs
       await sleep(25 + Math.random() * 50);
     }
   }
-  try { return await fn(); } finally { await fs.rm(lock, { force: true }); }
+  const beat = setInterval(() => { const t = new Date(); fs.utimes(lock, t, t).catch(() => {}); }, beatMs);
+  beat.unref?.();
+  try { return await fn(); } finally { clearInterval(beat); await fs.rm(lock, { force: true }); }
 }
 
 /** Renames the edited copy over the file. On Windows a rename fails (EPERM, EACCES, EBUSY) while another process has the

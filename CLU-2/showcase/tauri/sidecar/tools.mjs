@@ -213,12 +213,12 @@ function controlList(controls, texts = []) {
 }
 // A safety verdict: blocked throws with the reason, otherwise returns the checked absolute path.
 const allowed = (v) => { if (v.level === BLOCK) throw new Error(`Blocked for safety: ${v.reason}`); return v.path; };
-// Shrinks an image to at most 1568 px on its long side (Claude's own cap), never enlarging small ones. Returns [w, h].
-export async function fitImage(file) {
+// Shrinks an image to at most `max` px on its long side (1568: Claude's own cap), never enlarging small ones. → [w, h].
+export async function fitImage(file, max = 1568) {
   const size = async () => parseSipsSize((await run('sips', ['-g', 'pixelWidth', '-g', 'pixelHeight', file])).stdout);
   const s = await size();
-  if (!s || Math.max(...s) <= 1568) return s;
-  await run('sips', ['-Z', '1568', file]);
+  if (!s || Math.max(...s) <= max) return s;
+  await run('sips', ['-Z', String(max), file]);
   return size();
 }
 export const imageBlock = async (file, mediaType) => {
@@ -311,7 +311,7 @@ export function searchCap(tool, turnNow, max = SEARCHES_PER_REQUEST) {
   } };
 }
 
-export function createTools({ allowActions, ui, ask, openUrl, onCommitments, focus = null, firedReminders = () => [], showList, fmtWhen, commitmentsText, userName, onPlan = () => {}, speak = () => false, onHandoff = () => {}, watchClicks = () => {}, onInkGone = () => {}, askShell = async () => ({ ok: false, error: 'Roamies isn\'t running.' }), workdir = HOME, own = null, sideSearch = async () => null, pointScale = () => 'pixels', skipAllow = () => false, jobs = null, skills = null, saveAvatarPin = () => {}, editBackupDir = null, onToolStop = () => {} }) {
+export function createTools({ allowActions, ui, ask, openUrl, onCommitments, focus = null, firedReminders = () => [], showList, fmtWhen, commitmentsText, userName, onPlan = () => {}, speak = () => false, onHandoff = () => {}, watchClicks = () => {}, onInkGone = () => {}, askShell = async () => ({ ok: false, error: 'Roamies isn\'t running.' }), workdir = HOME, own = null, sideSearch = async () => null, pointScale = () => 'pixels', shotMax = () => 1568, skipAllow = () => false, jobs = null, skills = null, saveAvatarPin = () => {}, editBackupDir = null, onToolStop = () => {} }) {
   const webFetch = createWebFetchTool(undefined, { guardUrl: guardFetch });
   // Relative paths (and run_command) start in workdir: ~/Roamies for the chat, its own folder for an agent.
   const at = (p) => { const s = String(p ?? ''); return /^~(?=$|\/|\\)/.test(s) || path.isAbsolute(s) || /^[a-z]:[\\/]/i.test(s) ? s : path.join(workdir, s); };
@@ -415,8 +415,10 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, foc
     // Shot straight away, with nothing played on screen (the Roamie only shows a "looking" tag).
     // 1568 px is Claude's own cap; a bigger image gets shrunk again and its coordinates drift. The helper shrinks it
     // itself and says the final size; an older helper doesn't, so sips does it here.
-    const res = await hands('capture', file, spec, '1568');
-    const size = Array.isArray(res.pixels) && res.pixels.length === 2 ? res.pixels : await fitImage(file);
+    // CLU performance overhaul: smaller for a vision model on this computer (shotMax): its image encoder is the slow part.
+    const max = shotMax();
+    const res = await hands('capture', file, spec, String(max));
+    const size = Array.isArray(res.pixels) && res.pixels.length === 2 ? res.pixels : await fitImage(file, max);
     const bounds = res.window?.bounds ?? res.bounds;
     // area: what the picture covers when it's more than the window (its child windows too); bounds still tell
     // whether the window moved.
@@ -448,7 +450,7 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, foc
         '$b=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds',
         '$i=New-Object System.Drawing.Bitmap $b.Width,$b.Height',
         '[System.Drawing.Graphics]::FromImage($i).CopyFromScreen($b.Location,[System.Drawing.Point]::Empty,$b.Size)',
-        '$s=[Math]::Min(1.0,1568.0/[Math]::Max($b.Width,$b.Height))',
+        `$s=[Math]::Min(1.0,${Number(shotMax()) || 1568}.0/[Math]::Max($b.Width,$b.Height))`,
         '$o=New-Object System.Drawing.Bitmap ([int]($b.Width*$s)),([int]($b.Height*$s))',
         "$g=[System.Drawing.Graphics]::FromImage($o);$g.InterpolationMode='HighQualityBicubic';$g.DrawImage($i,0,0,$o.Width,$o.Height)",
         '$o.Save($env:ROAMIES_SHOT,[System.Drawing.Imaging.ImageFormat]::Jpeg)',

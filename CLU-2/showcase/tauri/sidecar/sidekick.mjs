@@ -72,6 +72,7 @@ import { applyPendingRestore, createBackups } from './backup.mjs';
 import { checkHealth, healthLine } from './health.mjs';
 import { identityAnswer, identityAsked } from './identity.mjs';
 import { PREFLIGHT, WRITING_GAP_MS, createReadRates, phasedWatch, readLimit } from './budget.mjs';
+import { createImageGen, find as findImageGen } from './imagegen.mjs';
 import { createRemarks, settingsOf as remarksOf } from './remarks.mjs';
 import { createProactive, settingsOf as proactiveOf } from './proactive.mjs';
 import { FORMATION, createSuggestions, formationOf } from './suggestions.mjs';
@@ -907,6 +908,10 @@ const { tools, hands, whereNow, frontNow: frontData, frontBounds, ink, nextTurn,
   askShell: (msg) => shellCall(msg),
   workdir: WORKDIR,
   pointScale: () => pointScale(config.model ?? ''),
+  // CLU performance overhaul (e2e/visbench.py): a 3B vision model on this computer's processor took ~120 s a screenshot at
+  // 1568 px and ~45 s at 1024, and pointed as well at 1024 (it could no longer read the 1568 px one at all). Online
+  // models keep Claude's 1568 px cap.
+  shotMax: () => (onThisComputer() ? 1024 : 1568),
   jobs: { changed: () => { scheduleJobs(); panel(); }, run: (id) => runJob(getJob(id), { now: true }) },
   skills: { changed: () => panel(), used: (s) => { skillsUsed.add(s.slug); } },
   saveAvatarPin: (pin) => { if (pin) config.avatarPin = pin; else delete config.avatarPin; saveConfig(); },
@@ -945,6 +950,38 @@ tools.push({
     await new Promise((resolve, reject) => { const c = execFile(how[0], how[1], { windowsHide: true }, () => {}); c.on('error', reject); c.on('spawn', resolve); });
     logLine('settings_opened', { panel: name });
     return `Opened the ${PANELS[name].label} settings for them. Tell them to make the change there; you can't switch it yourself.`;
+  },
+});
+// CLU performance overhaul (stage 5): a picture made on this computer (imagegen.mjs), offered only when the program and a
+// model are set up. It runs in the background, so the conversation goes on: the tool returns at once, and CLU says when
+// the picture is ready and opens it. Diagrams, charts, molecules and maps stay with draw.
+const imageWhere = () => findImageGen({ dataDir: STORE_DIR, settings: config.imageGen ?? {} });
+const imageGen = createImageGen({ where: imageWhere, outDir: path.join(os.homedir(), 'Pictures', 'CLU'), log: (k, d) => logLine(k, d) });
+let imageJob = null; // { ctl, prompt, step, of }
+tools.push({
+  name: 'make_image',
+  description: 'Make a picture (a painting, a photo-like scene, an illustration) with the image model on this computer. It takes a few minutes and runs in the background: say it has started; you will tell them when it is ready. Not for diagrams, charts, graphs, molecules or maps (use draw for those). cancel: true stops the one being made.',
+  parameters: z.object({
+    prompt: z.string().min(1).max(600).optional().describe('What the picture shows, its style and lighting, in a short English description'),
+    avoid: z.string().max(300).optional().describe('What it should not show'),
+    size: z.enum(['square', 'wide', 'tall']).optional(),
+    cancel: z.boolean().optional(),
+  }),
+  execute: async ({ prompt, avoid, size = 'square', cancel }) => {
+    if (cancel) {
+      if (!imageJob) return 'No picture is being made.';
+      imageJob.ctl.abort(); return 'Stopped the picture.';
+    }
+    if (!prompt) throw new Error('Give prompt: what the picture shows.');
+    if (imageJob || imageGen.busy) return `A picture is already being made (${imageJob?.step ?? 0} of ${imageJob?.of ?? '?'} steps); one at a time. Say so, or cancel it first.`;
+    const [width, height] = size === 'wide' ? [768, 512] : size === 'tall' ? [512, 768] : [512, 512];
+    const job = imageJob = { ctl: new AbortController(), prompt, step: 0, of: 20 };
+    imageGen.make({ prompt, negative: avoid, width, height, steps: 20 }, { signal: job.ctl.signal, onProgress: (p) => { job.step = p.step; job.of = p.of; } })
+      .then((r) => { say(`Your picture is ready: ${path.basename(r.file)}, in Pictures/CLU.`, 'happy'); openUrl(r.file); })
+      .catch((e) => { if (!e.cancelled) say(`I couldn't make the picture: ${e.message}`, 'concerned'); })
+      .finally(() => { if (imageJob === job) imageJob = null; });
+    logLine('image_started', { size });
+    return 'Started making the picture on this computer: it takes a few minutes, and the conversation can go on meanwhile. Tell them it has started; when it is ready it opens by itself.';
   },
 });
 // CLU: the user's imported documents (documents.mjs), searched only when the request is about them (offered only once
@@ -1063,7 +1100,7 @@ for (const t of tools) {
 // a few large tools used only when asked for (draw, connections, scheduling, pinning, skills) in full only when the
 // request is about them; a short version that loads the full one otherwise).
 const toolSet = createToolSet(tools, {
-  hidden: (name, words = '', msgs = []) => (name === 'search_documents' && documents.list().length === 0) || !toolRecord.isOn(name)
+  hidden: (name, words = '', msgs = []) => (name === 'search_documents' && documents.list().length === 0) || (name === 'make_image' && !imageWhere()) || !toolRecord.isOn(name)
     || (DEVICE_TOOLS.has(name) && !DEVICE_WORDS.test(words) && !DEVICE_TOOL_LIST.some((d) => usedLately(msgs, d))),
   guard: (fn) => function guarded(...args) { if (companionOn()) { logLine('companion_tool_refused', { tool: 'deferred', persona: persona() }); throw new Error(COMPANION_REFUSAL); } return fn.apply(this, args); },
   log: (k, d) => logLine(k, d),

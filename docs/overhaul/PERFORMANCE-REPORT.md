@@ -1,6 +1,7 @@
-# CLU performance overhaul: report (first round)
+# CLU performance overhaul: report
 
-Not committed or pushed: the brief asks for review first. Everything below was measured in this cloud container unless
+Round 1 was committed as `a25b8ad` (installer built and published, §10). Round 2 (vision, quantisations, image
+generation) follows your go-ahead to continue without waiting; the models it downloaded are listed in §11. Everything below was measured in this cloud container unless
 it says otherwise. It is not your laptop: 4 virtual cores (Intel Xeon, 2.1 GHz), 15 GB, no GPU, Linux.
 
 Statuses: **PASS** (verified here), **PARTIAL**, **NOT TESTED** (not exercised), **BLOCKED** (needs something this
@@ -22,7 +23,7 @@ round. The original code is kept untouched in a separate checkout for comparison
 | 4 | Retries counted twice through Free Claude Code: FCC tries a failing provider twice, then the agent retried the whole request up to twice more | Up to 6 provider calls | Provider queue / retry loop | **Fixed**: through FCC the agent retries once (at most 4 calls); one budget |
 | 5 | "What time is it?" and "what's the date?" went to the model | A full model call (seconds to minutes on a CPU model) | Prompt construction / model call | **Fixed**: answered from the clock in 4–14 ms; only the plain question |
 | 6 | Prompt prefix reuse | Measured, not a bottleneck: each chat request repeats the one before it from the start, and only the new message is new (93–94%); tool requests likewise (97%) | Prompt construction | No change needed (§3.3) |
-| 7 | Screenshots for vision are capped at 1,568 px on the long side | On a local vision model that is ~2,000 image tokens | Model prefill | Not changed: a smaller cap for local models needs a vision model to check OCR accuracy (not downloaded: needs your approval) |
+| 7 | Screenshots for vision are capped at 1,568 px on the long side | On a local vision model that is ~2,000 image tokens, and its image encoder takes ~100 s of that on this CPU | Model prefill (vision encoder) | **Fixed for models on this computer**: 1,024 px (§3.7); online models keep 1,568 px |
 | 8 | Whole-request deadline (30 min), per-tool timeouts, background requests yielding to the chat (`localslot.mjs`), the interface never left busy | Already in place | — | Kept as they are |
 
 ## 2. Changes (stage 1)
@@ -141,6 +142,100 @@ Conversation Mode (~550 tokens) and only tool requests carry the full prompt.
 The two LAT01 runs show the noise between runs (±15 ms) is larger than any difference between the builds: this round
 adds no measurable overhead. The stand-in streams for ~250 ms, which is most of "end".
 
+### 3.6b Quantisations of the same model: speed and accuracy (stage 3)
+
+Qwen3 4B Instruct 2507 in four GGUF quantisations (three downloaded for this), the current Q4_K_M as the control.
+`e2e/quantbench.py` (new): 24 questions with one right answer (arithmetic, units, facts, dates, careful reading) and 8
+requests that need a tool call (web search, read a file, a reminder, a screenshot), each checked by a rule, greedy
+decoding. The medians are over all 32 prompts.
+
+| Quantisation | File | Questions right | Tool calls right | First token (median) | Writing (median) |
+| ------------ | ---: | --------------: | ---------------: | -------------------: | ---------------: |
+| **Q4_K_M (control, current)** | 2.50 GB | 19 / 24 | **8 / 8** | 0.94 s | 5.73 tok/s |
+| Q8_0 | 4.28 GB | 20 / 24 | 8 / 8 | 0.89 s | 6.27 tok/s |
+| IQ4_XS | 2.27 GB | 19 / 24 | 6 / 8 | 0.81 s | 5.69 tok/s |
+| Q3_K_M | 2.08 GB | 22 / 24 | **4 / 8** | 1.91 s | 5.51 tok/s |
+
+- **Below 4 bits, tool calls break** (Q3_K_M: half of them wrong or malformed), and CLU runs on tool calls. IQ4_XS
+  already loses two of eight.
+- Q3_K_M's 22/24 on the questions is within the noise of a 24-question set: one or two answers either way.
+- Q8_0 is a little more accurate here and writes 9% faster on this CPU, at 1.8 GB more. On a laptop, where memory
+  bandwidth limits writing, a bigger file is usually slower; it needs measuring there.
+- **Keep Q4_K_M as the default.** Q8_0 is the option if the laptop shows it isn't slower there.
+- AWQ and GPTQ are GPU formats for vLLM and Transformers; Ollama, LM Studio and llama.cpp load GGUF, where the k-quants
+  and importance-matrix quants (IQ4_XS above) are the equivalents.
+- Every model missed some of the same questions: 17 × 23 (all but Q3_K_M said 401), "3 apples, eat one, buy 4" and
+  "Wednesday + 10 days". A 4B model answering in one step gets simple arithmetic wrong; that is a model limit, not a
+  quantisation one.
+
+### 3.7 Vision (stage 4): how big a screenshot a local vision model needs
+
+Qwen2.5-VL 3B Instruct (Q4_K_M, with its 8-bit image encoder; downloaded for this), llama-cpp-python, 4 threads, flash
+attention, greedy. The screenshot is CLU's own panel at 1,568 × 980, with the true positions of its controls taken from
+the page. `e2e/visbench.py` (new). One run per question: greedy decoding gives the same answer every time, and each run
+takes up to two minutes here.
+
+Pointing: "Locate the X control", scored a hit when the centre of the box it gives lands inside the control.
+
+| Long side | Image tokens | Time per question | Pointing (Archive, Speaking, Show list, New chat) | Reading all the text |
+| --------: | -----------: | ----------------: | ------------------------------------------------- | -------------------- |
+| 1,568 px | 1,960 | 111–141 s (the image encoder alone ~90–105 s) | 4 of 4 | **failed**: it returned "." |
+| 1,280 px | 1,334 | 65 s | not run | **failed**: "." |
+| 1,024 px | 851 | 40–55 s | 4 of 4 | 41% of the visible words, run together without spaces |
+| 768 px | 459 | 24–36 s | 3 of 4 (New chat put on Show list's row) | 65% of the words, with some invented ("v8.9.0", "I don't know what this error means") |
+
+So on a processor, 1,024 px is 2.5× faster than 1,568 px with the same pointing, and the 3B model can't read the
+full-size image at all. 768 px is faster again, but it starts pointing at the wrong row and inventing text. **Change:**
+screenshots for a model on this computer are 1,024 px on the long side; online models keep 1,568 px (`tools.mjs`
+`shotMax`, set in `sidekick.mjs`). Clicks and drawing are mapped from the real image size, so they line up either way.
+Linux's screenshot is shrunk in the Rust shell and stays 1,568 px (not rebuilt here).
+
+Reading text with a 3B model on a CPU is poor at any size: OCR for screen text should come from Windows UI Automation
+and an OCR engine, with the vision model for what those can't give. That is the next vision step; not done.
+
+### 3.8 Pictures (stage 5): Stable Diffusion 1.5 on this computer
+
+Stable Diffusion 1.5 (GGUF, 8-bit and 4-bit; downloaded for this, CreativeML OpenRAIL-M licence), run by
+stable-diffusion.cpp through its Python binding (built here). 512 × 512, 20 steps.
+
+| Run | Time | Notes |
+| --- | ---: | ----- |
+| 8-bit model, 4 cores, nothing else running | **507 s** | The picture is good (a lighthouse at sunset, as asked) |
+| 4-bit model, 2 cores, lower priority, with the chat model running beside it at the start | ~19 min | How CLU runs it (all cores but two, below normal priority) |
+
+The chat model **while a picture is being made** (two cores, lower priority), 10 runs, against the 20 runs alone:
+
+| | Alone | With a picture being made |
+| - | ----: | ------------------------: |
+| First token (median / p95) | 9.04 / 9.62 s | 10.49 / 11.36 s (+16%) |
+| Writing (median) | 7.93 tok/s | 6.79 tok/s (−14%) |
+
+**Through the real sidecar** (stand-in chat model, the real picture maker, `e2e/mocks/mock_openai.py`'s scripted
+`make_image` call): the picture request was answered in 0.25 s ("started"); "Hi CLU, how are you?" and "What should I
+cook tonight?", asked while the picture was being made, were answered in 0.50 s each; 19.6 minutes later (two cores,
+with the full test suite running at the same time) CLU said "Your picture is ready" and the picture was in
+Pictures/CLU (`evidence/picture-sidecar-sd15.png`). PASS.
+
+Here the chat model uses all 4 cores, so the two compete; your laptop has 8 cores and 16 threads, so they should
+compete less (not measured).
+
+**Change: CLU can make pictures** (`imagegen.mjs`, new; the `make_image` tool):
+
+- It runs stable-diffusion.cpp's `sd` program in its own process, below normal priority, on all cores but two; the
+  model loads in that process and leaves with it.
+- One picture at a time: a second request is told one is already being made. Stop (`cancel`) ends it, and nothing is
+  left behind.
+- **It doesn't hold up the conversation**: the tool returns at once; CLU says when the picture is ready (in
+  Pictures/CLU) and opens it.
+- It is offered to the model only when the program and a model are on this computer (in the data folder's
+  `imagegen` folder, or set in settings as `imageGen.bin` and `imageGen.model`). Nothing is downloaded by CLU, and
+  for anyone who hasn't set it up nothing changes: no new tool in the prompt.
+- Diagrams, charts, molecules and maps stay with `draw` (exact, checked); pictures are for pictures.
+
+Not done: a download button for the program and the model (they must be put in place by hand for now), a progress
+display, Windows testing. The `sd` program couldn't be downloaded here (GitHub refuses that repository from this
+session), so the tests used a stand-in `sd` with the same arguments that runs the real model through the binding.
+
 ## 4. Hardware compatibility
 
 | Hardware | Status |
@@ -170,13 +265,13 @@ environment variable before Ollama starts; llama.cpp: `--flash-attn`). I haven't
 
 | Stage | Status | Why |
 | ----- | ------ | --- |
-| 3: AWQ, GPTQ | NOT STARTED | They are GPU formats for vLLM and Transformers, not what Ollama, LM Studio or llama.cpp load. For GGUF, the equivalents are the k-quants and importance-matrix quants. Comparing them means downloading other quantisations of the model (needs your approval) |
+| 3: quantisations | DONE (§3.6b) | GGUF Q8_0, Q4_K_M, IQ4_XS and Q3_K_M compared on speed, answers and tool calls. AWQ and GPTQ are GPU formats CLU's model servers don't load |
 | 3: LoRA | NOT STARTED | Needs a curated CLU dataset first, as the brief says |
 | 3: draft-model speculation | NOT STARTED | Needs a second, small model downloaded |
 | 3: Vulkan on the 860M | BLOCKED | No GPU here |
-| 4: vision pipeline | NOT STARTED | No vision model here; downloading one needs your approval. Screenshots are already shrunk to 1,568 px before sending |
+| 4: vision pipeline | PARTIAL | Screenshot size measured with a real local vision model and set per model (§3.7). Not done: OCR plus Windows UI Automation combined, region crops, image-analysis cache, a separate vision model feeding the main one |
 | 5: structured drawing | Already in place | The schema check sends problems back to the model to fix; the overlay places labels so they don't overlap other labels or marked areas; repeated failing calls end the request (tool-failure guard). No change |
-| 5: raster image generation | NOT STARTED | Needs a Stable Diffusion model downloaded (approval) |
+| 5: raster image generation | PARTIAL (§3.8) | Works through the real sidecar with a real SD 1.5 model; no download button; not tested on Windows |
 | 6: voice concurrency | NOT TESTED | The Supertonic voice model isn't installed in this container |
 | 7: acceptance tests | PARTIAL | §7 |
 
@@ -192,9 +287,9 @@ environment variable before Ollama starts; llama.cpp: `--flash-attn`). I haven't
 | 9–10 | HTTP 429/5xx, provider unavailable | Budget unit-tested; existing watchdog and routing tests pass |
 | 11 | Local model unavailable | PASS (real sidecar: "isn't running" message at once) |
 | 12 | Tool-call failures | Existing tool-failure guard tests pass |
-| 13–14 | Image understanding, screenshot pointing | NOT TESTED (no vision model) |
+| 13–14 | Image understanding, screenshot pointing | PARTIAL: one real screenshot, real local vision model (§3.7); not photos, not on Windows |
 | 15 | Structured drawing | Existing tests pass |
-| 16 | Image generation | NOT STARTED |
+| 16 | Image generation | PARTIAL: real model through the real sidecar (§3.8), with a stand-in chat model |
 | 17 | Voice during inference | NOT TESTED |
 | 18 | Concurrent background agents | Existing slot tests pass |
 
@@ -214,6 +309,28 @@ environment variable before Ollama starts; llama.cpp: `--flash-attn`). I haven't
 - `CLU-2/showcase/tauri/sidecar/identity.mjs`: the time and date questions and answers.
 - `CLU-2/showcase/tauri/sidecar/test/budget.test.mjs` (new), `test/identity.test.mjs` (time and date).
 - `CLU-2/showcase/tauri/sidecar/e2e/infbench.py` (new): the inference benchmark.
+- `CLU-2/showcase/tauri/sidecar/tools.mjs`: the screenshot cap as an option (`shotMax`; helper, Windows and macOS paths).
+- `CLU-2/showcase/tauri/sidecar/e2e/visbench.py`, `e2e/quantbench.py` (new): the vision and quantisation benchmarks.
+- `CLU-2/showcase/tauri/sidecar/imagegen.mjs` (new), `test/imagegen.test.mjs` (new): the picture maker and its queue.
+- `CLU-2/showcase/tauri/sidecar/sidekick.mjs`: the `make_image` tool, offered only when set up.
+- `CLU-2/showcase/tauri/sidecar/e2e/mocks/mock_openai.py`: a scripted `make_image` call for tests.
 - `docs/overhaul/PERFORMANCE-REPORT.md` (this file).
 
 No installer was built: the brief says after acceptance.
+
+## 10. Release
+
+| Commit | What | Windows build | Download |
+| ------ | ---- | ------------- | -------- |
+| `a25b8ad` | Round 1: reading and writing limits, bounded pre-answer search, one retry budget, clock answers | Passed, including the silent install, launch and uninstall check on a clean Windows machine; the end-to-end run with real local models also passed | `clu-dev`: https://github.com/Ashtro10/Archivum-0x01/releases/download/clu-dev/CLU-Setup.exe, SHA-256 `9f0b68673073fe4e2e56b57127bf93e07946fc9fdfb9b9807e3f646da14041f4` |
+| (this commit) | Round 2: local screenshot size, the picture maker, the benchmarks | Starts on push | `clu-dev` is replaced when it passes |
+
+## 11. Models downloaded for this round (in the cloud container only, not in the app)
+
+| Model | Size | Licence | For |
+| ----- | ---: | ------- | --- |
+| Qwen2.5-VL 3B Instruct Q4_K_M + its 8-bit image encoder (ggml-org) | 1.9 + 0.8 GB | Qwen Research licence (research use only: not for bundling) | Vision (§3.7) |
+| Qwen3 4B Instruct 2507: Q8_0, IQ4_XS, Q3_K_M (unsloth) | 4.3, 2.3, 2.1 GB | Apache-2.0 | Quantisations (§3.6b) |
+| Stable Diffusion 1.5, Q8_0 and Q4_0 GGUF (second-state) | 1.8, 1.6 GB | CreativeML OpenRAIL-M | Pictures (§3.8) |
+
+None of them is bundled with CLU or downloaded by it; CLU's default model is unchanged.

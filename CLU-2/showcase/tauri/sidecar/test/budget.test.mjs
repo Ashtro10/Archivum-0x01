@@ -56,4 +56,11 @@ assert.match(side, /started answering, then stopped for/, 'a writing stall says 
 ok('wired: the pre-answer search is bounded; the request watchdog has phases; the message tells reading from writing');
 assert.match(side, /const retries = viaFcc\(\) \? retryBudget\(\{ max: 1 \}\) : retryBudget\(\);/);
 ok('one retry budget: through Free Claude Code (which tries twice itself) the agent retries once');
+// Stage 4: the screenshot cap follows where the model runs (1024 px on this computer, 1568 online).
+const toolsSrc = readFileSync(fileURLToPath(new URL('../tools.mjs', import.meta.url)), 'utf8');
+assert.match(side, /shotMax: \(\) => \(onThisComputer\(\) \? 1024 : 1568\)/);
+assert.match(toolsSrc, /hands\('capture', file, spec, String\(max\)\)/);
+assert.match(toolsSrc, /\$\{Number\(shotMax\(\)\) \|\| 1568\}\.0\/\[Math\]::Max/, 'the Windows capture uses the cap');
+assert(!/'1568'\)/.test(toolsSrc), 'no fixed 1568 for the helper');
+ok('screenshots: 1024 px for a model on this computer, 1568 px online (helper, Windows and macOS paths)');
 console.log('budget (performance stage 1) tests: passed');

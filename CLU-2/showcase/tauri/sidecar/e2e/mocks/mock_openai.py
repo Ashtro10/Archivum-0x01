@@ -48,6 +48,16 @@ class H(BaseHTTPRequestHandler):
                 ev(base | {"choices": [{"index": 0, "delta": {"content": f"Done. The tool said: {result}"}}]})
                 ev(base | {"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]})
             self.wfile.write(b"data: [DONE]\n\n"); return
+        # CLU performance overhaul (imagegen.mjs): MAKE_IMAGE asks for a picture with make_image, once, then says so.
+        if "make_image" in names and "MAKE_IMAGE" in text:
+            if not has_tool_result:
+                ev(base | {"choices": [{"index": 0, "delta": {"role": "assistant", "tool_calls": [{"index": 0, "id": "call_i1", "type": "function", "function": {"name": "make_image", "arguments": json.dumps({"prompt": "a lighthouse on a rocky coast at sunset, oil painting"})}}]}}]})
+                ev(base | {"choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}]})
+            else:
+                result = json.dumps([m.get("content") for m in msgs if m.get("role") == "tool"][-1])[:300]
+                ev(base | {"choices": [{"index": 0, "delta": {"content": f"Started. The tool said: {result}"}}]})
+                ev(base | {"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]})
+            self.wfile.write(b"data: [DONE]\n\n"); return
         if want_tool:
             name = tools[0]["function"]["name"]
             ev(base | {"choices": [{"index": 0, "delta": {"role": "assistant", "tool_calls": [{"index": 0, "id": "call_1", "type": "function", "function": {"name": name, "arguments": ""}}]}}]})

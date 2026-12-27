@@ -71,6 +71,7 @@ import { agendaOf, createHandsServer } from './hands.mjs';
 import { applyPendingRestore, createBackups } from './backup.mjs';
 import { checkHealth, healthLine } from './health.mjs';
 import { identityAnswer, identityAsked } from './identity.mjs';
+import { PREFLIGHT, WRITING_GAP_MS, createReadRates, phasedWatch, readLimit } from './budget.mjs';
 import { createRemarks, settingsOf as remarksOf } from './remarks.mjs';
 import { createProactive, settingsOf as proactiveOf } from './proactive.mjs';
 import { FORMATION, createSuggestions, formationOf } from './suggestions.mjs';
@@ -1879,9 +1880,9 @@ async function researchFirst(plan, research, signal, turn) {
   let result = '', failed = '';
   // CLU 2 latency round 9: a correction's own claim is searched at the same time as the question (they don't depend
   // on each other); both are used and checked as before.
-  const alsoP = plan.also ? search.execute({ query: plan.also, max_results: 4 }, { signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]), toolCallId: `${id}-b` }).then(textOf, () => '') : null;
+  const alsoP = plan.also ? search.execute({ query: plan.also, max_results: 4 }, { signal: AbortSignal.any([signal, AbortSignal.timeout(PREFLIGHT.alsoMs)]), toolCallId: `${id}-b` }).then(textOf, () => '') : null;
   try {
-    result = textOf(await search.execute({ query: plan.query, max_results: 6 }, { signal: AbortSignal.any([signal, AbortSignal.timeout(45_000)]), toolCallId: id }));
+    result = textOf(await search.execute({ query: plan.query, max_results: 6 }, { signal: AbortSignal.any([signal, AbortSignal.timeout(PREFLIGHT.searchMs)]), toolCallId: id }));
     if (!retrieved([{ name: 'web_search', result }]).text) failed = /^\s*No search results/i.test(result) ? 'no search engine returned results' : 'the search returned nothing usable';
   } catch (e) {
     if (signal.aborted) throw e;
@@ -2429,7 +2430,18 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
       if (h) { reply.push(h); lastReply = h; fresh = false; }
     };
     const ctl = controller;
-    watch = stallWatch(stallLimit(), () => { stalled = true; logLine('stalled', { turn, ms: Date.now() - use.t, answered: !!modelAnswered, fcc: viaFcc() }); ctl.abort(); });
+    // CLU performance overhaul: reading (until the first token, again after each tool) and writing have their own limits
+    // (budget.mjs): the reading limit follows the prompt's size and this model's measured reading speed.
+    const local = onThisComputer(), model = config.model;
+    const estTokens = () => (lastInput?.session === session?.id && lastInput?.tokens ? lastInput.tokens : approxTokens(session?.messages ?? []) + 3000);
+    const override = local ? (process.env.CLU2_LOCAL_STALL_MS ? LOCAL_STALL_MS : 0) : (process.env.CLU2_STALL_MS ? STALL_MS : 0); // tests set them shorter
+    let readMsNow = 0; stallPhase = null; stallMs = 0;
+    watch = phasedWatch({
+      readMs: () => (readMsNow = override || readLimit({ local, tokens: estTokens(), tps: readRates.get(model) })),
+      gapMs: override || (local ? WRITING_GAP_MS.local : WRITING_GAP_MS.online),
+      onFirst: (ms) => { const tps = readRates.seen(model, estTokens(), ms); if (tps) logLine('read_rate', { turn, tps: Math.round(tps) }); },
+      onStall: (phase) => { stalled = true; stallPhase = phase; stallMs = phase === 'reading' ? readMsNow : (override || (local ? WRITING_GAP_MS.local : WRITING_GAP_MS.online)); logLine('stalled', { turn, phase, limitMs: stallMs, ms: Date.now() - use.t, answered: !!modelAnswered, fcc: viaFcc() }); ctl.abort(); },
+    });
     // CLU 2: through Free Claude Code, a request it hasn't started answering after 20 s is waiting on the provider (busy,
     // or FCC's own queue): the panel says so, instead of just Thinking, until it answers.
     modelAnswered = 0; waitNote = null; clearTimeout(waitTimer);
@@ -2440,7 +2452,9 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     onToolStop = (reason) => { if (toolStopped) return; toolStopped = reason; stalled = true; logLine('tool_stop', { turn, reason }); ctl.abort(); };
     // And a limit on the whole request, apart from the inactivity limits: settings.json requestDeadlineMinutes (30).
     deadline = setTimeout(() => { stalled = true; deadlineHit = true; logLine('deadline', { turn, ms: Date.now() - use.t }); ctl.abort(); }, deadlineMs(config.requestDeadlineMinutes));
-    const retries = retryBudget();
+    // CLU performance overhaul: one retry budget. Free Claude Code already tries a failing provider twice (fcc.rs
+    // PROVIDER_MAX_ATTEMPTS), so through it the agent retries once more, not twice: at most 4 provider calls, not 6.
+    const retries = viaFcc() ? retryBudget({ max: 1 }) : retryBudget();
     logLine('model', { turn, model: config.model, slot: routed?.slot ?? 'default' });
     logLine('mode', { turn, mode: mode.mode, why: mode.why, ...(convo ? { history: convo.base, recall: convo.recall, chars: convo.content.length } : {}) });
     // CLU 2 latency: draw's full definition only when this request may draw (tooldefer.mjs), on a model on this computer.
@@ -2690,10 +2704,14 @@ const onThisComputer = (model = config.model, provider = config.provider) => {
   if (s.id === FCC.id) return /^(ollama|lmstudio|llamacpp)\//.test(parseLocalModelId(model ?? '')?.rawId ?? '');
   return !s.custom || /\/\/(127\.0\.0\.1|localhost|\[::1\])[:/]/.test(s.baseUrl ?? '');
 };
-const stallLimit = () => (onThisComputer() ? LOCAL_STALL_MS : STALL_MS);
+const stallLimit = () => stallMs || (onThisComputer() ? LOCAL_STALL_MS : STALL_MS);
+let stallPhase = null, stallMs = 0; // the last stall: reading or writing, and the limit that passed
+const readRates = createReadRates(); // per model: tokens a second read before the first token (budget.mjs)
 const spell = (ms) => (ms >= 60_000 ? `${Math.round(ms / 60_000)} minute${ms >= 120_000 ? 's' : ''}` : `${Math.round(ms / 1000)} seconds`);
 const deadlineMessage = () => `${whoFailed(null) ?? 'The AI'} was still working after ${spell(deadlineMs(config.requestDeadlineMinutes))}, the longest a request may take, so I stopped it. Ask me again?`;
-const stallMessage = () => (viaFcc() && !modelAnswered
+const stallMessage = () => (stallPhase === 'writing'
+  ? `${whoFailed(null) ?? 'The AI'} started answering, then stopped for ${spell(stallLimit())}, so I gave up on that one. Ask me again?`
+  : viaFcc() && !modelAnswered
   // CLU 2: through Free Claude Code, nothing came back at all: the provider (or FCC's queue for it) never started.
   ? `${whoFailed(null)} didn't start answering in ${spell(stallLimit())}: the free provider is busy or limiting requests, so I stopped waiting. Ask me again in a minute, or pick another model on the Model page.`
   : `${whoFailed(null) ?? 'The AI'} stopped answering for ${spell(stallLimit())}, so I gave up on that one. Ask me again?`);

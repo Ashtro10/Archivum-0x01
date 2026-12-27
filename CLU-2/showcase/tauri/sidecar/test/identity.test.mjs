@@ -80,3 +80,16 @@ console.log('identity (overhaul) tests: passed');
   assert.equal(Buffer.from(d.base, 'base64').length, 160 * 160);
   console.log('  ok ISHA: the portrait\'s 160 x 160 grid and the chart\'s 30 expressions, loaded before the renderer');
 }
+
+// CLU performance overhaul: the time and the date from the computer's clock, the plain question only.
+{
+  const { identityAsked: asked, identityAnswer: answer } = await import('../identity.mjs');
+  for (const q of ['What time is it?', "what's the time", 'Hey CLU, what time is it?']) assert.equal(asked(q), 'time', q);
+  for (const q of ['What is the date today?', 'what day is it', "What's today?"]) assert.equal(asked(q), 'date', q);
+  for (const q of ['what time is it in Tokyo?', "what's the date of the election?", 'what day is my meeting?', 'what time does the shop close?', 'What is the time zone here?']) assert.equal(asked(q), null, q);
+  const now = new Date(2026, 11, 27, 17, 5);
+  assert.equal(answer('time', { now, locale: 'en-GB' }), "It's 17:05.");
+  assert.equal(answer('date', { now, locale: 'en-GB' }), "It's Sunday, 27 December 2026.");
+  assert.equal(answer('time', { now, locale: 'en-GB', character: 'malvex' }), "It's 17:05.", 'every character tells the time');
+  console.log('  ok the time and the date are answered from the clock; questions about other times go to the model');
+}

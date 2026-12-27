@@ -11,7 +11,14 @@ const KINDS = [
   ['maker', new RegExp(`^${LEAD}who (?:made|created|built|designed|programmed|developed|coded) you${TAIL}$|^${LEAD}who is your (?:creator|maker|developer)${TAIL}$`)],
 ];
 
-/** 'name' | 'who' | 'maker' when the whole of what they said is that question; null otherwise. */
+// CLU performance overhaul: the time and the date, from this computer's clock, also without a model call. Only the
+// plain question: "what time is it in Tokyo?", "what's the date of the election?" and "what day is my meeting?" go on.
+KINDS.push(
+  ['time', new RegExp(`^${LEAD}(?:what time is it|what's the time|whats the time|what is the time|(?:do you )?(?:have|know) the time|tell me the time|time check|what time is it right now|what's the time right now)${TAIL}$`)],
+  ['date', new RegExp(`^${LEAD}(?:what(?:'s| is|s) (?:the |today's |todays )?date(?: today)?|what day is (?:it|today)(?: today)?|what(?:'s| is|s) today|which day is (?:it|today)|what's today's date|what is today's date)${TAIL}$`)],
+);
+
+/** 'name' | 'who' | 'maker' | 'time' | 'date' when the whole of what they said is that question; null otherwise. */
 export function identityAsked(text) {
   const t = clean(text);
   if (!t || t.length > 80) return null;
@@ -23,8 +30,10 @@ export function identityAsked(text) {
  * The answer, in the character's own voice. who: { name, character ('clu' | 'malvex' | 'isha'), maker, userName }.
  * Short and true: nothing here is invented, and the full model is there for any follow-up.
  */
-export function identityAnswer(kind, { name = 'CLU', character = 'clu', maker = 'Ashtro', userName = '' } = {}) {
+export function identityAnswer(kind, { name = 'CLU', character = 'clu', maker = 'Ashtro', userName = '', now = new Date(), locale } = {}) {
   const you = userName ? `, ${userName}` : '';
+  if (kind === 'time') return `It's ${now.toLocaleTimeString(locale, { hour: 'numeric', minute: '2-digit' })}.`;
+  if (kind === 'date') return `It's ${now.toLocaleDateString(locale, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}.`;
   if (character === 'malvex') return kind === 'maker' ? `${maker} made me. Don't hold it against him.` : `MALVEX. Remember it.`;
   if (character === 'isha') return kind === 'maker' ? `${maker} made me.` : `I'm ISHA${you}.`;
   if (kind === 'maker') return `${maker} made me.`;

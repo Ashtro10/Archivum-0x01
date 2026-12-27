@@ -1,0 +1,69 @@
+// CLU performance overhaul, stage 1: a request's deadlines in one place, by what is being waited for.
+// - Reading: a model must start (its first token, or reasoning) within a limit sized to the prompt it is reading and how
+//   fast this model has read before (measured here, per model), instead of one fixed limit for everything (ten minutes
+//   on this computer, two online). After a tool runs the model reads again (the tool's result), so the limit is set again.
+// - Writing: once it is writing, a gap with nothing new is a stall after a short limit (a model that has started
+//   doesn't go quiet for minutes; it has failed).
+// - The app's own search before the answer (factcheck): short, bounded waits; when they pass, the model answers without
+//   the search and the answer says so (as when a search fails).
+// - The whole request: requestDeadlineMinutes, unchanged (agentstream.mjs deadlineMs).
+// - Retries: one budget (agentstream.mjs retryBudget) for the agent; FCC's own upstream retries are not added to it.
+
+export const PREFLIGHT = Object.freeze({ searchMs: 15_000, alsoMs: 10_000 });
+export const WRITING_GAP_MS = Object.freeze({ local: 60_000, online: 45_000 });
+const READ = Object.freeze({ local: { min: 45_000, max: 600_000 }, online: { min: 60_000, max: 150_000 } });
+// What a model reads per second before its first token, when nothing has been measured yet: this computer's processor
+// (a 4-bit 4B model on 4 cores reads ~60 tokens/s, e2e/infbench.py) and a hosted provider.
+const DEFAULT_TPS = Object.freeze({ local: 40, online: 400 });
+
+/** How long to wait for a model to start, reading `tokens`: 1.6x the expected time plus 20 s, within [min, max]. */
+export function readLimit({ local, tokens, tps }) {
+  const kind = local ? 'local' : 'online', r = READ[kind];
+  const rate = Number.isFinite(tps) && tps > 0 ? tps : DEFAULT_TPS[kind];
+  const expect = (Math.max(0, Number(tokens) || 0) / rate) * 1000;
+  return Math.round(Math.min(r.max, Math.max(r.min, expect * 1.6 + 20_000)));
+}
+
+/** Learned reading speed per model: an average of what each first token took, given the prompt's size. */
+export function createReadRates({ weight = 0.4 } = {}) {
+  const rates = new Map();
+  return {
+    get: (model) => rates.get(model) ?? null,
+    /** A first token came `ms` after sending `tokens`: update the model's rate (ignored when either is too small to say). */
+    seen(model, tokens, ms) {
+      if (!model || !(tokens > 200) || !(ms > 200)) return null;
+      const tps = tokens / (ms / 1000), old = rates.get(model);
+      const next = old ? old + (tps - old) * weight : tps;
+      rates.set(model, next);
+      return next;
+    },
+  };
+}
+
+/**
+ * The watchdog with phases. readMs(): the limit while the model reads (called each time reading starts again, after
+ * a tool); gapMs: once it writes. A running tool pauses it (it may be waiting on the user). onFirst(ms): the first
+ * model event of each reading phase (for the learned rate). onStall(phase): when a limit passes.
+ */
+export function phasedWatch({ readMs, gapMs, onStall, onFirst = () => {}, now = () => Date.now() }) {
+  const tools = new Set();
+  let timer = null, done = false, phase = 'reading', since = now();
+  const arm = () => {
+    clearTimeout(timer); timer = null;
+    if (done || tools.size) return;
+    const ms = phase === 'reading' ? readMs() : gapMs;
+    timer = setTimeout(() => { done = true; onStall(phase); }, ms);
+  };
+  arm();
+  return {
+    get phase() { return phase; },
+    event(e) {
+      if (done) return;
+      if (e?.type === 'tool_call_start') tools.add(e.toolCallId);
+      else if (e?.type === 'tool_call_end') { tools.delete(e.toolCallId); if (!tools.size) { phase = 'reading'; since = now(); } }
+      else if (phase === 'reading') { phase = 'writing'; onFirst(now() - since); }
+      arm();
+    },
+    stop() { done = true; clearTimeout(timer); },
+  };
+}

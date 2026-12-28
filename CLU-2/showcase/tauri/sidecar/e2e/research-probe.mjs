@@ -25,6 +25,14 @@ const QUERIES = [
     answers: { right: LIST_ANSWER, swapped: LIST_ANSWER.replace('Leman Russ – Space Wolves', 'Leman Russ – White Scars').replace('Jaghatai Khan – White Scars', 'Jaghatai Khan – Space Wolves').replace('Fulgrim – Emperor\'s Children', 'Fulgrim – Iron Warriors').replace('Perturabo – Iron Warriors', 'Perturabo – Emperor\'s Children').replace('Rogal Dorn – Imperial Fists', 'Rogal Dorn – Night Lords').replace('Konrad Curze – Night Lords', 'Konrad Curze – Imperial Fists') } },
   { test: 'B', query: 'Mount Everest height metres', facts: (t) => ({ has8848_86: /8[,.\s]?848[.,]86/.test(t) }) },
   { test: 'C', query: 'Mount Everest number of summits by year Himalayan Database statistics', facts: (t) => ({ mentionsSummitCounts: /\b\d{1,2}[,.]?\d{3}\b[^.]{0,80}(summit|ascent|climb)/i.test(t) }) },
+  // CLU round 3: everyday lookups (20 searches in all), each with one fact a correct page carries.
+  ...[
+    ['G1', 'capital of Australia', /Canberra/], ['G2', 'boiling point of water in Fahrenheit', /212/], ['G3', 'who wrote Pride and Prejudice', /Austen/],
+    ['G4', 'speed of light in km per second', /299[,.\s]?792/], ['G5', 'tallest building in the world', /Burj Khalifa/], ['G6', 'chemical formula of ozone', /O3|O₃/],
+    ['G7', 'population of Japan', /\b12\d(\.\d)?\s*million|\b12\d[,.]\d{3}[,.]\d{3}/], ['G8', 'when did the Berlin Wall fall', /1989/], ['G9', 'largest planet in the solar system', /Jupiter/],
+    ['G10', 'how many bones in the adult human body', /\b206\b/], ['G11', 'what is the currency of Switzerland', /franc/i], ['G12', 'who painted the Mona Lisa', /Leonardo/],
+    ['G13', 'deepest point in the ocean', /Mariana|Challenger Deep/],
+  ].map(([test, query, re]) => ({ test, query, facts: (t) => ({ found: re.test(t) }) })),
   { test: 'D', query: 'Everest summits per year since 1982 data', facts: (t) => ({ yearsWithNumbers: (t.match(/\b(19[89]\d|20[0-2]\d)\b[^.\n]{0,40}\b\d{2,4}\b/g) ?? []).length }) },
 ];
 
@@ -49,15 +57,19 @@ const out = [];
 for (const q of QUERIES) {
   const t0 = Date.now();
   let text = '', error = null;
+  // The engine search alone first (timed), then the whole research, which reuses it from the search cache: the two
+  // times are the engines' and the page reading's.
+  let searchMs = null;
+  try { const t1 = Date.now(); await raw.execute({ query: q.query, max_results: 6 }, { signal: AbortSignal.timeout(60_000) }); searchMs = Date.now() - t1; } catch {}
   try {
-    const r = await tool.execute({ query: q.query }, { signal: AbortSignal.timeout(60_000) });
+    const r = await tool.execute({ query: q.query, max_results: 6 }, { signal: AbortSignal.timeout(60_000) });
     text = typeof r === 'string' ? r : r?.content ?? '';
   } catch (e) { error = String(e?.message ?? e); }
   const excerpts = text.includes('Read from the top sources:') ? text.split('Read from the top sources:')[1] : '';
   // Where the results came from: the general search engines, or only the reference wikis' own search (the fallback).
   const engineCount = Number(/\((\d+) results? from ([^)]*)\)/.exec(text)?.[1] ?? 0), engineName = /\(\d+ results? from ([^)]*)\)/.exec(text)?.[1] ?? null;
   const wikiCount = Number(/\(and (\d+) from reference wikis/.exec(text)?.[1] ?? 0);
-  const row = { test: q.test, query: q.query, seconds: Math.round((Date.now() - t0) / 100) / 10, error,
+  const row = { test: q.test, query: q.query, seconds: Math.round((Date.now() - t0) / 100) / 10, searchSeconds: searchMs == null ? null : Math.round(searchMs / 100) / 10, error,
     source: engineCount ? (wikiCount ? 'search engine + wiki fallback' : 'search engine') : wikiCount ? 'wiki fallback only (no search engine results)' : 'nothing',
     engineResults: engineCount, engine: engineName, wikiResults: wikiCount,
     ranked: text.split('\n').filter((l) => /^\d+\. \[/.test(l)), pagesRead: (excerpts.match(/^\[[^\]]+\]/gm) ?? []),

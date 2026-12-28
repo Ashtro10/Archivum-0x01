@@ -74,13 +74,16 @@ jobs:
           import json, sys
           d = json.load(open(sys.argv[1]))
           for r in d['queries']:
-              print(f"\n===== RESEARCH {r['test']}: {r['query']} ({r['seconds']} s) =====")
+              print(f"\n===== RESEARCH {r['test']}: {r['query']} ({r['seconds']} s; engines {r.get('searchSeconds')} s) =====")
               print(f"SOURCE: {r['source']} (search engine results: {r['engineResults']} from {r['engine']}; reference-wiki fallback results: {r['wikiResults']})")
               print("RANKED:"); [print('  ' + l) for l in r['ranked']]
               print(f"PAGES READ: {r['pagesRead']}\nFACTS IN EXCERPTS: {r['facts']}")
               for pt in r.get('pageTimes') or []: print('PAGE ' + json.dumps(pt))
               print(f"EXCERPTS (first 1500 chars):\n{r['sample']}")
           print('\nLEXICANUM API:', json.dumps(d['lexicanum'], indent=1))
+          q = d['queries']; t = sorted(r['seconds'] for r in q); e = sorted(r['searchSeconds'] for r in q if r.get('searchSeconds') is not None)
+          pct = lambda v, p: v[min(len(v) - 1, round(p / 100 * (len(v) - 1)))]
+          print(f"\nSEARCH TIMES ({len(q)} queries): whole research median {pct(t, 50)} s, p95 {pct(t, 95)} s, max {t[-1]} s; engines median {pct(e, 50) if e else None} s, p95 {pct(e, 95) if e else None} s, max {e[-1] if e else None} s; facts found {sum(1 for r in q if any(r['facts'].values()))}/{len(q)}")
           PY
 
       # GLM online / local offline routing, against stand-ins (no key, no cost): e2e/mocks/glm_mock.py plays GLM in each

@@ -71,7 +71,7 @@ import { agendaOf, createHandsServer } from './hands.mjs';
 import { applyPendingRestore, createBackups } from './backup.mjs';
 import { checkHealth, healthLine } from './health.mjs';
 import { identityAnswer, identityAsked } from './identity.mjs';
-import { PREFLIGHT, WRITING_GAP_MS, createReadRates, phasedWatch, readLimit } from './budget.mjs';
+import { PREFLIGHT, WRITING_GAP_MS, createReadRates, phasedWatch, providerBudget, readLimit } from './budget.mjs';
 import { createImageGen, find as findImageGen } from './imagegen.mjs';
 import { createRemarks, settingsOf as remarksOf } from './remarks.mjs';
 import { createProactive, settingsOf as proactiveOf } from './proactive.mjs';
@@ -1448,7 +1448,17 @@ const chatSlotFetch = gatedFetch(plainTransport, slots, 'foreground');
 const sideSlotFetch = gatedFetch(plainTransport, slots, 'idle'); // CLU 2: the memory pass, lessons, compaction: after a quiet spell (localslot.mjs)
 // modelAnswered: when the model's server last sent back a response (its headers) during the request under way.
 let modelAnswered = 0;
-const localTransport = watchReasoning(async (url, init) => { const r = await (slotOn() ? chatSlotFetch : plainTransport)(url, init); modelAnswered = Date.now(); return r; }, () => onModelActivity?.());
+// CLU round 3: every response from the model's server is seen here, retries the model library makes by itself included
+// (it retried a 429 eleven times in 10 s, a 503 for minutes, before CLU heard anything): a failed one goes to the
+// request's provider budget (onProviderFail), which ends the request once it's spent.
+let onProviderFail = null;
+const localTransport = watchReasoning(async (url, init) => {
+  let r;
+  try { r = await (slotOn() ? chatSlotFetch : plainTransport)(url, init); }
+  catch (e) { if (!init?.signal?.aborted) onProviderFail?.('drop'); throw e; }
+  if (r.status === 429 || r.status >= 500) onProviderFail?.(r.status); else modelAnswered = Date.now();
+  return r;
+}, () => onModelActivity?.());
 let credsBaseUrl;
 // CLU 2: the conversation agent's requests: thinking off (convo.mjs noThinkFetch), except through Free Claude Code,
 // which passes requests on to other services.
@@ -1457,6 +1467,12 @@ const chatTransport = noThinkFetch((url, init) => localTransport(url, init), { o
 // One run at a time: a new request waits for (or interrupts) the current one. Folding waits until none is left.
 let queued = 0;
 function enqueue(text, { interrupt = false, image = null, note = '', byVoice = false, listenAfter = false, news = null } = {}) {
+  // CLU round 3: a message answered without a model ("what's your name?", "hello", "thanks", the time) doesn't wait
+  // behind a request still running (a slow search or a slow model made it wait minutes): it's answered now, beside it.
+  if (!interrupt && (busy || queued > 0) && !image && !news && !intro && !String(text).startsWith('(')) {
+    const k = identityAsked(String(text));
+    if (k) { identityTurn(k, text, { aside: true }); return running; }
+  }
   if (interrupt && busy) interruptQuietly('new request');
   queued++;
   running = running.then(() => prompt(text, image, note, byVoice, news, listenAfter)).catch((e) => console.error('prompt', e))
@@ -2282,17 +2298,22 @@ function keepChatTurn(c) {
 }
 
 /** A diary phrase: the entry written and read back (the original's DiaryAddTool), and said; no model is asked. */
-function identityTurn(kind, text) {
+function identityTurn(kind, text, { aside = false } = {}) {
   const t0 = Date.now();
   if (!intro && !String(text).startsWith('(')) activity.asked(text);
   const answer = identityAnswer(kind, { name: lookName(), character: persona(), maker: 'Ashtro', userName: userName && userName !== 'The user' ? userName : '' });
-  ui({ kind: 'agent', e: { type: 'start' } });
-  ui({ kind: 'agent', e: { type: 'text', text: answer } });
-  ui({ kind: 'agent', e: { type: 'done' } });
-  if (VOICE_ON() && !quietMuted()) { const v = speech.start(); if (v) { v.say(answer); v.end(); } }
-  // Kept in the conversation, so a follow-up ("and what can you do?") has it.
-  if (session) { session.messages.push({ role: 'user', content: String(text) }, { role: 'assistant', content: [{ type: 'text', text: answer }] }); saveSession(session).catch(() => {}); }
-  logLine('identity', { kind, ms: Date.now() - t0 });
+  // Beside a request still running, a bubble (its answer stream stays its own), spoken only if nothing else is.
+  if (aside) say(answer);
+  else {
+    ui({ kind: 'agent', e: { type: 'start' } });
+    ui({ kind: 'agent', e: { type: 'text', text: answer } });
+    ui({ kind: 'agent', e: { type: 'done' } });
+  }
+  if (VOICE_ON() && !quietMuted() && !(aside && turnVoice)) { const v = speech.start(); if (v) { v.say(answer); v.end(); } }
+  // Kept in the conversation, so a follow-up ("and what can you do?") has it; beside a running request, after it.
+  const keep = () => { if (session) { session.messages.push({ role: 'user', content: String(text) }, { role: 'assistant', content: [{ type: 'text', text: answer }] }); saveSession(session).catch(() => {}); } };
+  if (aside) running.then(keep, keep); else keep();
+  logLine('identity', { kind, ms: Date.now() - t0, ...(aside ? { aside: true } : {}) });
 }
 async function diaryTurn(d, text) {
   if (!intro && !String(text).startsWith('(')) activity.asked(text);
@@ -2472,12 +2493,26 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     const local = onThisComputer(), model = config.model;
     const estTokens = () => (lastInput?.session === session?.id && lastInput?.tokens ? lastInput.tokens : approxTokens(session?.messages ?? []) + 3000);
     const override = local ? (process.env.CLU2_LOCAL_STALL_MS ? LOCAL_STALL_MS : 0) : (process.env.CLU2_STALL_MS ? STALL_MS : 0); // tests set them shorter
-    let readMsNow = 0; stallPhase = null; stallMs = 0;
+    let readMsNow = 0, fails = null; stallPhase = null; stallMs = 0; clearTimeout(loadingTimer); loadingTimer = null;
+    // CLU round 3: a model on this computer can take a while to read before its first word: after 5 s the panel says
+    // so ("… is reading the request"), instead of an unexplained Thinking.
+    clearTimeout(readingTimer);
+    // The same beside the avatar (a tag, as tools have), while nothing of the answer is on screen yet.
+    let waitTag = null;
+    const tagWait = (label, detail) => {
+      if (answerShown) return;
+      if (waitTag) ui({ kind: 'agent', e: { type: 'tool_end', id: waitTag } });
+      waitTag = `wait-${turn}-${Date.now()}`;
+      ui({ kind: 'agent', e: { type: 'tool', id: waitTag, anim: { tool: 'run', variant: 'progress', label, detail } } });
+    };
+    untagWait = () => { if (waitTag) { ui({ kind: 'agent', e: { type: 'tool_end', id: waitTag } }); waitTag = null; } };
+    tagRetry = (why) => tagWait('retrying', why);
+    if (local) readingTimer = setTimeout(() => { if (busy && watch?.phase === 'reading' && !waitNote) { waitNote = `${whoFailed(null) ?? 'The model'} is reading the request`; panel(); tagWait('reading', 'your request'); } }, 5000);
     watch = phasedWatch({
       readMs: () => (readMsNow = override || readLimit({ local, tokens: estTokens(), tps: readRates.get(model) })),
       gapMs: override || (local ? WRITING_GAP_MS.local : WRITING_GAP_MS.online),
-      onFirst: (ms) => { const tps = readRates.seen(model, estTokens(), ms); if (tps) logLine('read_rate', { turn, tps: Math.round(tps) }); },
-      onStall: (phase) => { stalled = true; stallPhase = phase; stallMs = phase === 'reading' ? readMsNow : (override || (local ? WRITING_GAP_MS.local : WRITING_GAP_MS.online)); logLine('stalled', { turn, phase, limitMs: stallMs, ms: Date.now() - use.t, answered: !!modelAnswered, fcc: viaFcc() }); ctl.abort(); },
+      onFirst: (ms) => { clearTimeout(readingTimer); untagWait(); if (waitNote) { waitNote = null; panel(); } const tps = readRates.seen(model, estTokens(), ms); if (tps) logLine('read_rate', { turn, tps: Math.round(tps) }); },
+      onStall: (phase) => { const pf = fails?.error(); if (pf && !gaveUp) { gaveUp = pf; logLine('provider_gave_up', { turn, n: fails.count, reason: pf.reason, by: 'watchdog' }); ctl.abort(); return; } stalled = true; stallPhase = phase; stallMs = phase === 'reading' ? readMsNow : (override || (local ? WRITING_GAP_MS.local : WRITING_GAP_MS.online)); logLine('stalled', { turn, phase, limitMs: stallMs, ms: Date.now() - use.t, answered: !!modelAnswered, fcc: viaFcc() }); ctl.abort(); },
     });
     // CLU 2: through Free Claude Code, a request it hasn't started answering after 20 s is waiting on the provider (busy,
     // or FCC's own queue): the panel says so, instead of just Thinking, until it answers.
@@ -2485,6 +2520,17 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     if (viaFcc()) waitTimer = setTimeout(() => { if (busy && !modelAnswered && !ctl.signal.aborted) { waitNote = `Waiting for ${whoFailed(null)} to answer`; logLine('fcc_waiting', { turn, ms: Date.now() - use.t }); panel(); menu(); } }, 20_000);
     // CLU 2: reasoning in the stream is the model working (the watchdog waits on); a keep-alive ping isn't.
     onModelActivity = () => watch?.event({ type: 'model_activity' });
+    // CLU round 3: the provider budget (budget.mjs): failed responses from the model's server, counted as they happen.
+    fails = providerBudget({ local });
+    onProviderFail = (what) => {
+      const over = fails.failed(what);
+      logLine('provider_fail', { turn, what, n: fails.count });
+      // A model still loading (503) gets 45 s from its first one, ended on time even while the library waits to retry.
+      if (what === 503 && local && !loadingTimer) loadingTimer = setTimeout(() => { if (busy && !modelAnswered && !gaveUp) { gaveUp = fails.error(); logLine('provider_gave_up', { turn, n: fails.count, reason: gaveUp.reason, by: 'loading' }); ctl.abort(); } }, 45_000);
+      if (!over) { tagRetry(what === 'drop' ? 'connection dropped' : what === 429 ? 'rate limit reached' : what === 503 && local ? 'model loading' : 'provider error'); return; }
+      if (gaveUp) return;
+      gaveUp = over; logLine('provider_gave_up', { turn, n: fails.count, reason: over.reason }); ctl.abort();
+    };
     // CLU 2: too many failed tool calls (or a model repeating a refused one): the app ends the request and says why.
     onToolStop = (reason) => { if (toolStopped) return; toolStopped = reason; stalled = true; logLine('tool_stop', { turn, reason }); ctl.abort(); };
     // And a limit on the whole request, apart from the inactivity limits: settings.json requestDeadlineMinutes (30).
@@ -2509,6 +2555,8 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
       if (e.type !== 'retry') mark('firstEvent');
       if (e.type === 'retry') {
         logLine('retry', { turn, reason: e.reason, attempt: e.attempt, ms: e.delayMs });
+        // CLU round 3: the panel says it's retrying and why, instead of just Thinking.
+        waitNote = `Retrying: ${whoFailed(null) ?? 'the AI'} is busy (${RETRY_REASON[e.reason] ?? 'not answering'})`; panel(); tagRetry(RETRY_REASON[e.reason] ?? 'not answering');
         // CLU 2: an answer cut off partway stays on screen, marked, and the retry's text doesn't run on after it.
         if (attempt.shown.trim()) { reply.push('\n\n(That was cut off; trying again.)\n\n'); attempt.shown = ''; }
         if (research.holding) research.held = ''; // not shown yet: the retry writes it again
@@ -2590,6 +2638,9 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
       else if (e.type === 'server_tool_result') { ui({ kind: 'agent', e: { type: 'tool_end', id: e.toolUseId ?? e.id, isError: false } }); activity.end(e.toolUseId ?? e.id, false); panel(); }
       else if (e.type === 'error') throw e.error;
     }
+    // CLU round 3: the provider budget ended the request (it aborted the stream from outside, and the stream can end
+    // without an error): it's a failure, with its own message, like the agent's retry limit.
+    if (gaveUp) throw gaveUp;
     doneWriting();
     if (hold != null) { hold += echo.flush(); release(); }
     { const t = echo.flush(); if (!launched) { if (research.holding) research.held += t; else { reply.push(t); lastReply += t; } } }
@@ -2659,7 +2710,9 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     { const done = Date.now() - use.t, gen = use.mk.firstEvent != null ? done - use.mk.firstEvent - use.toolMs : null;
       logLine('request_stages', { turn, mode: mode.mode, ...use.mk, firstText: use.first ?? null, done, toolMs: use.toolMs, outChars: use.chars, outTokens: use.out || null,
         charsPerSec: gen > 0 ? Math.round((use.chars / gen) * 10000) / 10 : null, primed: convo ? !!convo.primed : null, handoff: !!convo?.handedOff, deferred: use.draw ?? null, loaded: toolSet.loaded }); }
-  } catch (err) {
+  } catch (caught) {
+    // CLU round 3: a request the provider budget ended was aborted from outside its stream: the budget's error is the one.
+    const err = gaveUp && caught?.name === 'AbortError' ? gaveUp : caught;
     lastFailed = true;
     hatchOff();
     // CLU 2: a request that ran out of retries (retryBudget) aborted the stream itself; it's a failure, not a Stop.
@@ -2698,8 +2751,8 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     }
   } finally {
     watch?.stop();
-    clearTimeout(deadline); onModelActivity = null; onToolStop = null;
-    busy = false; turnVoice = null; turnImage = null; waitNote = null; clearTimeout(waitTimer); clearTimeout(remarkOpen); clearTimeout(remarkWait);
+    clearTimeout(deadline); onModelActivity = null; onToolStop = null; onProviderFail = null;
+    busy = false; turnVoice = null; turnImage = null; waitNote = null; clearTimeout(waitTimer); clearTimeout(readingTimer); clearTimeout(loadingTimer); loadingTimer = null; untagWait(); untagWait = () => {}; tagRetry = () => {}; clearTimeout(remarkOpen); clearTimeout(remarkWait);
     if (controller.signal.aborted) holdWake(false); // stopped: let go of the wake hold now, not when the reply would have ended
     stir(); saidCap = setTimeout(() => { saidPending = false; holdWake(false); stir(); }, 90_000);
     // A tool cut off by Stop never reports back: end its tag too, or the Sidekick kept showing it ("looking at
@@ -2753,6 +2806,8 @@ const stallMessage = () => (stallPhase === 'writing'
   ? `${whoFailed(null)} didn't start answering in ${spell(stallLimit())}: the free provider is busy or limiting requests, so I stopped waiting. Ask me again in a minute, or pick another model on the Model page.`
   : `${whoFailed(null) ?? 'The AI'} stopped answering for ${spell(stallLimit())}, so I gave up on that one. Ask me again?`);
 let waitNote = null, waitTimer = null; // CLU 2: the panel's status while a request through Free Claude Code waits
+let readingTimer = null, loadingTimer = null, untagWait = () => {}, tagRetry = () => {};
+const RETRY_REASON = { rate_limit: 'rate limit reached', overloaded: 'overloaded', provider_error: 'provider error', stream_stall: 'connection dropped' };
 /** CLU 2: who to name when a reply fails: the provider, or for a local model its server ("Ollama"), and for Free Claude
  * Code the provider it was reaching ("Free Claude Code (nvidia_nim)") unless FCC itself couldn't be reached. Before,
  * every one of those was "Local models", whatever had really failed. */

@@ -93,3 +93,23 @@ console.log('identity (overhaul) tests: passed');
   assert.equal(answer('time', { now, locale: 'en-GB', character: 'malvex' }), "It's 17:05.", 'every character tells the time');
   console.log('  ok the time and the date are answered from the clock; questions about other times go to the model');
 }
+
+// CLU round 3: the name at the end, "ur", "your name?", greetings and thanks, all without a model call; and the
+// near misses still go to the model.
+{
+  const { identityAsked: asked, identityAnswer: answer } = await import('../identity.mjs');
+  const want = { 'What is your name, CLU?': 'name', 'whats ur name': 'name', 'Your name?': 'name', 'Who are you, CLU?': 'who', 'what is your name clue': 'name',
+    'Hello.': 'greet', 'Hi CLU': 'greet', 'hey there': 'greet', 'Good evening, CLU': 'greet', 'Thank you.': 'thanks', 'Thanks so much': 'thanks', 'Cheers': 'thanks' };
+  for (const [q, k] of Object.entries(want)) assert.equal(asked(q), k, q);
+  for (const q of ['hello, can you check my email?', 'thanks, now do the next one', 'Hi, what is the weather?', 'Thank you for nothing', 'How are you?', 'Hello world program in python', 'r u there'])
+    assert.equal(asked(q), null, q);
+  assert.equal(answer('greet', { character: 'clu', userName: 'Ash', pick: 0 }), 'Hello, Ash. What can I do for you?');
+  assert.equal(answer('greet', { character: 'malvex', pick: 0 }), 'What do you want?');
+  assert.equal(answer('thanks', { character: 'isha', pick: 0 }), 'Anytime!');
+  assert.equal(answer('greet', { character: 'clu', pick: 1 }), "Hi. I'm here.", 'no name: no stray comma');
+  console.log('  ok round 3: the name at the end, "ur", greetings and thanks answered without a model; near misses go on');
+  const side = readFileSync(new URL('../sidekick.mjs', import.meta.url), 'utf8');
+  assert.match(side, /const k = identityAsked\(String\(text\)\);\s*if \(k\) \{ identityTurn\(k, text, \{ aside: true \}\); return running; \}/, 'answered beside a running request, not queued behind it');
+  assert.match(side, /tagWait\('reading', 'your request'\)/); assert.match(side, /tagRetry\(RETRY_REASON\[e\.reason\]/);
+  console.log('  ok round 3: not queued behind a running request; reading and retrying shown beside the avatar');
+}

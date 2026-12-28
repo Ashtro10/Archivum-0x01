@@ -58,12 +58,40 @@ export function phasedWatch({ readMs, gapMs, onStall, onFirst = () => {}, now = 
   return {
     get phase() { return phase; },
     event(e) {
-      if (done) return;
+      // A retry is the model library trying again, not the model writing: it neither starts writing nor resets a limit
+      // (the provider budget counts retries).
+      if (done || e?.type === 'retry') return;
       if (e?.type === 'tool_call_start') tools.add(e.toolCallId);
       else if (e?.type === 'tool_call_end') { tools.delete(e.toolCallId); if (!tools.size) { phase = 'reading'; since = now(); } }
       else if (phase === 'reading') { phase = 'writing'; onFirst(now() - since); }
       arm();
     },
     stop() { done = true; clearTimeout(timer); },
+  };
+}
+
+// CLU round 3: failed responses from the model's server, counted as they happen (the model library retries by itself,
+// out of CLU's sight: a 429 eleven times in 10 s, a 503 for minutes). A request gives up after `maxFails` failed
+// responses (the first try and two retries); a 503 from a server on this computer is often a model still loading, so
+// those get `loadingMs` from the first one. → { failed(what) → null while within budget, else the error; count }.
+const FAIL_WORDS = { 429: ['rate_limit', 'rate limit reached (429 too many requests)'], 529: ['overloaded', 'provider overloaded (529)'], drop: ['stream_stall', 'network error: the connection to the model server dropped'] };
+export function providerBudget({ local = false, maxFails = 3, loadingMs = 45_000, now = () => Date.now() } = {}) {
+  let n = 0, first503 = null, last = null;
+  const error = (what) => {
+    const [reason, words] = FAIL_WORDS[what] ?? ['provider_error', `provider error (${what} from the model server)`];
+    const err = new Error(`Gave up after ${n} tries: ${words}`);
+    err.retryGaveUp = true; err.reason = reason;
+    return err;
+  };
+  return {
+    get count() { return n; },
+    /** The error for the failures so far (a watchdog that fires meanwhile reports these, not "no answer"). */
+    error: () => (last == null ? null : error(last)),
+    failed(what) {
+      n++; last = what;
+      if (local && what === 503) { first503 ??= now(); if (now() - first503 < loadingMs && n < 12) return null; }
+      else if (n < maxFails) return null;
+      return error(what);
+    },
   };
 }

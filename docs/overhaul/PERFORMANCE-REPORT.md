@@ -334,3 +334,139 @@ No installer was built: the brief says after acceptance.
 | Stable Diffusion 1.5, Q8_0 and Q4_0 GGUF (second-state) | 1.8, 1.6 GB | CreativeML OpenRAIL-M | Pictures (§3.8) |
 
 None of them is bundled with CLU or downloaded by it; CLU's default model is unchanged.
+
+---
+
+# Round 3: the latency and web-search bottleneck
+
+Where each number comes from:
+
+- **Stand-in model (simulated):** the real CLU sidecar, driven the way the app drives it, with a stand-in model that
+  waits 9 s before its first word (about what the 4B model takes here to read a chat prompt), or fails on purpose.
+- **Simulated engines:** web-search engines replaced in the test with hanging, refusing or answering stand-ins.
+- **CI, live web:** GitHub's Linux runner, real search engines and pages.
+- **Not measured:** anything on your Windows laptop.
+
+## R3.1 Root causes found
+
+| # | Cause | Effect | Evidence |
+| - | ----- | ------ | -------- |
+| 1 | The instant answers matched only exact wordings: "What is your name, CLU?" (name at the end), "whats ur name", "Your name?", "Who are you, CLU?" went to the model, and greetings and thanks always did | 14 of 20 everyday greeting/identity messages waited for a full model call (9 s with the stand-in; minutes on a slow or busy model) | Stand-in bench, R3.3 |
+| 2 | The search library tries its 5 engines **one after another**, each allowed 8 s, the whole search 40 s | A hanging DuckDuckGo plus a hanging Lite page cost 16.3 s before Brave was even tried; all engines hanging ended in an error after 40 s | Simulated engines, measured on the original code |
+| 3 | **The model library retries a failing server by itself, out of CLU's sight**: CLU's retry budget only saw the retries after they had happened | A 429: 11 requests in 10 s; a 503: 8 requests over 141 s, ended only by the watchdog; a dropped connection: 6 requests over 23 s | Stand-in model that fails on purpose, R3.5 |
+| 4 | My round-1 watchdog took a library retry for the model starting to write | Each retry pushed the limit out by a minute | Found while measuring R3.5; fixed |
+| 5 | While a local model read its prompt, and while the library retried, nothing said so: the panel said "Thinking", and the avatar showed nothing | "Is it working, waiting, retrying or stuck?" | Code reading; now shown |
+
+Not bottlenecks, measured:
+
+- **The live searches themselves on CI:** 1.2–8.2 s each, pages included (`2d8952e`'s CI run, 7 queries).
+- **Duplicate searches:** already merged while in flight and cached for 60 s by the library.
+- **Stop:** it already ends the model request at once. With a stand-in that streams a word every 0.5 s, the request ended on screen in 9 ms and the server saw the connection close at its next write.
+- **Lookups:** they already go through the short Conversation Mode prompt with CLU's own search, so one search and one model call.
+
+## R3.2 Changes
+
+- **`identity.mjs`:**
+  - the name at the end ("…, CLU?"; speech-to-text's "clue"), "ur"/"u"/"r", "Your name?";
+  - **greetings and thanks** answered at once in each character's voice (CLU calm, MALVEX curt, ISHA warm), and only when that is the whole message: "hello, can you check my email?" still goes to the model.
+- **`sidekick.mjs`:**
+  - **answered beside a running request, not queued behind it:** an instant-answer message that doesn't interrupt (typed messages do) is answered at once as a bubble;
+  - **every response from the model server checked as it arrives:** the library's own retries are counted by the **provider budget** (`budget.mjs`):
+    - 3 failed responses (429, 5xx, a dropped connection) end the request;
+    - a 503 from this computer (a model loading) gets 45 s, ended on time;
+    - the request then fails with the same messages and backup-model switching as before;
+  - **"reading your request" and "retrying: rate limit reached" shown beside the avatar** (and in the panel), until the first word.
+- **`budget.mjs`:**
+  - `providerBudget`;
+  - the watchdog ignores the library's retry events.
+- **`patches/apply.mjs` (new; run by `npm ci` as `postinstall`):**
+  - **web search races its engines with a stagger:** the first starts at once, the next when one fails or after 1.5 s without an answer; the first with results wins and the rest are cancelled;
+  - the whole search has 12 s (was 40 s) and says "no results" instead of an "aborted" error;
+  - the patch checks the exact library code it replaces (SHA-256) and refuses to apply if the library changes;
+  - the bundle the app ships contains it (checked in `dist/sidekick.mjs`).
+- **`e2e/research-probe.mjs`:** 20 live searches (13 everyday ones added), with the engines' time apart from page reading; the CI log prints the median, p95 and max.
+
+## R3.3 Greetings and identity: 20 messages (stand-in model, 9 s to its first word)
+
+| | Baseline (`2d8952e`) | This round |
+| - | -: | -: |
+| Messages that needed the model | 14 of 20 | **0 of 20** |
+| Time to the answer: median / p95 / max | 9.01 / 9.02 / 9.04 s | **1 / 2 / 7 ms** |
+
+Per message:
+
+| Message | Baseline `2d8952e` | This round |
+| ------- | -------: | ---------: |
+| "What is your name?", "Who are you?", "Who made you?", "What should I call you?" | 0–6 ms | 0–7 ms |
+| "What is your name, CLU?", "whats ur name", "Your name?", "Who are you, CLU?" | 9.0 s | 1–2 ms |
+| "Hello", "Hello.", "Hi CLU", "Hey there", "Good morning", "Good evening, CLU" | 9.0 s | 0–2 ms |
+| "Thank you.", "Thanks!", "Thanks so much", "Cheers" | 9.0 s | 0–2 ms |
+| "What time is it?", "What's the date today?" | instant (since round 1, `a25b8ad`) | 1 ms |
+
+## R3.4 Ordinary conversation: 20 questions (stand-in model, 9 s)
+
+| | Before round 1 (`3feea56`) | This round |
+| - | -: | -: |
+| First words: median / p95 / max | 9.01 / 11.98 / 11.99 s | 9.01 / 9.02 / 9.05 s |
+| Model calls | 20 | 20 |
+
+These need the model, and they get exactly one call each, as before. The 9 s is the stand-in's own delay. Two of the
+older build's answers took 3 s longer; I haven't traced why, so it isn't claimed as a gain. (This run used the copy
+from before round 1, `3feea56`, not `2d8952e`.)
+
+## R3.5 Failing providers (stand-in model that fails on purpose)
+
+| Failure | Baseline `2d8952e`: time until it gave up / requests | This round | Shown to the user |
+| ------- | ------------------------------------------: | ---------: | ------------------------ |
+| 429 rate limit | 9.6 s / 11 | **1.9 s / 3** | both: "I've hit this model's usage limit. Pick another model…" |
+| 503 (a model on this computer) | 141 s / 8 | **45.5 s / 5** | before: "Flaky stopped answering for 2 minutes"; now: "Flaky is having trouble right now. Try again soon." |
+| Connection dropped | 23.4 s / 6 | **3.4 s / 3** | both: "Can't reach Flaky on this computer." |
+| Never starts | 600 s (round 1: sized to the prompt, 140 s for 3,000 tokens) | unchanged from round 1 | |
+| Stops mid-answer | 483 s (round 1: 60 s) | unchanged from round 1 | |
+
+While it retries, "retrying: rate limit reached" (or "model loading", "connection dropped") shows beside the avatar.
+
+## R3.6 Web search
+
+Simulated engines (`test/websearch-race.test.mjs`; the same simulated engines run against the original library code
+too):
+
+| Case | Original | This round |
+| ---- | -------: | ---------: |
+| DuckDuckGo and its Lite page hang, Brave answers | 16.3 s | **3.3 s** |
+| Three engines refuse at once, the fourth answers | 0.2 s | 0.2 s |
+| Every engine hangs | an "aborted due to timeout" error (at its 40 s deadline) | **"no results" after 12.0 s**, every engine request cancelled |
+| The first engine answers | (one engine asked) | 0.2 s, no other engine asked |
+| Stop during a search | — | returns at once (2.05 s, at the moment of Stop) |
+| The same search again within a minute | cache | cache (no engine asked) |
+
+Live web (CI): the `2d8952e` run's 7 queries took 1.2–8.2 s each, pages included (median 2.9 s). This round's CI run
+measures 20 queries with the patch; see R3.8 for its numbers once it has run.
+
+## R3.7 Not done this round, and why
+
+| Item | Why |
+| ---- | --- |
+| 20 multi-step research tasks, 10 tool-use tasks with a real model | The 4B model here takes minutes per tool request; needs the laptop or CI's slow runs |
+| Online providers' own retries (GLM, OpenAI, Anthropic sign-ins) | They don't go through CLU's transport; only models on this computer and Free Claude Code are covered by the provider budget |
+| Smaller search-result notes for CPU models | Reading the results is likely the larger cost of a lookup on a CPU model (about 1,500 tokens of excerpts); shrinking them risks the answers' accuracy checks, so it needs measuring with a real model first |
+| Windows OCR and UI Automation, region screenshots, vision caching | Need Windows to build and test |
+| Vulkan on the Radeon 860M, thread allocation on the laptop | No GPU here; the laptop isn't connected |
+| CPU and RAM per request | Not recorded by these drivers |
+
+## R3.8 Tests and builds
+
+| Check | Result |
+| ----- | ------ |
+| Full unit suite (`npm test`), with the new `websearch-race`, provider-budget and fast-path tests | PASS |
+| Panel and overlay UI check | PASS |
+| Windows installer build, silent install, launch and uninstall on a clean Windows machine | See the release table below once CI has run |
+| Live web search, 20 queries, with the patch | See below once CI has run |
+
+## R3.9 Files changed
+
+- `CLU-2/showcase/tauri/sidecar/identity.mjs`, `sidekick.mjs`, `budget.mjs`
+- `CLU-2/showcase/tauri/sidecar/patches/apply.mjs` (new), `package.json` (postinstall)
+- `CLU-2/showcase/tauri/sidecar/test/websearch-race.test.mjs` (new), `test/budget.test.mjs`, `test/identity.test.mjs`
+- `CLU-2/showcase/tauri/sidecar/e2e/research-probe.mjs`, `.github/workflows/clu2-e2e.yml` (search times in the log)
+- `docs/overhaul/PERFORMANCE-REPORT.md`

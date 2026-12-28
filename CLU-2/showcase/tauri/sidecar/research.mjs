@@ -73,12 +73,28 @@ const stem = (w) => w.replace(/(ies|es|s)$/, '');
 // Words a question uses that say nothing about its subject ("list", "name", "since"): not counted in title matches.
 const GENERIC = new Set(['list', 'twenty', 'known', 'name', 'names', 'find', 'data', 'since', 'missing', 'number', 'statistics', 'many', 'reliable', 'explain']);
 
-/** Results best-first: by tier, then by how well the title matches the question, then the engine's order. Same page
- * (or site, past two) only once. */
+/**
+ * CLU round 4: a page in another language than the question's. An English question ("Jaghatai Khan") was answered from
+ * French Wikipedia: fr.wikipedia.org counted the same as en.wikipedia.org. Wikis in another language (Wikipedia,
+ * Wiktionary and the like by subdomain, Fandom by its /fr/-style path) rank two tiers lower for a question written in
+ * plain English letters; they are still read when nothing else is there.
+ */
+const WIKI_LANG = /^([a-z]{2,3}(?:-[a-z]+)?)\.(?:m\.)?(?:wikipedia|wiktionary|wikiquote|wikibooks|wikivoyage)\.org$/;
+export function otherLanguage(url, query) {
+  if (/[^\x00-\x7F‘’“”–—…·]/.test(String(query ?? ''))) return false; // not plain English letters: no guess
+  let u; try { u = new URL(url); } catch { return false; }
+  const host = u.hostname.toLowerCase().replace(/^www\./, '');
+  const m = WIKI_LANG.exec(host);
+  if (m) return !['en', 'simple'].includes(m[1]);
+  if (/(^|\.)fandom\.com$/.test(host)) return /^\/(?!wiki\/)[a-z]{2}(?:-[a-z]{2})?\/wiki\//.test(u.pathname);
+  return false;
+}
+/** Results best-first: by tier (two lower for another language's wiki), then by how well the title matches the question,
+ * then the engine's order. Same page (or site, past two) only once. */
 export function rankResults(results, query = '') {
   const perSite = new Map(), seen = new Set();
   return results
-    .map((r) => ({ ...r, tier: tierOf(r.url), match: titleScore(r.title, query) }))
+    .map((r) => { const tier = tierOf(r.url), foreign = otherLanguage(r.url, query); return { ...r, tier: foreign ? Math.min(6, tier + 2) : tier, ...(foreign ? { foreign } : {}), match: titleScore(r.title, query) }; })
     .sort((a, b) => a.tier - b.tier || b.match - a.match || a.rank - b.rank)
     .filter((r) => {
       const key = r.url.replace(/#.*$/, '').replace(/\/$/, '');
@@ -97,6 +113,7 @@ export function pagesToRead(ranked, n = READ_PAGES) {
   for (const r of ranked) {
     if (out.length >= n) break;
     if (good && r.tier >= 6) continue;
+    if (r.foreign && out.length) continue; // another language's page only when it's the first there is (round 4)
     const h = hostOf(r.url);
     if (sites.has(h)) continue;
     sites.add(h); out.push(r);
@@ -105,7 +122,7 @@ export function pagesToRead(ranked, n = READ_PAGES) {
   // page about the subject (a section-level article ranked second) isn't left unread behind a broader one.
   for (const r of ranked) {
     if (out.length >= n) break;
-    if (out.includes(r) || r.tier > 3 || out.filter((x) => hostOf(x.url) === hostOf(r.url)).length >= 2) continue;
+    if (out.includes(r) || r.foreign || r.tier > 3 || out.filter((x) => hostOf(x.url) === hostOf(r.url)).length >= 2) continue;
     out.push(r);
   }
   return out;
@@ -285,7 +302,10 @@ export async function wikiSearch(query, { signal, fetchImpl = fetch, perWiki = 4
     // key words ("primarchs legions", not "primarchs warhammer legions").
     const key = keyTerms(w.franchise ? query.replace(w.franchise, ' ') : query);
     // The full question, then its key words; each on the wiki's API (Lexicanum's has two possible addresses).
-    for (const [api, q] of [].concat(w.api).flatMap((a) => (key && key !== query ? [query, key] : [query]).map((x) => [a, x]))) {
+    // CLU round 4: and its two longest words, when three still found nothing ("bones adult human" → "bones adult").
+    const key2 = keyTerms(w.franchise ? query.replace(w.franchise, ' ') : query, 2);
+    const tries = [query, ...(key && key !== query ? [key] : []), ...(key2 && key2 !== key && key2 !== query ? [key2] : [])];
+    for (const [api, q] of [].concat(w.api).flatMap((a) => tries.map((x) => [a, x]))) {
       const url = `${api}?action=query&list=search&format=json&srlimit=${perWiki}&srsearch=${encodeURIComponent(q)}`;
       try {
         if (await guard(url)) return [];
@@ -408,7 +428,9 @@ export async function readPage(fetchTool, url, context, ms, { guard, fetchImpl, 
 }
 
 // wikiApi: read Wikimedia pages through their API (the app and the probe turn it on; tests stay offline without it).
-export function withResearch(searchTool, fetchTool, { budgetMs = READ_BUDGET_MS, pageMs = PAGE_MS, pages = READ_PAGES, wikis = wikiSearch, guard, wikiApi = false } = {}) {
+// CLU round 4: onTiming({ searchMs, wikiMs, readMs, extractMs, buildMs, pages, read, chars }) after each research: where
+// its time went (the engines, the wikis' search, fetching pages, picking passages, building the text for the model).
+export function withResearch(searchTool, fetchTool, { budgetMs = READ_BUDGET_MS, pageMs = PAGE_MS, pages = READ_PAGES, wikis = wikiSearch, guard, wikiApi = false, onTiming = null } = {}) {
   return {
     ...searchTool,
     description: `${searchTool.description} Results come ranked (official and reference sources first) with excerpts read from the top pages.`,
@@ -416,7 +438,9 @@ export function withResearch(searchTool, fetchTool, { budgetMs = READ_BUDGET_MS,
       const query = String(args?.query ?? '');
       // A wider pool to rank from; the model's own max_results still caps what's shown.
       const shown = Math.min(args?.max_results ?? 6, 10);
+      const T = { searchMs: 0, wikiMs: 0, readMs: 0, extractMs: 0, buildMs: 0 }; let t = Date.now();
       const raw = await searchTool.execute({ ...args, max_results: Math.max(shown, 8) }, context);
+      T.searchMs = Date.now() - t;
       const text = typeof raw === 'string' ? raw : raw?.content;
       let results = parseResults(text);
       // A side search's own answer (Claude Code's) is already researched: as it was.
@@ -424,7 +448,9 @@ export function withResearch(searchTool, fetchTool, { budgetMs = READ_BUDGET_MS,
       let footer = /\n\(\d+ results? from [^\n]*\)\s*$/.exec(text)?.[0]?.trim() ?? '';
       // Nothing from the engines, or nothing better than community pages: the reference wikis too.
       if (!results.length || Math.min(...results.map((r) => tierOf(r.url))) > 2) {
+        t = Date.now();
         const extra = await wikis(query, { signal: context?.signal, ...(guard ? { guard } : {}) });
+        T.wikiMs = Date.now() - t;
         if (extra.length) { results = [...results, ...extra]; footer = `${footer ? `${footer} ` : ''}(and ${extra.length} from reference wikis' own search)`.trim(); }
       }
       if (!results.length) return raw;
@@ -434,12 +460,20 @@ export function withResearch(searchTool, fetchTool, { budgetMs = READ_BUDGET_MS,
       if (targets.length && fetchTool) {
         // Each page on its own, side by side, with its own time limit: one slow page no longer loses the others.
         const all = AbortSignal.timeout(budgetMs);
+        t = Date.now();
         const got = await Promise.all(targets.map((r) => readPage(fetchTool, r.url, { ...context, signal: context?.signal ? AbortSignal.any([context.signal, all]) : all }, pageMs, { ...(guard ? { guard } : {}), wikiApi })));
+        T.readMs = Date.now() - t;
         context?.signal?.throwIfAborted?.();
+        t = Date.now();
         read = targets.map((r, i) => ({ ...r, ok: got[i] != null, passages: got[i] != null ? relevantPassages(got[i], query) : [] })).filter((r) => r.ok);
+        T.extractMs = Date.now() - t;
       }
+      t = Date.now();
       const figures = ASKS_FOR_FIGURES.test(query) ? hasYearlyFigures(read.flatMap((r) => r.passages)) : null;
-      return researchText(query, ranked, read, footer, { figures });
+      const out = researchText(query, ranked, read, footer, { figures });
+      T.buildMs = Date.now() - t;
+      try { onTiming?.({ ...T, pages: targets.length, read: read.length, chars: String(out).length }); } catch {}
+      return out;
     },
   };
 }

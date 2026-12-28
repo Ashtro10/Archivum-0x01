@@ -16,7 +16,8 @@
     "build": "./bundle.sh",
     "test": "node test/run.mjs",
     "test:live": "node bench/memory.mjs",
-    "postinstall": "node patches/apply.mjs"
+    "postinstall": "node patches/apply.mjs",
+    "bench:device": "node e2e/devbench.mjs"
   },
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "0.3.321",

@@ -10,11 +10,11 @@ import { fileURLToPath } from 'node:url';
 const ok = (m) => console.log(`  ok ${m}`);
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const lib = fs.readFileSync(path.join(HERE, '..', 'node_modules', '@kenkaiiii', 'ggcoder', 'dist', 'tools', 'web-search.js'), 'utf8');
-assert(lib.includes('/* CLU patch: websearch-race */') && lib.includes('/* CLU patch: websearch-deadline'), 'the patch is applied (npm ci runs patches/apply.mjs)');
+assert(lib.includes('/* CLU patch: websearch-race v2 */') && lib.includes('/* CLU patch: websearch-deadline'), 'the patch is applied (npm ci runs patches/apply.mjs)');
 ok('the dependency patch is in place');
 
 // One results page every engine's parser reads (DuckDuckGo's, Brave's and Bing's markup).
-const page = (q) => `<html><body><ol>${[1, 2, 3].map((i) => `<li class="b_algo"><div class="result snippet"><h2><a class="result__a result-header" href="https://example${i}.org/${encodeURIComponent(q.replace(/ /g, '-'))}">Result ${i} about ${q}</a></h2><p class="result__snippet snippet-description">Snippet ${i} for ${q}, with enough words to count as a snippet.</p></div></li>`).join('')}</ol></body></html>`;
+const page = (q, ids = [1, 2, 3, 4, 5]) => `<html><body><ol>${ids.map((i) => `<li class="b_algo"><div class="result snippet"><h2><a class="result__a result-header" href="https://example${i}.org/${encodeURIComponent(q.replace(/ /g, '-'))}">Result ${i} about ${q}</a></h2><p class="result__snippet snippet-description">Snippet ${i} for ${q}, with enough words to count as a snippet.</p></div></li>`).join('')}</ol></body></html>`;
 const alive = setInterval(() => {}, 1000); // the library's timeout timers don't keep a test process alive
 // behaviour per engine host: 'hang' (never answers until cancelled), 'block' (429 at once), ['ok', ms], ['empty', ms]
 let plan = {}, hits = [], aborted = 0;
@@ -28,7 +28,7 @@ globalThis.fetch = (url, init = {}) => {
     const reply = (status, body) => { init.signal?.removeEventListener('abort', onAbort); resolve(new Response(body, { status, headers: { 'content-type': 'text/html' } })); };
     if (b === 'hang') return;
     if (b === 'block') return reply(429, 'Too many requests');
-    const [kind, ms] = b; setTimeout(() => reply(200, kind === 'ok' ? page(new URL(String(url)).searchParams.get('q') ?? 'x') : '<html><body>nothing</body></html>'), ms);
+    const [kind, ms, ids] = b; setTimeout(() => reply(200, kind === 'ok' ? page(new URL(String(url)).searchParams.get('q') ?? 'x', ids) : '<html><body>nothing</body></html>'), ms);
     void t;
   });
 };
@@ -81,5 +81,33 @@ plan = { 'html.duckduckgo.com': ['ok', 100] }; await search('sixth case'); hits 
 r = await search('sixth case');
 assert.deepEqual(hits, []); assert(r.ms < 50);
 ok('a repeated search within a minute comes from the cache');
+// 7. (v2) A thin first answer (2 results) waits for one more engine, and the two are merged, duplicates dropped.
+plan = { 'html.duckduckgo.com': ['ok', 100, [1, 2]], 'lite.duckduckgo.com': 'block', 'search.brave.com': ['ok', 300, [2, 3, 4]] };
+r = await search('seventh case');
+for (const i of [1, 2, 3, 4]) assert.match(r.out, new RegExp(`Result ${i} about seventh case`));
+assert.equal((r.out.match(/Result 2 about seventh case/g) ?? []).length, 1, 'the same page once');
+assert(r.ms < 1500, `merged in ${r.ms} ms`);
+ok(`a thin first answer (2 results) is merged with the next engine's: 4 different results in ${r.ms} ms`);
+
+// 8. (v2) A thin answer and no other engine answering: the thin answer, after at most the 1.2 s wait.
+plan = { 'html.duckduckgo.com': ['ok', 100, [1, 2]], 'lite.duckduckgo.com': 'hang', 'search.brave.com': 'hang', 'www.bing.com': 'hang', 'www.google.com': 'hang' };
+r = await search('eighth case');
+assert.match(r.out, /Result 2 about eighth case/); assert(r.ms < 1500, `${r.ms} ms`);
+ok(`a thin answer with nothing to merge comes back after ${r.ms} ms`);
+
+// 9. (v2) No "Search deadline passed" warning after a search that finished (v1 logged one 12 s after every search).
+{
+  const logFile = path.join(fs.mkdtempSync(path.join((await import('node:os')).tmpdir(), 'clu-wslog-')), 'gg.log');
+  const lg = await import(new URL('../node_modules/@kenkaiiii/ggcoder/dist/core/logger.js', import.meta.url).href);
+  lg.initLogger(logFile, { version: 'test' });
+  plan = { 'html.duckduckgo.com': ['ok', 100] };
+  await search('ninth case');
+  await new Promise((res) => setTimeout(res, 12_600));
+  const text = fs.existsSync(logFile) ? fs.readFileSync(logFile, 'utf8') : '';
+  assert(text.includes('Search engine attempt completed'), 'the log works');
+  assert(!text.includes('Search deadline passed'), 'no deadline warning after a finished search');
+  lg.closeLogger?.();
+  ok('no false "Search deadline passed" warning 12 s after a finished search');
+}
 globalThis.fetch = realFetch; clearInterval(alive);
 console.log('websearch-race (round 3) tests: passed');

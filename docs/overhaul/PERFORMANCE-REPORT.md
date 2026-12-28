@@ -487,3 +487,103 @@ https://github.com/Ashtro10/Archivum-0x01/releases/download/clu-dev/CLU-Setup.ex
 - `CLU-2/showcase/tauri/sidecar/test/websearch-race.test.mjs` (new), `test/budget.test.mjs`, `test/identity.test.mjs`
 - `CLU-2/showcase/tauri/sidecar/e2e/research-probe.mjs`, `.github/workflows/clu2-e2e.yml` (search times in the log)
 - `docs/overhaul/PERFORMANCE-REPORT.md`
+
+---
+
+# Round 4: profiling, search quality, hosted retries
+
+**Not measured on the EliteBook.** It isn't connected to this session: no computer folders are shared with it. So no
+result below comes from your laptop. What exists for that is `npm run bench:device` (`docs/overhaul/benchmarks/README.md`),
+which measures every stage on your computer, with your model, and writes its results to `docs/overhaul/benchmarks/`.
+
+## R4.1 Root causes found this round
+
+| # | Cause | Effect | Category |
+| - | ----- | ------ | -------- |
+| 1 | French Wikipedia ranked the same as English Wikipedia (one "wikipedia.org" rule) | "Jaghatai Khan" was answered from French Wikipedia | Live web (CI), round 3 |
+| 2 | The reference-wiki search tried the full question, then three key words, and gave up | "how many bones in the adult human body" found nothing there, and only dictionary.com was read | Live web (CI), round 3 |
+| 3 | The first engine to answer won, however few its results | A thin answer (1–2 results) was all the ranking got | Code |
+| 4 | Round 3's 12 s deadline listener stayed after a search finished | "Search deadline passed" logged 12 s after every successful search | Simulated engines |
+| 5 | GLM's requests didn't go through CLU's transport, so its retries were out of the budget | An unreachable GLM: 6 requests and 26.1 s before the switch to the model on this computer | Simulated GLM |
+| 6 | The full agent's prompt | About 9,000 estimated tokens per tool request: 38 tool definitions are 19,554 characters (~5,400 tokens) and the system prompt 11,672 (~3,200). A chat request is ~510 tokens | Real sidecar, recording stand-in |
+
+On cause 6: the largest tool definitions are `send_agent` (2,125 characters), `remember_commitment` (1,311),
+`web_search` (1,103), `plan_steps` (925) and `edit_file` (897). The system prompt's largest parts are the drawing
+walkthrough guidance (1,550) and the reply style (1,326). Taking parts out of the system prompt per request would break
+the model server's prompt cache, which matters more on a CPU than the text: rounds 1 and 3 measured that each request
+repeats the one before it from the start (93–97%). **Not changed this round:** cutting them needs answer-quality tests
+with a real model, and the device benchmark will show how much the 9,000 tokens actually cost on the laptop.
+
+The hosted SDKs don't retry on their own: gg-ai creates its Anthropic and OpenAI clients with `maxRetries: 0`, and the
+agent loop (gg-agent) owns the retries. ChatGPT and Claude sign-ins keep that loop; GLM now also goes through CLU's
+counted transport.
+
+## R4.2 Changes
+
+- **Device benchmark** (`e2e/devbench.mjs`, `npm run bench:device`; the sidecar logs `prompt_parts`, `research_timing`
+  and the `modelStart`, `headers` and `firstReasoning` stages for it, and for any request).
+- **Search** (`patches/apply.mjs` v2): a first answer with fewer than 4 results waits up to 1.2 s for one more engine
+  and the two are merged, duplicates dropped; a full first answer still returns at once. No deadline warning after a
+  finished search. An earlier version of the patch is upgraded in place.
+- **Ranking** (`research.mjs`): a wiki page in another language than an English question's ranks two tiers lower, and
+  is read only when nothing else is (a question with non-English letters keeps them); the wiki search tries two key
+  words after three.
+- **GLM** (`sidekick.mjs`): its requests go through the same counted transport as local models (the provider budget;
+  timings).
+- **Tests:** `test/research-r4.test.mjs` (the three round-3 misses, the timing report, the GLM wiring), and more
+  `websearch-race` cases (merging, a thin answer, no false warning). The GLM routing tests that started with
+  "Hello" use questions now, since greetings are answered without a model.
+
+## R4.3 Results, by where they were measured
+
+### A. CI (GitHub's runners)
+
+See R4.5 for this round's runs: the Windows installer, the full test suite on Windows, the end-to-end run, and the
+live-web research (20 searches, including the three round-3 misses).
+
+### B. Simulated (stand-in models and engines, the real sidecar)
+
+| Test | Before | After |
+| ---- | -----: | ----: |
+| GLM unreachable (automatic routing): requests to GLM, time until the model on this computer answered | 6, 26.1 s | **3, 6.1 s** (same handover message) |
+| A thin first engine answer (2 results) and a second engine with 3 (one of them the same) | 2 results | **4 different results**, in 0.4 s |
+| A thin answer and every other engine hanging | (returned at once) | after 1.3 s, the thin answer |
+| "Search deadline passed" logged after a finished search | yes, 12 s later | **no** (tested: waits out the 12 s) |
+| "Jaghatai Khan" pages read, from its round-3 results | fr.wikipedia.org | **Lexicanum, then the Fandom wiki** (French only if nothing else) |
+| "How many bones": the wikis' search | full question, 3 words: nothing | **then 2 words: "Human skeleton"** (stand-in wiki) |
+| No engine results | the wikis answer | the wikis answer, the fact (206) and its source reach the answer (regression test) |
+| Device benchmark itself, with the 2 s stand-in on this container | — | runs: 16 tasks, stages and prompt parts recorded; chat prompt ~507–555 tokens, tool requests ~9,200–9,700 |
+
+### C. The EliteBook
+
+**Nothing measured.** Still to measure there with `npm run bench:device`:
+
+| What | How the benchmark reports it |
+| ---- | ---------------------------- |
+| The model, quantisation and server | from your settings; `ollama.loaded` |
+| Radeon 860M use | `gpuShare` (the share of the model in GPU memory, from Ollama) and GPU utilisation from Windows counters |
+| Vulkan | the devices `vulkaninfo` lists; whether the server uses it shows in `gpuShare` and GPU utilisation |
+| Flash attention, KV-cache type, parallel slots | the Ollama settings in your user environment (not changed by the benchmark) |
+| XDNA 2 NPU | whether Windows lists an NPU device. Ollama and llama.cpp don't use it; nothing here claims they do |
+| Prompt tokens, time to first words, writing speed, total time, CPU, RAM | per task |
+| Search and page-reading times | per web and research task |
+| Answer quality | right or wrong on the 20 checked questions and the follow-up memory check |
+
+Then, one at a time and only if the measurements point to it: flash attention, Vulkan offload, thread count, the KV
+cache, and a second Ollama slot so the chat prompt and the tool prompt stay cached together. None of it has been
+changed on your computer.
+
+## R4.4 Files changed
+
+- `CLU-2/showcase/tauri/sidecar/e2e/devbench.mjs` (new), `package.json` (`bench:device`)
+- `CLU-2/showcase/tauri/sidecar/sidekick.mjs`: stage marks, prompt parts, research timing, the counted transport for GLM
+- `CLU-2/showcase/tauri/sidecar/research.mjs`: language-aware ranking, the two-word wiki search, timing
+- `CLU-2/showcase/tauri/sidecar/tools.mjs`: passes the research timing on
+- `CLU-2/showcase/tauri/sidecar/patches/apply.mjs`: v2 (merging, no false warning, upgrade in place)
+- `CLU-2/showcase/tauri/sidecar/test/research-r4.test.mjs` (new), `test/websearch-race.test.mjs`, `test/watchdog.test.mjs`
+- `CLU-2/showcase/tauri/sidecar/e2e/run.mjs`: GLM routing tests ask questions, not greetings
+- `docs/overhaul/benchmarks/README.md` (new), `docs/overhaul/PERFORMANCE-REPORT.md`
+
+## R4.5 Builds and CI
+
+(Filled in below once CI has run.)

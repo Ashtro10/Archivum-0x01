@@ -545,12 +545,12 @@ const brainCheck = async (r, extra = {}) => {
     events: logs.filter((l) => kinds.includes(l.kind)).map((l) => ({ kind: l.kind, ...l.data })), tools: r.tools.map((t) => t.name), ...extra };
 };
 const glmTests = {
-  G1: { q: 'Hello there.', before: glmSetup('ok'), check: (r) => brainCheck(r) },
+  G1: { q: 'Tell me one fun fact.', before: glmSetup('ok'), check: (r) => brainCheck(r) },
   G2: { keep: true, q: 'My name is Zed. Please remember it.', before: glmSetup('ok'), check: (r) => brainCheck(r) },
   // GLM goes away mid-conversation: this request fails on GLM, is answered by the local model (which has the history).
   G3: { keep: true, q: 'What is my name?', before: glmSetup('dead'), check: (r) => brainCheck(r, { remembersName: /Your name is Zed/.test(r.reply) }) },
   // Still unreachable: straight to the local model, no new request to GLM.
-  G4: { keep: true, q: 'Hello again.', before: glmSetup('dead', 3000), check: (r) => brainCheck(r) },
+  G4: { keep: true, q: 'Tell me another fun fact.', before: glmSetup('dead', 3000), check: (r) => brainCheck(r) },
   G5: { keep: true, q: 'Is GLM back yet?', before: glmSetup('limit', 3000), check: (r) => brainCheck(r) },
   G6: { keep: true, q: 'And now?', before: glmSetup('quota', 3000), check: (r) => brainCheck(r) },
   // Back: checked (GET /models), then GLM answers again, saying so; the name is still known.
@@ -562,7 +562,7 @@ const glmTests = {
   G10: { keep: true, q: '[tool] Find calc.js for me.', before: glmSetup('ok', 0, async () => { send({ type: 'panel_key', provider: 'glm', kind: 'glm', key: 'test-key-2' }); await sleep(1500); }), check: (r) => brainCheck(r) },
   // Manual override: they pick the local model; GLM works but isn't used, and the choice is kept. Then automatic again.
   G11: { keep: true, q: '[tool] Find calc.js again.', before: glmSetup('ok', 0, async () => { send({ type: 'menu', id: `model:local:${OFFLINE}` }); await sleep(1000); }), check: (r) => brainCheck(r) },
-  G12: { keep: true, q: 'Hello once more.', before: glmSetup('ok', 0, async () => { send({ type: 'menu', id: 'routing' }); await sleep(1000); }), check: (r) => brainCheck(r) },
+  G12: { keep: true, q: 'One more fun fact, please.', before: glmSetup('ok', 0, async () => { send({ type: 'menu', id: 'routing' }); await sleep(1000); }), check: (r) => brainCheck(r) },
   // GLM drops the connection partway through an answer: what it had said isn't silently lost; the request finishes once.
   G13: { keep: true, q: 'Tell me a short story.', before: glmSetup('partial'), check: (r) => brainCheck(r, { partialKept: /The first half of an answer from GLM/.test(r.reply) }) },
 };

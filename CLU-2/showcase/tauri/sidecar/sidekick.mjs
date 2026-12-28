@@ -912,6 +912,8 @@ const { tools, hands, whereNow, frontNow: frontData, frontBounds, ink, nextTurn,
   // 1568 px and ~45 s at 1024, and pointed as well at 1024 (it could no longer read the 1568 px one at all). Online
   // models keep Claude's 1568 px cap.
   shotMax: () => (onThisComputer() ? 1024 : 1568),
+  // CLU round 4: where each research's time went (research.mjs onTiming): the engines, pages, passages, the text built.
+  onResearchTiming: (t) => logLine('research_timing', t),
   jobs: { changed: () => { scheduleJobs(); panel(); }, run: (id) => runJob(getJob(id), { now: true }) },
   skills: { changed: () => panel(), used: (s) => { skillsUsed.add(s.slug); } },
   saveAvatarPin: (pin) => { if (pin) config.avatarPin = pin; else delete config.avatarPin; saveConfig(); },
@@ -1427,7 +1429,7 @@ function makeAgent(cc) {
     baseUrl: credsBaseUrl,
     // CLU 2: a model on this computer or through Free Claude Code may reason for minutes before its first word; the
     // stream is watched so that counts as activity for the watchdog (agentstream.mjs; the reasoning itself is never kept).
-    ...(config.provider === 'local' ? { fetch: localTransport } : {}),
+    ...(config.provider === 'local' ? { fetch: localTransport } : config.provider === GLM ? { fetch: hostedTransport } : {}),
   });
 }
 let onModelActivity = null; // set for the request under way: reasoning seen in the model's stream
@@ -1452,13 +1454,35 @@ let modelAnswered = 0;
 // (it retried a 429 eleven times in 10 s, a 503 for minutes, before CLU heard anything): a failed one goes to the
 // request's provider budget (onProviderFail), which ends the request once it's spent.
 let onProviderFail = null;
-const localTransport = watchReasoning(async (url, init) => {
+// CLU round 4: the request under way sees each model call start (with its body, for the size of its parts) and its
+// response headers arrive (request_stages modelStart, headers; prompt_parts).
+let onModelCall = null, onModelHeaders = null;
+/** A model request's body → the size of its parts, in characters (token counts are estimates: characters / 3.6). */
+function promptParts(body) {
+  let j; try { j = JSON.parse(typeof body === 'string' ? body : ''); } catch { return null; }
+  const msgs = Array.isArray(j?.messages) ? j.messages : [];
+  const len = (c) => (typeof c === 'string' ? c.length : Array.isArray(c) ? c.reduce((n, p) => n + (typeof p?.text === 'string' ? p.text.length : 0), 0) : 0);
+  const images = msgs.reduce((n, m) => n + (Array.isArray(m.content) ? m.content.filter((p) => p?.type === 'image_url' || p?.type === 'image').length : 0), 0);
+  const lastUser = msgs.map((m) => m.role).lastIndexOf('user');
+  const system = msgs.filter((m) => m.role === 'system' || m.role === 'developer').reduce((n, m) => n + len(m.content), 0);
+  const user = lastUser >= 0 ? len(msgs[lastUser].content) : 0;
+  const all = msgs.reduce((n, m) => n + len(m.content) + JSON.stringify(m.tool_calls ?? '').length - 2, 0);
+  const tools = Array.isArray(j?.tools) ? JSON.stringify(j.tools).length : 0;
+  return { system, tools, toolCount: Array.isArray(j?.tools) ? j.tools.length : 0, history: Math.max(0, all - system - user), user, messages: msgs.length, images, estTokens: Math.round((all + tools) / 3.6) };
+}
+// The request's model calls, counted and timed (onModelCall, onModelHeaders, the provider budget), over `base`.
+const countedTransport = (base) => watchReasoning(async (url, init) => {
   let r;
-  try { r = await (slotOn() ? chatSlotFetch : plainTransport)(url, init); }
+  try { onModelCall?.(init); } catch {}
+  try { r = await base(url, init); onModelHeaders?.(r.status); }
   catch (e) { if (!init?.signal?.aborted) onProviderFail?.('drop'); throw e; }
   if (r.status === 429 || r.status >= 500) onProviderFail?.(r.status); else modelAnswered = Date.now();
   return r;
 }, () => onModelActivity?.());
+const localTransport = countedTransport((url, init) => (slotOn() ? chatSlotFetch : plainTransport)(url, init));
+// CLU round 4: GLM (online) through the same counting transport: an unreachable GLM cost 6 requests and 26 s before
+// the request went to the model on this computer, its retries out of CLU's sight. Sign-in providers keep their own.
+const hostedTransport = countedTransport((url, init) => plainTransport(url, init));
 let credsBaseUrl;
 // CLU 2: the conversation agent's requests: thinking off (convo.mjs noThinkFetch), except through Free Claude Code,
 // which passes requests on to other services.
@@ -2170,7 +2194,7 @@ async function chatTurn(sent, words, { companion = null, image = false } = {}) {
     cacheRetention: 'long', promptCacheKey: session?.id ? `roamies-${session.id}-chat` : undefined, transportSessionId: session?.id ? `roamies-${session.id}` : undefined,
     resolveCredentials: async () => { const c = await credsFor(); return { apiKey: c.accessToken, ...(c.accountId !== undefined ? { accountId: c.accountId } : {}) }; },
     baseUrl: credsBaseUrl,
-    ...(config.provider === 'local' ? { fetch: chatTransport } : {}),
+    ...(config.provider === 'local' ? { fetch: chatTransport } : config.provider === GLM ? { fetch: hostedTransport } : {}),
   });
   return { agent: chat, content, sent, base: hist.length, recall, handedOff: false, companion, primed: `${config.model}\n${chatSystemNow(companion)}` === primedKey };
 }
@@ -2519,7 +2543,10 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     modelAnswered = 0; waitNote = null; clearTimeout(waitTimer);
     if (viaFcc()) waitTimer = setTimeout(() => { if (busy && !modelAnswered && !ctl.signal.aborted) { waitNote = `Waiting for ${whoFailed(null)} to answer`; logLine('fcc_waiting', { turn, ms: Date.now() - use.t }); panel(); menu(); } }, 20_000);
     // CLU 2: reasoning in the stream is the model working (the watchdog waits on); a keep-alive ping isn't.
-    onModelActivity = () => watch?.event({ type: 'model_activity' });
+    onModelActivity = () => { mark('firstReasoning'); watch?.event({ type: 'model_activity' }); };
+    let calls = 0;
+    onModelCall = (init) => { calls++; mark('modelStart'); const p = promptParts(init?.body); if (p) logLine('prompt_parts', { turn, call: calls, mode: mode?.mode ?? null, ...p }); };
+    onModelHeaders = () => mark('headers');
     // CLU round 3: the provider budget (budget.mjs): failed responses from the model's server, counted as they happen.
     fails = providerBudget({ local });
     onProviderFail = (what) => {
@@ -2751,7 +2778,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     }
   } finally {
     watch?.stop();
-    clearTimeout(deadline); onModelActivity = null; onToolStop = null; onProviderFail = null;
+    clearTimeout(deadline); onModelActivity = null; onToolStop = null; onProviderFail = null; onModelCall = null; onModelHeaders = null;
     busy = false; turnVoice = null; turnImage = null; waitNote = null; clearTimeout(waitTimer); clearTimeout(readingTimer); clearTimeout(loadingTimer); loadingTimer = null; untagWait(); untagWait = () => {}; tagRetry = () => {}; clearTimeout(remarkOpen); clearTimeout(remarkWait);
     if (controller.signal.aborted) holdWake(false); // stopped: let go of the wake hold now, not when the reply would have ended
     stir(); saidCap = setTimeout(() => { saidPending = false; holdWake(false); stir(); }, 90_000);

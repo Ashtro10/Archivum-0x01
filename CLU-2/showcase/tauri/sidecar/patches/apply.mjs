@@ -13,13 +13,22 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const MARK = '/* CLU patch: websearch-race */';
+const MARK = '/* CLU patch: websearch-race v2 */';
+const OURS = '/* CLU patch: websearch-race'; // any version of ours: replaced by the current one
 const FILE = path.join(HERE, '..', 'node_modules', '@kenkaiiii', 'ggcoder', 'dist', 'tools', 'web-search.js');
 const sha = (s) => createHash('sha256').update(s).digest('hex');
 
 const RACE = `async function performSearch(query, maxResults, filters, signal, getNetworkPolicy) {
     ${MARK}
-    const HEDGE_MS = 1500;
+    const HEDGE_MS = 1500, FUSE_MS = 1200;
+    // v2 (CLU round 4): a first answer with few results waits up to FUSE_MS for one more engine and the two are merged
+    // (duplicates dropped), so a thin or poor first answer isn't all the ranking gets; a full one returns at once.
+    const keyOf = (u) => { try { const x = new URL(String(u)); return (x.hostname.replace(/^www[.]/, "") + x.pathname.replace(/[/]+$/, "") + x.search).toLowerCase(); } catch { return String(u).toLowerCase(); } };
+    const merge = (a, b) => {
+        const seen = new Set(a.results.map((r) => keyOf(r.url)));
+        const more = b.results.filter((r) => !seen.has(keyOf(r.url)));
+        return more.length ? { ...a, results: [...a.results, ...more].slice(0, Math.max(maxResults, 8)), engine: \`\${a.engine} + \${b.engine}\` } : a;
+    };
     const unavailableEngines = [];
     const stop = new AbortController();
     const all = AbortSignal.any([signal, stop.signal]);
@@ -53,12 +62,20 @@ const RACE = `async function performSearch(query, maxResults, filters, signal, g
         }
     };
     return await new Promise((resolve, reject) => {
-        let next = 0, live = 0, settled = false, timer = null;
-        const end = (fn, v) => { if (settled) return; settled = true; clearTimeout(timer); stop.abort(); fn(v); };
+        let next = 0, live = 0, settled = false, timer = null, got = null, fuseTimer = null, none = null;
+        const end = (fn, v) => { if (settled) return; settled = true; clearTimeout(timer); clearTimeout(fuseTimer); signal.removeEventListener("abort", none); stop.abort(); fn(v); };
+        const found = (r) => {
+            if (got) return end(resolve, merge(got, r));
+            got = r;
+            if (r.results.length >= Math.min(maxResults, 4)) return end(resolve, got);
+            fuseTimer = setTimeout(() => end(resolve, got), FUSE_MS);
+            if (live === 0) launch();
+        };
         const launch = () => {
             clearTimeout(timer);
             if (settled) return;
             if (next >= ENGINES.length) {
+                if (live === 0 && got) return end(resolve, got);
                 if (live === 0) {
                     if (unavailableEngines.length === ENGINES.length) log("WARN", "web-search", "All search engines unavailable", { engines: unavailableEngines.join(",") });
                     end(resolve, { results: [], engine: "DuckDuckGo", stats: emptyFilterStats() });
@@ -67,12 +84,13 @@ const RACE = `async function performSearch(query, maxResults, filters, signal, g
             }
             const engine = ENGINES[next++];
             live++;
-            attempt(engine).then((r) => { live--; if (r) end(resolve, r); else launch(); }, () => { live--; if (!signal.aborted) launch(); });
+            attempt(engine).then((r) => { live--; if (r) found(r); else launch(); }, () => { live--; if (!signal.aborted) launch(); });
             if (next < ENGINES.length) timer = setTimeout(launch, HEDGE_MS);
         };
         // signal is the whole search's deadline (cachedSearch; the caller's own Stop is handled there): when it passes,
         // the search ends with what it has, nothing, and says so, instead of an "aborted" error.
-        const none = () => { log("WARN", "web-search", "Search deadline passed", { engines: unavailableEngines.join(",") }); end(resolve, { results: [], engine: "DuckDuckGo", stats: emptyFilterStats() }); };
+        // (Only while the search is still going: v1 logged this 12 s after every search, finished or not.)
+        none = () => { if (settled) return; if (got) return end(resolve, got); log("WARN", "web-search", "Search deadline passed", { engines: unavailableEngines.join(",") }); end(resolve, { results: [], engine: "DuckDuckGo", stats: emptyFilterStats() }); };
         if (signal.aborted) return none();
         signal.addEventListener("abort", none, { once: true });
         launch();
@@ -93,7 +111,8 @@ for (const p of PATCHES) {
     src[p.file] = s.replace(p.exact, p.text);
   } else {
     const a = s.indexOf(p.from), b = s.indexOf(p.to);
-    if (a < 0 || b < a || sha(s.slice(a, b)) !== p.sha) throw new Error(`patch ${p.name}: the code it replaces in ${p.file} has changed (the dependency was updated): not applied`);
+    const ours = a >= 0 && b > a && s.slice(a, b).includes(OURS); // an earlier version of this patch: replaced
+    if (a < 0 || b < a || (!ours && sha(s.slice(a, b)) !== p.sha)) throw new Error(`patch ${p.name}: the code it replaces in ${p.file} has changed (the dependency was updated): not applied`);
     src[p.file] = s.slice(0, a) + p.text + s.slice(b);
   }
   console.log(`patch ${p.name}: applied`);

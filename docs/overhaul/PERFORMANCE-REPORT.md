@@ -584,6 +584,30 @@ changed on your computer.
 - `CLU-2/showcase/tauri/sidecar/e2e/run.mjs`: GLM routing tests ask questions, not greetings
 - `docs/overhaul/benchmarks/README.md` (new), `docs/overhaul/PERFORMANCE-REPORT.md`
 
-## R4.5 Builds and CI
+## R4.5 Builds and CI (A: GitHub's runners)
 
-(Filled in below once CI has run.)
+| Check | Result |
+| ----- | ------ |
+| Full unit suite, here and on Windows CI | PASS |
+| Panel and overlay UI check | PASS |
+| Windows installer (`3582890`): built, the patch applied, silent install, launch and uninstall on a clean Windows machine | PASS |
+| End-to-end run with real local models | PASS |
+| Live web, 20 searches (Linux runner) | engines median 0.9 s, p95 1.0 s, max 1.2 s; whole research median 3.0 s, p95 7.5 s, max 10.7 s; the expected fact in 17 of 20; no false deadline warning |
+
+The three round-3 misses on the live web this time:
+
+| Query | Round 3 | Round 4 |
+| ----- | ------- | ------- |
+| "how many bones in the adult human body" | dictionary.com only, fact missing | English Wikipedia and the Cleveland Clinic, **fact found** |
+| "Jaghatai Khan" | French Wikipedia | English Wikipedia (no engine answered; the wikis did), **fact still missing** |
+| A search with no engine results | the wikis answered | the same (W2 above) |
+
+Why "Jaghatai Khan" still misses: asked bare, with no Warhammer word, it doesn't bring in the Warhammer wikis, and
+English Wikipedia's page under that name is likely the historical Chagatai Khan. In a conversation, the question
+before it ("the Primarch of the Space Wolves") carries the context; the probe asks it alone. Not fixed: telling which
+Jaghatai is meant needs that context, not a ranking rule. The Everest-summits query also missed this run, depending on
+which results the engines returned.
+
+Release: `clu-dev`, "CLU development build (3582890)":
+https://github.com/Ashtro10/Archivum-0x01/releases/download/clu-dev/CLU-Setup.exe, SHA-256
+`734a2d8da0348c9234ca255de0edd1a889fcc59a164621f4638cbe9fe7f0679a`.

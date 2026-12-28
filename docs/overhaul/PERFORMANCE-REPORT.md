@@ -440,8 +440,19 @@ too):
 | Stop during a search | — | returns at once (2.05 s, at the moment of Stop) |
 | The same search again within a minute | cache | cache (no engine asked) |
 
-Live web (CI): the `2d8952e` run's 7 queries took 1.2–8.2 s each, pages included (median 2.9 s). This round's CI run
-measures 20 queries with the patch; see R3.8 for its numbers once it has run.
+Live web (CI, GitHub's Linux runner, real engines and pages):
+
+| | `2d8952e` (7 queries) | `219af8c`, with the patch (20 queries) |
+| - | -: | -: |
+| The whole research, pages read: median / p95 / max | 2.9 / 8.2 / 8.2 s | 4.2 / 8.2 / 8.3 s |
+| The engines alone: median / p95 / max | not measured | **1.2 / 1.4 / 2.4 s** |
+| Under 10 s | 7 of 7 | **20 of 20** |
+| The expected fact in what was read | 7 of 7 | 17 of 20 |
+
+On CI's network the engines weren't hanging, so the race changes little there: it matters when an engine hangs or
+blocks (R3.6 above). The page reading is now the larger part (1–7 s). The three misses are about the results, not
+speed: "Jaghatai Khan" read the French Wikipedia page; "how many bones" read dictionary.com only; and three queries
+got nothing from any engine, so only the reference wikis answered them. Ranking and engine quality: next.
 
 ## R3.7 Not done this round, and why
 
@@ -460,8 +471,14 @@ measures 20 queries with the patch; see R3.8 for its numbers once it has run.
 | ----- | ------ |
 | Full unit suite (`npm test`), with the new `websearch-race`, provider-budget and fast-path tests | PASS |
 | Panel and overlay UI check | PASS |
-| Windows installer build, silent install, launch and uninstall on a clean Windows machine | See the release table below once CI has run |
-| Live web search, 20 queries, with the patch | See below once CI has run |
+| Windows installer build (`219af8c`), with the patch applied and the new tests passing there; silent install, launch and uninstall on a clean Windows machine | PASS (CI) |
+| End-to-end run with real local models (CI) | PASS |
+| Live web search, 20 queries, with the patch (CI) | PASS: all under 10 s; 17 of 20 found the expected fact |
+| On your Windows laptop | NOT TESTED |
+
+Release: `clu-dev`, "CLU development build (219af8c)":
+https://github.com/Ashtro10/Archivum-0x01/releases/download/clu-dev/CLU-Setup.exe, SHA-256
+`6b9471657309f4e9178f55ee7c2a60d8f978722d46de5a92a55f056142464ea9`.
 
 ## R3.9 Files changed
 

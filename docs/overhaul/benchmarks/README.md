@@ -15,6 +15,17 @@ npm run bench:device -- --only web,research
 - **Results:** `device-<date>.json` (every task, every stage) and `device-<date>.md` (the summary), in this folder.
 - **What they contain:** timings, prompt sizes, counts, hardware names and pass/fail checks on the fixed questions. They hold no answers, memory, keys or account details, so they're safe to commit.
 
+## Safety (round 4.1)
+
+- **Local models only:** the configured model must be on a model server on this computer (127.0.0.1, localhost or ::1). A model through Free Claude Code counts only when Free Claude Code passes it to Ollama, LM Studio or llama.cpp. Otherwise the benchmark stops before it starts and says why; nothing is copied or run.
+- **The benchmark's settings copy:** it turns off automatic routing, the online model, backups, heavy-job models, sub-agents and automatic delegation, plus voice and sound. The results list what was turned off (`safety.turnedOffInCopy`). Your real settings are never written.
+- **Credentials:** the benchmark's sidecar runs with its home folder set to the temporary folder. It gets only the selected local server's own credential, so it can't reach your sign-ins or API keys (`~/.gg/auth.json`). Your real credentials file is never written.
+- **What is copied:** only `Data` (without the voice model, logs, backups, caches or pictures) and `Skills`. Never `.git`, `node_modules`, build outputs, your working folder's projects or agents' runs.
+- **Web search:** it still uses the normal search engines; only your conversation and memory stay away from hosted models.
+- **Cleanup:** the sidecar, the GPU counter reader and the samplers stop, and the temporary folder is removed, however the benchmark ends: finished, an error, or Ctrl+C. If the folder can't be removed, it says so and where it is.
+- **Tasks that run out of time** (15 minutes each): the task is closed first, so nothing more counts for it. Then it gets Stop, as you would press it, and is waited for. A sidecar that doesn't end the request is restarted. The result records `timedOut`, how it was ended (`stopped`), and the time limit. Each task's figures come from its own request (`turn`), so a late reply never counts towards the next task.
+- **Side effect of the separate home folder:** the tool tasks look in the temporary home folder. "Find files … in my Documents" searches an empty folder, which is safer, and it is still a full tool request for timing.
+
 ## What is measured
 
 - **Per task, from CLU's own stage log** (milliseconds from the message):

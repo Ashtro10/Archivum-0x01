@@ -611,3 +611,30 @@ which results the engines returned.
 Release: `clu-dev`, "CLU development build (3582890)":
 https://github.com/Ashtro10/Archivum-0x01/releases/download/clu-dev/CLU-Setup.exe, SHA-256
 `734a2d8da0348c9234ca255de0edd1a889fcc59a164621f4638cbe9fe7f0679a`.
+
+---
+
+# Round 4.1: the device benchmark made safe to run
+
+No performance change and no hardware measurement in this round: it fixes the benchmark (`e2e/devbench.mjs`) before
+it runs on the EliteBook.
+
+| Problem in round 4's benchmark | Fixed |
+| ------------------------------ | ----- |
+| It used whatever model was configured, hosted ones included, and the copy kept automatic routing, the online model, backups, heavy-job models and sub-agents, so a request could have reached a hosted model | Local only (`e2e/devbench-safety.mjs`): the model must be on a server on this computer (loopback), and through Free Claude Code only to Ollama, LM Studio or llama.cpp; otherwise it stops before starting and says why. The copy turns all of those off; manual routing |
+| Its sidecar ran with your real home folder, so it could read your sign-ins and API keys (`~/.gg/auth.json`), and its "connect" step wrote to that file | The sidecar's home folder is the temporary folder, with only the local server's own credential; the real file is never read by the sidecar or written |
+| It copied the whole `~/CLU 2`, which is also the agent's working folder (projects, `.git`, `node_modules`) | Only `Data` (without the voice model, logs, backups, caches, pictures) and `Skills`; never `.git`, `node_modules` or build outputs |
+| An error or Ctrl+C left the sidecar, `typeperf` and the temporary copy of your data behind | `try`/`finally` and signal handlers: all stopped and removed (with retries for Windows file locks; it says so if the folder can't be removed) |
+| A task that ran out of time was left running, and its late output could count towards the next task | Closed, then Stop (and a restart if the request doesn't end), recorded as `timedOut` with `stopped` and `timeoutMs`; events count only while their own task is open; each task's stages are matched to its own request (`turn`) |
+
+Unchanged: the task wording and categories, the prompt and timing measurements, search timing, CPU and GPU sampling,
+the output schema (new fields only: `safety`, `stopped`, `timeoutMs`, `turn`), estimated tokens still marked as estimates.
+
+Tests (`test/devbench.test.mjs`; the real benchmark against a stand-in model server written in the test, a fake home
+folder):
+
+- **Local-only rules:** hosted providers, a server elsewhere on the network and FCC forwarding to a hosted service are refused; Ollama, LM Studio, FCC to Ollama and localhost servers pass.
+- **The copy:** the settings copy, the filtered credentials file, and what is and isn't copied.
+- **A hosted model configured:** the benchmark stops before launching, copies nothing and sends no request.
+- **A task out of time, then a normal one:** the first is stopped and recorded; the second's answer and timing are its own (1,027 ms, after the stand-in's 1 s delay); no secrets or answers in the results.
+- **Cleanup:** after normal completion, an unexpected error and Ctrl+C (not on Windows, which has no POSIX signal to send), the temporary folder is removed and no sidecar is left; your real settings and credentials files are byte-for-byte unchanged.

@@ -17,11 +17,20 @@
 //
 // Results: <out>/device-<date>.json and .md. They hold timings, sizes, counts, hardware names and pass/fail checks;
 // no answers, no memory, no keys or account details. Nothing is downloaded and no setting is changed.
+//
+// Round 4.1, safety (e2e/devbench-safety.mjs): the configured model must be on this computer, or the benchmark stops
+// before it starts; the copy's settings turn off every way to another model (manual routing, no online model, backups,
+// heavy-job models or sub-agents); the sidecar runs with its home folder in the temporary folder, with only the local
+// server's own credential, so it can't reach a sign-in or an API key; only Data and Skills are copied. The sidecar,
+// the GPU counter reader and the samplers stop, and the temporary folder is removed, however the benchmark ends
+// (finished, an error, Ctrl+C). A task that runs out of time is stopped (Stop, as the user would), waited for, and
+// recorded as timed out; nothing from it counts towards the next task.
 import { execFile, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { benchAuth, benchSettings, copyPlan, localOnly } from './devbench-safety.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SIDE = path.join(HERE, '..');
@@ -61,23 +70,24 @@ const TASKS = [
   T('follow', 'Name a fruit that is that colour, or close to it.', null, { keep: true }), T('follow', 'And a vegetable?', null, { keep: true }), T('follow', 'Summarise what we just talked about in one sentence.', /teal|colou?r/i, { keep: true }),
 ];
 const QUICK = { greet: 3, chat: 3, factual: 3, reason: 3, web: 3, research: 1, tool: 2, follow: 5 };
-const tasks = TASKS.filter((t) => (!ONLY.length || ONLY.includes(t.kind))).filter((t, i, all) => SET === 'full' || all.filter((x) => x.kind === t.kind).indexOf(t) < (QUICK[t.kind] ?? 2));
+const TASKS_CHOSEN = TASKS.filter((t) => (!ONLY.length || ONLY.includes(t.kind))).filter((t, i, all) => SET === 'full' || all.filter((x) => x.kind === t.kind).indexOf(t) < (QUICK[t.kind] ?? 2));
 
-// ---- the user's data, copied (never written to) ----
+// ---- the user's data, copied (never written to), and the local-only check before anything starts ----
 const home = os.homedir(), ROOT = path.join(home, 'CLU 2');
-if (!fs.existsSync(path.join(ROOT, 'Data'))) { console.error(`No CLU data at ${ROOT}: start CLU once, set up a model, then run this again.`); process.exit(2); }
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'clu-devbench-'));
-const SKIP = new Set(['models', 'logs', 'backups', 'Backups', 'cache', 'imagegen']);
-fs.cpSync(ROOT, path.join(tmp, 'CLU 2'), { recursive: true, filter: (src) => !SKIP.has(path.basename(src)) }); // not the voice model, logs or backups
-const settings = JSON.parse(fs.readFileSync(path.join(tmp, 'CLU 2', 'Data', 'settings.json'), 'utf8'));
-settings.voice = false; settings.sound = false; // the benchmark doesn't speak (the copy only)
-fs.writeFileSync(path.join(tmp, 'CLU 2', 'Data', 'settings.json'), JSON.stringify(settings));
+if (!fs.existsSync(path.join(ROOT, 'Data', 'settings.json'))) { console.error(`No CLU settings at ${path.join(ROOT, 'Data')}: start CLU once, set up a model, then run this again.`); process.exit(2); }
+const realSettings = JSON.parse(fs.readFileSync(path.join(ROOT, 'Data', 'settings.json'), 'utf8'));
+const safe = localOnly(realSettings);
+if (!safe.ok) { console.error(`Not started: ${safe.reason}`); process.exit(3); }
+const settings = benchSettings(realSettings);
+const turnedOff = Object.keys(settings).filter((k) => JSON.stringify(settings[k]) !== JSON.stringify(realSettings[k])).concat(realSettings.onlineModel !== undefined ? ['onlineModel'] : []);
+const TMP_PARENT = process.env.DEVBENCH_TMP_ROOT || os.tmpdir(); // (tests: where the temporary folder goes)
+const tmp = fs.mkdtempSync(path.join(TMP_PARENT, 'clu-devbench-'));
+const TASK_MS = Number(process.env.DEVBENCH_TASK_TIMEOUT_MS) || 15 * 60_000;
+const tasks = process.env.DEVBENCH_TASKS_FILE ? JSON.parse(fs.readFileSync(process.env.DEVBENCH_TASKS_FILE, 'utf8')).map((t) => ({ ...t, check: t.check ? new RegExp(t.check, 'i') : null })) : TASKS_CHOSEN; // (tests only)
 const LOGS = path.join(tmp, 'CLU 2', 'Data', 'logs');
 const model = String(settings.model ?? ''), provider = String(settings.provider ?? '');
-const server = (settings.localServers ?? []).find((s) => model.startsWith(`local/${s.id}/`));
-const serverKind = !server ? provider : /11434/.test(server.baseUrl ?? '') ? 'Ollama' : /1234/.test(server.baseUrl ?? '') ? 'LM Studio' : 'OpenAI-compatible server';
+const server = safe.server, serverKind = safe.kind, rawModel = safe.rawModel;
 const ollama = /11434/.test(server?.baseUrl ?? '') ? String(server.baseUrl).replace(/\/v1\/?$/, '') : null;
-const rawModel = model.split('/').slice(2).join('/');
 
 // ---- hardware and model server ----
 async function hardware() {
@@ -127,61 +137,119 @@ function sampler() {
 }
 const stat = (v) => (v.length ? { avg: +(v.reduce((a, b) => a + b, 0) / v.length).toFixed(1), max: +Math.max(...v).toFixed(1) } : null);
 
-// ---- the sidecar ----
-const env = { ...process.env, ROAMIES_DATA_DIR: tmp, ROAMIES_VERSION: 'devbench', CLU2_NO_PRIME: '1' };
-let child = null, buf = '', pending = '', t0 = 0, first = null, done = false, errorShown = null, textLen = 0, answer = '';
-const send = (o) => child.stdin.write(`${JSON.stringify(o)}\n`);
+// ---- the sidecar: its home and data in the temporary folder ----
+const env = { ...process.env, HOME: tmp, USERPROFILE: tmp, ROAMIES_DATA_DIR: tmp, ROAMIES_VERSION: 'devbench', CLU2_NO_PRIME: '1' };
+let child = null, buf = '';
+// The task under way: events count only while it is open (open is set when its question is asked, closed when it
+// ends or is stopped), so a late event from a stopped task never counts towards the next one.
+let task = null;
+const send = (o) => { try { child?.stdin.write(`${JSON.stringify(o)}\n`); } catch {} };
 function start() {
+  buf = '';
   child = spawn(process.execPath, ['sidekick.mjs'], { cwd: SIDE, env });
-  child.stdout.on('data', (c) => { buf += c; let i; while ((i = buf.indexOf('\n')) >= 0) { const l = buf.slice(0, i); buf = buf.slice(i + 1); let m; try { m = JSON.parse(l); } catch { continue; }
+  const me = child;
+  me.stdout.on('data', (c) => { if (me !== child) return; buf += c; let i; while ((i = buf.indexOf('\n')) >= 0) { const l = buf.slice(0, i); buf = buf.slice(i + 1); let m; try { m = JSON.parse(l); } catch { continue; }
+    const t = task;
     if (m.type === 'ui' && (m.msg?.kind === 'ask' || m.msg?.bar)) {
       if (m.msg.choices) { send({ type: 'answer', id: m.msg.id, text: m.msg.choices.at(-1) }); continue; } // a confirmation: the safe choice ("Don't allow")
-      t0 = performance.now(); send({ type: 'answer', id: m.msg.id, text: pending }); }
+      if (t && !t.open && !t.closed) { t.open = true; t.t0 = performance.now(); send({ type: 'answer', id: m.msg.id, text: t.q }); }
+      continue;
+    }
+    if (!t?.open) continue;
     const text = m.type === 'ui' && m.msg?.kind === 'agent' && m.msg.e?.type === 'text' ? m.msg.e.text : m.type === 'ui' && m.msg?.kind === 'say' ? m.msg.text : null;
-    if (text != null && t0) { if (first == null && text.trim()) first = Math.round(performance.now() - t0); textLen += text.length; answer += text; }
-    if (m.type === 'ui' && m.msg?.kind === 'agent' && m.msg.e?.type === 'error') errorShown = true;
-    if (m.type === 'ui' && ((m.msg?.kind === 'agent' && ['done', 'error'].includes(m.msg.e?.type)) || m.msg?.kind === 'say') && t0) done = true; } });
-  child.stderr.on('data', () => {});
+    if (text != null) { if (t.first == null && text.trim()) t.first = Math.round(performance.now() - t.t0); t.textLen += text.length; t.answer += text; }
+    if (m.type === 'ui' && m.msg?.kind === 'agent' && m.msg.e?.type === 'error') t.errorShown = true;
+    if (m.type === 'ui' && ((m.msg?.kind === 'agent' && ['done', 'error'].includes(m.msg.e?.type)) || m.msg?.kind === 'say')) t.done = true; } });
+  me.stderr.on('data', () => {});
+  // The sidecar's own end of a request, for a stopped task: busy goes false (its "done"/"error" event).
+  me.stdout.on('data', (c) => { if (me === child && stopping && /"type":"(done|error)"/.test(String(c))) stopping.ended = true; });
 }
+let stopping = null;
 const logLines = () => { try { return fs.readdirSync(LOGS).flatMap((f) => fs.readFileSync(path.join(LOGS, f), 'utf8').split('\n')); } catch { return []; } };
 const parse = (lines, kind) => lines.map((l) => { const m = new RegExp(`^\\S+ ${kind} (.*)$`).exec(l); if (!m) return null; try { return JSON.parse(m[1]); } catch { return null; } }).filter(Boolean);
+const connect = async () => { if (server) { send({ type: 'menu', id: `local:connect:${server.id}` }); await sleep(3000); } }; // (in the copy: as the Model page does)
+
+let sample = null, cleaned = false;
+function cleanup() {
+  if (cleaned) return; cleaned = true;
+  try { sample?.stop(); } catch {}
+  try { child?.kill(); } catch {}
+  child = null;
+  // (Windows can hold the stopped sidecar's files a moment longer: the removal retries.)
+  try { fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 }); } catch (e) { console.error(`Couldn't remove the temporary folder ${tmp}: ${e.message}. It holds a copy of your CLU data: delete it by hand.`); }
+}
+for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGBREAK']) { try { process.on(sig, () => { console.error(`\nStopped (${sig}): cleaning up.`); cleanup(); process.exit(130); }); } catch {} }
+process.on('exit', cleanup);
 
 const results = [];
-const hw = await hardware();
-console.log(`CLU device benchmark: ${tasks.length} tasks x ${TRIALS} trial(s); model ${rawModel || model} on ${serverKind}`);
-start(); await sleep(4000);
-if (server) { send({ type: 'menu', id: `local:connect:${server.id}` }); await sleep(3000); } // (in the copy: as the Model page does)
-const sample = sampler();
-for (let trial = 1; trial <= TRIALS; trial++) {
-  let lastKind = null;
-  for (const t of tasks) {
-    if (t.kind !== lastKind && !t.keep) { send({ type: 'menu', id: 'new' }); await sleep(600); } // a new conversation per set (follow-ups share theirs)
-    const cold = trial === 1 && t.kind !== lastKind && t.kind !== 'greet' && !!ollama;
-    if (cold) await unload();
-    lastKind = t.kind;
-    const before = logLines().length;
-    sample.take(); first = null; done = false; errorShown = null; textLen = 0; answer = ''; t0 = 0; pending = t.q;
-    send({ type: 'write_tap' });
-    const limit = Date.now() + 15 * 60_000;
-    while (!done && Date.now() < limit) await sleep(200);
-    const total = t0 ? Math.round(performance.now() - t0) : null;
-    await sleep(800);
-    const lines = logLines().slice(before);
-    const stages = parse(lines, 'request_stages').at(-1) ?? null, parts = parse(lines, 'prompt_parts'), rt = parse(lines, 'research_timing'), fc = parse(lines, 'fact_check'), rd = parse(lines, 'request_done').at(-1) ?? null;
-    const s = sample.take();
-    const gen = stages?.firstText != null && stages?.done != null ? (stages.done - stages.firstText) / 1000 : null;
-    results.push({ kind: t.kind, q: t.q, trial, temperature: cold ? 'cold' : results.length ? 'warm' : 'first', ok: !errorShown && total != null && first != null, timedOut: !done,
-      quality: t.check ? t.check.test(answer) : null, firstVisibleMs: first, totalMs: total, stages: stages ? Object.fromEntries(Object.entries(stages).filter(([k]) => !['deferred', 'turn'].includes(k))) : null,
-      modelCalls: parts.length, prompt: parts[0] ? { ...parts[0], estimated: true } : null, promptTokensReported: rd?.in ? rd.in + (rd.cacheRead ?? 0) : null, cacheRead: rd?.cacheRead ?? null, outTokens: rd?.out || null,
-      charsPerSecond: gen && textLen ? +(textLen / gen).toFixed(1) : null, research: rt, factCheck: fc.map((f) => ({ ms: f.ms, failed: f.failed })),
-      cpu: stat(s.cpu), ramGB: stat(s.ram), gpu: stat(s.gpu), gpuSharedGB: stat(s.gpuShared), gpuDedicatedGB: stat(s.gpuDedicated) });
-    const r = results.at(-1);
-    console.log(`${t.kind.padEnd(8)} t${trial} ${r.temperature.padEnd(5)} first ${String(r.firstVisibleMs ?? '-').padStart(6)} ms  total ${String(r.totalMs ?? '-').padStart(6)} ms  prompt ~${r.prompt?.estTokens ?? '-'} tok  ${r.quality === null ? '' : r.quality ? 'right' : 'WRONG'}${r.ok ? '' : '  (failed)'}`);
+let hw = null, server0 = null;
+try {
+  for (const p of copyPlan(ROOT, path.join(tmp, 'CLU 2'))) fs.cpSync(p.from, p.to, { recursive: true, filter: p.filter });
+  fs.writeFileSync(path.join(tmp, 'CLU 2', 'Data', 'settings.json'), JSON.stringify(settings));
+  fs.mkdirSync(path.join(tmp, '.gg'), { recursive: true });
+  let realAuth = '';
+  try { realAuth = fs.readFileSync(path.join(home, '.gg', 'auth.json'), 'utf8'); } catch {}
+  fs.writeFileSync(path.join(tmp, '.gg', 'auth.json'), JSON.stringify(benchAuth(realAuth, server.id)));
+
+  hw = await hardware();
+  console.log(`CLU device benchmark: ${tasks.length} tasks x ${TRIALS} trial(s); model ${rawModel} on ${serverKind} (${server.baseUrl}); turned off in the copy: ${turnedOff.join(', ') || 'nothing'}`);
+  start(); await sleep(4000); await connect();
+  sample = sampler();
+  const testThrowAfter = Number(process.env.DEVBENCH_TEST_THROW_AFTER) || 0; // (tests only: an unexpected error)
+  for (let trial = 1; trial <= TRIALS; trial++) {
+    let lastKind = null;
+    for (const t of tasks) {
+      if (testThrowAfter && results.length >= testThrowAfter) throw new Error('test: unexpected error');
+      if (t.kind !== lastKind && !t.keep) { send({ type: 'menu', id: 'new' }); await sleep(600); } // a new conversation per set (follow-ups share theirs)
+      const cold = trial === 1 && t.kind !== lastKind && t.kind !== 'greet' && !!ollama;
+      if (cold) await unload();
+      lastKind = t.kind;
+      const before = logLines().length;
+      sample.take();
+      task = { q: t.q, open: false, closed: false, t0: 0, first: null, done: false, errorShown: null, textLen: 0, answer: '' };
+      const cur = task;
+      send({ type: 'write_tap' });
+      const limit = Date.now() + TASK_MS;
+      while (!cur.done && Date.now() < limit) await sleep(200);
+      const total = cur.t0 ? Math.round(performance.now() - cur.t0) : null;
+      let stopped = null;
+      if (!cur.done) {
+        // Out of time: closed first (nothing more counts), then stopped as the user would (Stop), and waited for; a
+        // sidecar that doesn't end the request is restarted, so the next task starts clean.
+        cur.closed = true; cur.open = false;
+        stopping = { ended: false };
+        send({ type: 'menu', id: 'stop' });
+        const until = Date.now() + 15_000;
+        while (!stopping.ended && Date.now() < until) await sleep(200);
+        stopped = stopping.ended ? 'stopped' : 'restarted';
+        stopping = null;
+        if (stopped === 'restarted') { try { child.kill(); } catch {} start(); await sleep(4000); await connect(); }
+        await sleep(1000);
+      }
+      cur.closed = true; cur.open = false;
+      await sleep(800);
+      const lines = logLines().slice(before);
+      // This task's own request: its turn number, so a stopped request's late lines aren't taken for this one.
+      const turn = parse(lines, 'request').at(0)?.turn ?? parse(lines, 'model').at(0)?.turn ?? null;
+      const mine = (x) => turn == null || x.turn == null || x.turn === turn;
+      const stages = parse(lines, 'request_stages').filter(mine).at(-1) ?? null, parts = parse(lines, 'prompt_parts').filter(mine), rt = parse(lines, 'research_timing'), fc = parse(lines, 'fact_check').filter(mine), rd = parse(lines, 'request_done').filter(mine).at(-1) ?? null;
+      const s = sample.take();
+      const gen = stages?.firstText != null && stages?.done != null ? (stages.done - stages.firstText) / 1000 : null;
+      results.push({ kind: t.kind, q: t.q, trial, temperature: cold ? 'cold' : results.length ? 'warm' : 'first', ok: !cur.errorShown && cur.done && total != null && cur.first != null, timedOut: !cur.done,
+        ...(stopped ? { stopped, timeoutMs: TASK_MS } : {}), turn,
+        quality: t.check ? t.check.test(cur.answer) : null, firstVisibleMs: cur.first, totalMs: total, stages: stages ? Object.fromEntries(Object.entries(stages).filter(([k]) => !['deferred', 'turn'].includes(k))) : null,
+        modelCalls: parts.length, prompt: parts[0] ? { ...parts[0], estimated: true } : null, promptTokensReported: rd?.in ? rd.in + (rd.cacheRead ?? 0) : null, cacheRead: rd?.cacheRead ?? null, outTokens: rd?.out || null,
+        charsPerSecond: gen && cur.textLen ? +(cur.textLen / gen).toFixed(1) : null, research: rt, factCheck: fc.map((f) => ({ ms: f.ms, failed: f.failed })),
+        cpu: stat(s.cpu), ramGB: stat(s.ram), gpu: stat(s.gpu), gpuSharedGB: stat(s.gpuShared), gpuDedicatedGB: stat(s.gpuDedicated) });
+      const r = results.at(-1);
+      console.log(`${t.kind.padEnd(8)} t${trial} ${r.temperature.padEnd(5)} first ${String(r.firstVisibleMs ?? '-').padStart(6)} ms  total ${String(r.totalMs ?? '-').padStart(6)} ms  prompt ~${r.prompt?.estTokens ?? '-'} tok  ${r.quality === null ? '' : r.quality ? 'right' : 'WRONG'}${r.timedOut ? `  (timed out: ${stopped})` : r.ok ? '' : '  (failed)'}`);
+    }
   }
+  task = null;
+  server0 = await ollamaState();
+} finally {
+  cleanup();
 }
-const server0 = await ollamaState();
-sample.stop(); child.kill();
-fs.rmSync(tmp, { recursive: true, force: true });
 
 // ---- summary ----
 const pct = (v, p) => { const a = v.filter((x) => x != null).sort((x, y) => x - y); return a.length ? a[Math.min(a.length - 1, Math.round((p / 100) * (a.length - 1)))] : null; };
@@ -197,7 +265,7 @@ for (const k of [...new Set(results.map((r) => r.kind))]) {
     searchMs: pct(rs.flatMap((r) => (r.research ?? []).map((x) => x.searchMs)), 50), pagesMs: pct(rs.flatMap((r) => (r.research ?? []).map((x) => x.readMs)), 50),
     cpuAvg: pct(rs.map((r) => r.cpu?.avg), 50), gpuAvg: pct(rs.map((r) => r.gpu?.avg), 50) };
 }
-const report = { when: new Date().toISOString(), set: SET, trials: TRIALS, model: rawModel || model, provider, server: serverKind, hardware: hw, ollama: server0, byKind, results };
+const report = { when: new Date().toISOString(), set: SET, trials: TRIALS, model: rawModel || model, provider, server: serverKind, safety: { localOnly: true, endpoint: server.baseUrl, turnedOffInCopy: turnedOff, credentials: 'only the local server\'s own' }, hardware: hw, ollama: server0, byKind, results };
 fs.mkdirSync(OUT, { recursive: true });
 const stamp = new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-');
 fs.writeFileSync(path.join(OUT, `device-${stamp}.json`), JSON.stringify(report, null, 1));

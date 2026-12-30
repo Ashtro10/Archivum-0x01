@@ -73,6 +73,7 @@ import { checkHealth, healthLine } from './health.mjs';
 import { identityAnswer, identityAsked } from './identity.mjs';
 import { PREFLIGHT, WRITING_GAP_MS, createReadRates, phasedWatch, providerBudget, readLimit } from './budget.mjs';
 import { createImageGen, find as findImageGen } from './imagegen.mjs';
+import { createEvolution } from './evolve.mjs';
 import { createRemarks, settingsOf as remarksOf } from './remarks.mjs';
 import { createProactive, settingsOf as proactiveOf } from './proactive.mjs';
 import { FORMATION, createSuggestions, formationOf } from './suggestions.mjs';
@@ -261,6 +262,11 @@ const savedConfig = () => ({ ...config, ...userDefault(config, routed, defaultPi
 const saveConfig = () => writeJson(CONFIG_PATH, savedConfig(), { backup: true });
 // CLU 2: MALVEX's and ISHA's own memory (companions.mjs), apart from CLU's memory of the user (memory.json).
 const COMPANIONS_PATH = path.join(STORE_DIR, 'companions.json');
+// CLU Project Evolve, round 1 (evolve.mjs, docs/evolve/ARCHITECTURE.md): the evolution history, at level 1 (observe)
+// unless the owner changed it. Opened at start so attempts left under way by a stop are marked interrupted. Nothing in
+// the conversation uses it yet; it never reaches a prompt.
+const evolution = (() => { try { return createEvolution({ dir: path.join(DATA_DIR, 'evolution'), read: (f, d) => readJson(f, { backup: true }) ?? d, write: (f, x) => writeJson(f, x, { backup: true }) }); } catch (e) { console.error('evolve', e); return null; } })();
+void evolution;
 const companions = createCompanionStore({ read: () => readJson(COMPANIONS_PATH, { backup: true }), write: (d) => writeJson(COMPANIONS_PATH, d, { backup: true }) });
 // CLU 2: CLU's private talks with ISHA and MALVEX, word for word (companions.mjs createTranscripts): for the user to read
 // in the panel (Memory → Companions), never given to a model.

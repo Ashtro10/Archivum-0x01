@@ -1,0 +1,96 @@
+# Project Evolve: architecture map and plan
+
+Project Evolve lets CLU find what it can't do, build and test new abilities, and propose improvements to itself, under
+the controls set out below. This document records the audit of CLU-2 (commit `d8541a1`) it is built on, where each part
+fits, and the plan by rounds.
+
+**On Brahma-Ai-Evo:** it is used as inspiration for the idea only (an assistant that grows its own tools through
+generate → test → repair). No code, structure or text is taken from it; its licence forbids derivative works. Everything
+here is designed for CLU from CLU's own parts. The design this builds on is CLU's own
+`docs/port/DESIGN-SELF-DEVELOPMENT-AND-LEARNING.md` (December 2026), written before this project.
+
+## 1. What CLU already has (the audit)
+
+| Need | Already in CLU | Where | Evolve uses it for |
+| ---- | -------------- | ----- | ------------------ |
+| A model client | One configured model per request (`agentModel`), the provider libraries (gg-ai: Anthropic and OpenAI clients with `maxRetries: 0`; gg-agent's loop owns retries), CLU's counted transport for local models and GLM, the request slot (foreground first, background yields) | `sidekick.mjs`, `agentstream.mjs`, `localslot.mjs`, `budget.mjs` | Every model call Evolve makes: the background slot, never a second client |
+| Background work | Background agents, each its own process and folder, with progress, a result (`finish` required) and a Stop | `agents.mjs`, `agentrun.mjs` | The generate → test → repair runs, off the conversation |
+| Specialist roles | Scout (research), Builder, Writer, Reviewer, Tidier | `subagents.mjs` | Research (Scout), writing the skill (Builder), review (Reviewer) |
+| Tool registry | `createTools` plus `tools.push`; the per-request tool set with deferred large tools and hidden tools; the agent is rebuilt when the tool list changes; switches per tool | `tools.mjs`, `sidekick.mjs` (`toolSet`, `toolsShown`), `tooldefer.mjs`, `toolrecord.mjs` | Generated tools join the same registry (hot registration), never a second one |
+| Tool telemetry | Runs, failures, last result per tool; an append-only, hash-chained record with `verify()` | `toolrecord.mjs` | Skill performance and failure history; the evolution journal reuses its chain |
+| Skills | How-to instructions (`SKILL.md`), installed with a safety screen and approval | `skills.mjs` | Instruction-only skills (workflows); code skills are new (below) |
+| Connections | MCP servers, approved per tool | `mcp.mjs` | Integrations: an existing MCP server is preferred to new code |
+| Safety | Every file, command, URL and app action is checked (safe, ask, block); `Data/` and `Skills/` can't be written by tools; the tool-failure guard | `safety.mjs`, `toolguard.mjs` | The protected core; candidates stored under `Data/` so no tool or agent can change them |
+| Memory with approval | Memories, their categories and provenance; inferred memories wait as suggestions; working notes; the diary | `store.mjs`, `memorymodel.mjs`, `suggestions.mjs`, `working.mjs`, `diary.mjs` | Learning (round 6): through the same approval, never a new memory store |
+| Research | Ranked sources, page reading, evidence checks | `research.mjs`, `factcheck.mjs`, `evidence.mjs` | Finding data sources and libraries (round 2 onward) |
+| Scheduling | Scheduled jobs | `jobs.mjs` | Weakness analysis in quiet spells (round 5) |
+| Activity | Activity status, agent cards, panel pages (Abilities: tools, agents) | `activity.mjs`, `panel/` | The Evolution view (round 7), inside Abilities |
+| Backups | Verified backups and restore | `backup.mjs` | Covered by the existing backup: Evolve's data lives in `Data/` |
+| Updates | The signed in-app updater (Tauri) | `src-tauri` | Not touched by Evolve (protected) |
+| Android | No Android build in this repository (the original Kotlin app is a separate branch) | — | Nothing here can affect it |
+
+## 2. The isolation boundary (measured, not assumed)
+
+Generated code never runs in CLU's process. A candidate runs in its own child process, and only behind a boundary the
+platform actually enforces. If no boundary can be established, it doesn't run at all.
+
+| Platform | Boundary | Measured |
+| -------- | -------- | -------- |
+| Linux (development and CI) | Its own process; a separate network namespace (`unshare -rn`: no network); Node's permission model (`--permission`: files only in the candidate's folder, no child processes, no worker threads); `prlimit` (memory, CPU time, processes); a time limit; an empty environment | In this container, 2026-12-30: `unshare -rn` works and a connection fails with `ENETUNREACH`; `--permission` refuses reading `/etc/hostname` (`ERR_ACCESS_DENIED`) |
+| Windows (the target) | A small native launcher: an **AppContainer** with no capabilities (no network, no access to the user's files unless granted to the container's SID), inside a **Job Object** (memory, CPU time, process count, kill on close); Node's permission model inside it as a second layer | **Not measured yet.** Built and verified on GitHub's Windows runner in round 3; until then Windows runs no generated code |
+| Anything else | None | Generated code is refused |
+
+Static checks (parsing, forbidden imports, declared permissions) are filters before the boundary, never the boundary.
+
+## 3. The parts, and where they live
+
+All new code is in `sidecar/evolve*.mjs` (and, from round 3, a Windows launcher). Data is in `Data/evolution/`, which
+no tool or agent can write (`safety.mjs` already blocks `CLU 2/Data`).
+
+| Part | Round | File | Notes |
+| ---- | ----- | ---- | ----- |
+| Evolution history: attempts, their states, the hash-chained journal, autonomy level, pause, recovery after a restart | 1 | `evolve.mjs` | This round |
+| Capability gap detector and planner | 2 | `evolve-gap.mjs` | Compares a request with the real tool list, skills, connections and generated skills (no fixed phrases); a structured plan, checked |
+| Skill forge, sandbox, verification and repair loop, dependency manager | 3 | `evolve-forge.mjs`, `evolve-sandbox.mjs`, Windows launcher | Code skills: an entry point, a parameter schema, permissions, tests; the repair budget; never promoted on "it ran" |
+| Dynamic registry: versions, atomic install, hot registration, enable/disable, rollback, removal | 4 | `evolve-registry.mjs` | Joins CLU's tool registry; the tool record gives telemetry |
+| Self-improvement analysis and core patch proposals | 5 | `evolve-improve.mjs` | From the tool record, request stages, corrections; patches tested in a separate working copy; applying needs your approval; the protected core is never patchable |
+| Continuous learning | 6 | through `suggestions.mjs`, `store.mjs` | Facts, preferences, procedures, generated capabilities and hypotheses kept apart, with provenance |
+| Interface and Windows packaging | 7 | `panel/` (Abilities → Evolution) | No redesign: a section on an existing page |
+
+## 4. Autonomy levels
+
+| Level | Name | What CLU may do |
+| ----- | ---- | --------------- |
+| 1 | Observe (the default) | Notice gaps and recommend; nothing is generated |
+| 2 | Experiment | Generate and test candidates in the sandbox; nothing is activated |
+| 3 | Activate | Also activate verified skills that stay within low-risk permissions (no network beyond declared hosts, no files outside their own folder) |
+| 4 | Modify core | Also prepare and test changes to CLU itself; applying one always needs your approval |
+
+- **Who can change the level:** only you, from the panel. The model has no tool to change it, to approve anything, or to turn off a safety control.
+- **Pause:** stops new work and cancels running work.
+- **Always need your permission, at every level:** network access, files outside a skill's folder, credentials, installing software and destructive actions.
+
+## 5. The protected core
+
+Never patchable by Evolve, at any level:
+
+- identity and system instructions;
+- `safety.mjs` and the permission chain;
+- credential handling;
+- memory integrity (`store.mjs`);
+- updates and backups;
+- Evolve's own sandbox, levels, approvals and journal.
+
+A proposal that touches these files is refused before it's written.
+
+## 6. Rounds and status
+
+| Round | Scope | Status |
+| ----- | ----- | ------ |
+| 1 | Architecture, persistent history | This round |
+| 2 | Gap detection, planning | Not started |
+| 3 | Skill generation, isolated verification (Linux boundary; Windows launcher verified on CI) | Not started |
+| 4 | Registry, versions, rollback | Not started |
+| 5 | Self-improvement analysis, core patch proposals | Not started |
+| 6 | Learning, performance evaluation | Not started |
+| 7 | Interface, Windows packaging | Not started |

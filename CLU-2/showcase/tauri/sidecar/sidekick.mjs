@@ -74,6 +74,7 @@ import { identityAnswer, identityAsked } from './identity.mjs';
 import { PREFLIGHT, WRITING_GAP_MS, createReadRates, phasedWatch, providerBudget, readLimit } from './budget.mjs';
 import { createImageGen, find as findImageGen } from './imagegen.mjs';
 import { createEvolution } from './evolve.mjs';
+import { developAsked, duplicateOf, evolvePlan, inventory } from './evolve-gap.mjs';
 import { createRemarks, settingsOf as remarksOf } from './remarks.mjs';
 import { createProactive, settingsOf as proactiveOf } from './proactive.mjs';
 import { FORMATION, createSuggestions, formationOf } from './suggestions.mjs';
@@ -2328,6 +2329,48 @@ function keepChatTurn(c) {
 }
 
 /** A diary phrase: the entry written and read back (the original's DiaryAddTool), and said; no model is asked. */
+// CLU Project Evolve, round 2: the reply to a request to develop an ability (no model call), then the background job.
+let evolveJob = null; // { ctl, task } while one runs: one at a time
+function evolveTurn(text) {
+  if (!intro && !String(text).startsWith('(')) activity.asked(text);
+  // A duplicate is found here, before anything starts (no model needed): an attempt already under way, or a skill.
+  const dup = evolution.paused() || evolveJob ? null : duplicateOf(String(text), { attempts: evolution.list(), inv: evolveInventory() });
+  const answer = evolution.paused() ? "Evolution is paused, so I won't start that. You can resume it from CLU's menu."
+    : evolveJob ? `I'm still working out the last one ("${evolveJob.task.slice(0, 60)}"). Ask me again when it's done.`
+    : dup ? (dup.type === 'attempt' ? `I'm already on that: "${dup.goal.slice(0, 80)}" (${dup.status}).` : `I already have a skill for that: ${dup.name}.`)
+    : "I'll work out what's missing and how I'd build it, in the background. I'll tell you when the plan is ready.";
+  ui({ kind: 'agent', e: { type: 'start' } }); ui({ kind: 'agent', e: { type: 'text', text: answer } }); ui({ kind: 'agent', e: { type: 'done' } });
+  if (VOICE_ON() && !quietMuted()) { const v = speech.start(); if (v) { v.say(answer); v.end(); } }
+  if (session) { session.messages.push({ role: 'user', content: String(text) }, { role: 'assistant', content: [{ type: 'text', text: answer }] }); saveSession(session).catch(() => {}); }
+  logLine('evolve_asked', { started: !evolution.paused() && !evolveJob && !dup, duplicate: dup?.id ?? dup?.name ?? null });
+  if (!evolution.paused() && !evolveJob && !dup) evolveInBackground(String(text)).catch((e) => console.error('evolve', e));
+}
+// What CLU can do now, for Evolve: its tools, skills and activated evolved abilities (names and descriptions).
+const evolveInventory = () => inventory({ tools: tools.map((t) => ({ name: t.name, description: t.description })), skills: listSkills(),
+  evolved: evolution.list({ status: ['activated'] }).map((a) => ({ name: a.plan?.name ?? a.id, description: `${a.plan?.objective ?? a.goal}` })) });
+async function evolveInBackground(task) {
+  const ctl = new AbortController(), job = evolveJob = { ctl, task }, t0 = Date.now();
+  try {
+    while (busy && !ctl.signal.aborted) await new Promise((r) => setTimeout(r, 500)); // after the reply: the chat first
+    const model = async ({ system, text }) => (await oneShot({ ...(await sideRoute()), system, text, signal: ctl.signal })).text;
+    const search = tools.find((t) => t.name === 'web_search');
+    const research = search ? async (q) => textOf(await search.execute({ query: q, max_results: 5 }, { signal: AbortSignal.any([ctl.signal, AbortSignal.timeout(30_000)]), toolCallId: `evolve-${Date.now()}` })) : null;
+    const inv = evolveInventory();
+    const r = await evolvePlan({ evolution, task, inv, model, research, signal: ctl.signal });
+    logLine('evolve_plan', { outcome: r.outcome, attempt: r.attempt?.id ?? null, verdict: r.gap?.verdict ?? null, ms: Date.now() - t0 });
+    const level = evolution.level();
+    const msg = {
+      duplicate: () => (r.duplicate.type === 'attempt' ? `I'm already on that: "${r.duplicate.goal.slice(0, 80)}" (${r.duplicate.status}).` : `I already have a skill for that: ${r.duplicate.name}.`),
+      exists: () => `I can already do that, with ${r.gap.uses.join(', ')}.`,
+      'nothing-needed': () => "That doesn't need a new ability: just ask me.",
+      unknown: () => `I couldn't work out what's missing${r.gap?.why ? ` (${r.gap.why})` : ''}, so I haven't started anything.`,
+      planned: () => `Plan ready for a new ${r.attempt.kind}, "${r.plan.name}": ${r.plan.solution.slice(0, 220)}${r.plan.permissions.network.length ? ` It would need the network, only to ${r.plan.permissions.network.join(', ')}.` : ''} ${level >= 2 ? "Building and testing it is the next step, which I can't do yet." : "Building and testing it needs autonomy level 2 (Experiment), and that step isn't built yet."}`,
+      failed: () => `I couldn't make a plan I'd trust: ${String(r.problems?.[0] ?? 'it failed').slice(0, 200)}`,
+      cancelled: () => null, paused: () => "Evolution was paused, so I stopped working on that.",
+    }[r.outcome]?.();
+    if (msg) say(msg);
+  } finally { if (evolveJob === job) evolveJob = null; }
+}
 function identityTurn(kind, text, { aside = false } = {}) {
   const t0 = Date.now();
   if (!intro && !String(text).startsWith('(')) activity.asked(text);
@@ -2372,6 +2415,10 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
   // CLU overhaul: "what's your name?", "who are you?", "who made you?": a fact the app holds, answered at once with no
   // model call (it took up to two minutes on a slow or cold model). Any other wording goes to the model as before.
   { const k = turnWords && !news && !intro && !image ? identityAsked(turnWords) : null; if (k) return identityTurn(k, text); }
+  // CLU Project Evolve, round 2: an explicit request to develop an ability ("…develop that capability", "make yourself
+  // a tool that…"): answered at once, and the gap and the plan worked out in the background (evolve-gap.mjs). CLU's own
+  // only (companions don't evolve). Whether CLU can already do it is decided there, not by these words.
+  if (turnWords && !news && !intro && !image && evolution && !companionOn() && persona() === 'clu' && developAsked(turnWords)) return evolveTurn(text);
   // CLU 2: a face they asked CLU to make (the grin, or an expression by name) shows on his head while he answers.
   { const face = !companionOn() && turnWords ? expressionAsked(turnWords) : null; if (face) { ui({ kind: 'expression', name: face, secs: face === 'menace' ? 6 : 5 }); logLine('expression', { name: face }); } }
   nextMessageLearn(turnWords);
@@ -3643,6 +3690,9 @@ async function onMenu(id, via) {
   if (id === 'show') ui({ kind: 'summon', show: true });
   else if (id === 'ask') await typeToAsk();
   else if (id === 'stop') { endLive(via === 'esc' ? 'esc' : 'stop'); const cancelled = busy; if (busy) logLine('stopped', { by: via === 'esc' ? 'esc' : 'stop' }); endIntro(); controller?.abort(); speech.stop(); ink.stop(cancelled); holdWake(false); }
+  // CLU Project Evolve: the owner's controls (from the app's menu or panel, never from the model): pause, resume, level.
+  else if (id === 'evolve:pause' || id === 'evolve:resume') { if (evolution) { const c = evolution.setPaused(id === 'evolve:pause', { by: 'owner' }); if (id === 'evolve:pause') evolveJob?.ctl.abort(); logLine('evolve_owner', { [id.slice(7)]: true, cancelled: c.length }); } }
+  else if (/^evolve:level:[1-4]$/.test(id)) { if (evolution) { evolution.setLevel(Number(id.slice(13)), { by: 'owner' }); logLine('evolve_owner', { level: Number(id.slice(13)) }); } }
   else if (id === 'new') {
     endIntro();
     freshSession('new'); menu();

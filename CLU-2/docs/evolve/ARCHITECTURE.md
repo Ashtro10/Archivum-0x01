@@ -87,10 +87,36 @@ A proposal that touches these files is refused before it's written.
 
 | Round | Scope | Status |
 | ----- | ----- | ------ |
-| 1 | Architecture, persistent history | This round |
-| 2 | Gap detection, planning | Not started |
+| 1 | Architecture, persistent history | Done (`eca707a`) |
+| 2 | Gap detection, planning | Done (this round, below) |
 | 3 | Skill generation, isolated verification (Linux boundary; Windows launcher verified on CI) | Not started |
 | 4 | Registry, versions, rollback | Not started |
 | 5 | Self-improvement analysis, core patch proposals | Not started |
 | 6 | Learning, performance evaluation | Not started |
 | 7 | Interface, Windows packaging | Not started |
+
+## Round 2: gap detection and planning (`evolve-gap.mjs`)
+
+| Part | How it works |
+| ---- | ------------ |
+| **A request to develop an ability** | Recognised by its form, a verb of making or learning with an ability noun or "how to" ("…develop that capability", "make yourself a tool that…"), and answered at once with no model call. Ordinary requests ("write me a script", "what tools do you have?") are not matched. Whether CLU can already do it is decided by the gap detector, not by these words. CLU's own only; companions don't evolve |
+| **Duplicates** | An attempt already under way, planned or active for the same goal, or a skill that covers it, is found before anything starts, and said at once |
+| **The gap** | CLU's real inventory (tools, skills, activated evolved abilities: names and descriptions) is ranked against the task by shared words, rarer words weighing more. The model judges from the best eight only: an existing tool or skill, a new tool, workflow or integration, an improvement to a skill or to CLU itself, or nothing needed. Names it invents are dropped; "it exists" naming nothing real becomes unknown; without a usable answer nothing is started |
+| **Research** | At most two web searches the judgement suggests, through CLU's own `web_search`, passed to the planner marked as untrusted web text |
+| **The plan** | Objective, gap, solution, name, reuse, dependencies, permissions (exact hosts, files, commands), parameters, output, tests, rollback, and whether it is a new ability or a change to CLU itself |
+| **Plan checks** | At least 3 tests, one of them a failure case; exact host names only (no wildcards or IP addresses); no commands, screen or memory; files only inside its own folder; reuse only of things CLU has. A change to CLU needs level 4, names its files, and never touches the protected core. A refused plan goes back to the model once with its problems; still refused, the attempt fails and is kept for diagnosis |
+| **Where it runs** | After the reply, when the chat is idle, through the existing side model call (`brain.mjs` `oneShot` on the side route, which gives way to the chat on a model on this computer); one at a time; cancelled by pause |
+| **Controls** | Pause, resume and the level from the app's menu (`evolve:pause`, `evolve:resume`, `evolve:level:1-4`), never from the model. The panel comes in round 7 |
+
+Measured in the real sidecar with a stand-in model (not a real model), for the ISS request:
+
+- **The reply:** in 9 ms, with no model call.
+- **An ordinary question asked meanwhile:** answered in 34 ms.
+- **The plan:** announced 34 s later, most of it web research that fails in this container. It was a new tool, `iss_position`, network only to `api.wheretheiss.at`, passed the plan check and was saved as a planned attempt.
+- **The same request again:** "I'm already on that" in 5 ms.
+
+**Not done in round 2:**
+
+- Gaps CLU notices on its own during a task (failed tools, refusals, corrections) are round 5's analysis. A model tool for it would add to every tool request's prompt, so none was added.
+- Generating and testing the code is round 3.
+- With a real 4B model, the quality of the judgement and plans is untested.

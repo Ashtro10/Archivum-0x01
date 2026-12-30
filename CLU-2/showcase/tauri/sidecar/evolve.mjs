@@ -17,7 +17,7 @@ export const KINDS = Object.freeze(['tool', 'workflow', 'integration', 'skill-im
 // The states, and where each may go next. Terminal: activated, applied, rejected, failed, cancelled, rolled-back (an
 // activated or applied attempt can still be rolled back).
 export const NEXT = Object.freeze({
-  observed: ['planned', 'rejected', 'cancelled'],
+  observed: ['planned', 'rejected', 'cancelled', 'failed'],
   planned: ['generating', 'rejected', 'cancelled', 'failed'],
   generating: ['testing', 'failed', 'cancelled', 'interrupted'],
   testing: ['verified', 'repairing', 'failed', 'cancelled', 'interrupted'],

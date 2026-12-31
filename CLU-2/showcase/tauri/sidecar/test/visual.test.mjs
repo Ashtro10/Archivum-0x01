@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { DrawArgs, checkDraw, parseSmiles } from '../draw.mjs';
 import { smilesFor } from '../molecules.mjs';
-import { compoundAsked, compoundMarks, fillRanges, jsonIn, listChangeAsked, listChangeSystem, listCreateAsked, listShowAsked, marksFrom, specKinds, specSystem, visualAsked } from '../visual.mjs';
+import { shortWhen, compoundAsked, compoundMarks, fillRanges, jsonIn, listChangeAsked, listChangeSystem, listCreateAsked, listShowAsked, marksFrom, specKinds, specSystem, visualAsked } from '../visual.mjs';
 
 const ok = (m) => console.log(`  ok ${m}`);
 const kinds = (qs) => qs.map((q) => visualAsked(q)?.kind ?? null);
@@ -66,4 +66,9 @@ const sys = listChangeSystem({ title: 'This week', items: [{ text: 'Call dentist
 assert.match(sys, /1\. Call dentist; 2\. Gym \[done\]/); assert(sys.length < 700);
 assert.match(side, /if \(c \|\| sh \|\| ch\) return listTurn\(/); assert.match(side, /logLine\('fast_list'/);
 ok('task lists: a new list with its items is read from the words; "show my list" opens it; a change is one small call given the list (under 700 characters)');
+assert.equal(visualAsked('Create a futuristic scientific infographic explaining the solar system.').kind, 'infographic');
+const ig = marksFrom('infographic', { title: 'The Solar System', sections: [{ kind: 'card', title: 'The Sun', text: 'A G-type star with 99.8% of the mass', items: ['4.6 bn years old'] }, { kind: 'bars', title: 'Diameters', unit: 'km', bars: [{ label: 'Earth', value: 12742 }, { label: 'Jupiter', value: 139820 }] }, { kind: 'timeline', title: 'Formation', events: [{ when: '4.6 billion years ago', text: 'Solar nebula collapses' }, { when: '4.5 billion years ago', text: 'Planets form' }] }] });
+assert.equal(ig.beats.length, 3); assert.deepEqual(checkDraw(DrawArgs.parse({ beats: ig.beats.map((m) => ({ say: '', marks: [m] })) })), []);
+assert.equal(shortWhen('4.5 billion years ago'), '4.5 bn yrs ago'); assert.throws(() => marksFrom('infographic', { sections: [{ kind: 'card', text: 'x' }] }), /2 to 4 sections/);
+ok('an infographic is 2 to 4 sections (a fact card, bars, a timeline), a beat each, through the same checks; long dates are shortened, not refused (a real model\'s "4.5 billion years ago" failed the full agent)');
 console.log('visual fast path tests: passed');

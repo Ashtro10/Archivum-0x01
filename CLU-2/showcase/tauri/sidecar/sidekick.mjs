@@ -2734,12 +2734,13 @@ async function visualTurn(v, text) {
           catch (e) { problems = withoutAdvice(e.message); }
           continue;
         }
-        const marks = built.marks.map(fillRanges), beats = [{ say: '', marks }];
+        const marks = (built.marks ?? built.beats).map(fillRanges), beats = built.beats ? marks.map((m) => ({ say: '', marks: [m] })) : [{ say: '', marks }];
         const bad = checkDraw(DrawArgs.parse({ beats }));
         if (bad.length) { problems = bad.join(' '); continue; }
         await run(() => draw.execute({ beats: DrawArgs.parse({ beats }).beats }, { signal: ctl.signal, toolCallId: tag }));
-        ok = true; spec = marks[0];
-        answer = marks[0].title ? `Here it is: ${marks[0].title}.` : 'Here it is.';
+        ok = true; spec = built.beats ? { title: built.title, sections: marks.map((m) => m.kind) } : marks[0];
+        const head = built.title ?? marks[0].title;
+        answer = head ? `Here it is: ${head}.` : 'Here it is.';
       }
       if (!ok && !ctl.signal.aborted) { why = problems ?? 'no answer'; answer = `I couldn't make that ${v.kind === 'model' ? '3D model' : v.kind === 'pixel' ? 'pixel art' : v.kind}: ${String(why).slice(0, 220)}`; }
     }

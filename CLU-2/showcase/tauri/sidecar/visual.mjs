@@ -57,6 +57,7 @@ export function visualAsked(text) {
   // A picture from an image model (a painting, a photo-like scene), not a diagram: the image engine, or plainly not.
   if (/\b(generate|make|create|paint|render|draw)\b.{0,40}\b(image|picture|painting|photo|illustration|artwork|wallpaper|concept art)\b/i.test(t) && !/\bpixel\b|diagram|chart|graph|time ?line|molecul|\b3-?d\b/i.test(t)) return { kind: 'image' };
   if (/\bpixel[- ]?art\b|\b(8|16)-?bit (picture|sprite|art|image)\b|\bsprite\b/i.test(t)) return { kind: 'pixel' };
+  if (/\binfo ?graphic\b|\bfact ?sheet\b|\bvisual (summary|explainer)\b/i.test(t)) return { kind: 'infographic' };
   if (/\btime ?line\b/i.test(t)) return { kind: 'timeline' };
   if (/\b(flow ?chart|flow diagram|process diagram|decision tree)\b/i.test(t)) return { kind: 'flow' };
   if ((/\b3-?d\b|\bthree[- ]dimensional\b/i.test(t) || /\b(orbit\w*|revolv\w*)\b/i.test(t)) && /\b(model|scene|draw|show|make|create|render|build|simulat\w*)\b/i.test(t)) return { kind: 'model' };
@@ -72,6 +73,7 @@ const SPECS = {
   bars: `{"title": "short title", "unit": "...", "bars": [{"label": "...", "value": 12.5}, ...]}  (2 to 12 bars, real values)`,
   flow: `{"title": "short title", "dir": "down", "nodes": [{"id": "a", "text": "step, under 60 characters", "shape": "box"}, ...], "links": [{"from": "a", "to": "b", "label": "optional"}, ...]}  (3 to 16 nodes; shape box, round (start or end) or diamond (a decision); every link's ends are node ids)`,
   model: `{"title": "short title", "parts": [{"shape": "sphere", "at": [x, y, z], "size": [x, y, z], "tone": "amber", "label": "...", "motion": {"do": "orbit", "around": [0, 0, 0], "axis": "y", "secs": 8}}, ...]}  (1 to 20 parts; shape sphere, box, cylinder, cone or torus; tone accent, teal, amber, coral, lilac, sky, lime, red or white; motion optional: spin, orbit (around a point), slide (to a point) or pulse). A planet is a sphere at [0, 0, 0]; its rings a flat torus there (size [2.2, 0.3, 2.2]); a moon a small sphere away from it (at [1.6, 0, 0], size [0.2, 0.2, 0.2]) with motion orbit around [0, 0, 0]. Only things that move get a motion.`,
+  infographic: `{"title": "short title", "sections": [{"kind": "card", "title": "...", "text": "one key idea, under 80 characters", "items": ["short fact", ...]}, {"kind": "bars", "title": "...", "unit": "...", "bars": [{"label": "...", "value": 1.0}, ...]}, {"kind": "timeline", "title": "...", "events": [{"when": "1610", "text": "under 60 characters"}, ...]}]}  (2 to 4 sections; kind card, bars or timeline; real facts and numbers; "when" under 16 characters)`,
   pixel: `{"title": "short title", "palette": {"k": "#000000", ".": "clear", "o": "#ff8800"}, "rows": ["................", ...]}  (16 rows of 16 characters, every row the same width; every character in rows is a key of palette; "clear" is see-through)`,
 };
 export const specKinds = Object.keys(SPECS);
@@ -97,16 +99,26 @@ export function jsonIn(text) {
   return null;
 }
 
+/** A date shortened to fit (16 characters): "4.5 billion years ago" → "4.5 bn yrs ago". */
+export const shortWhen = (w) => String(w ?? '').replace(/\bbillion\b/gi, 'bn').replace(/\bmillion\b/gi, 'm').replace(/\bthousand\b/gi, 'k').replace(/\byears?\b/gi, 'yrs').replace(/\bcentury\b/gi, 'c.').replace(/\s+/g, ' ').trim().slice(0, 16);
 /** A spec → the draw marks (or, for pixel art, the pixel_art tool's arguments). */
 export function marksFrom(kind, j) {
   if (!j || typeof j !== 'object') throw new Error('The answer had no JSON object.');
   const title = String(j.title ?? '').slice(0, 60) || undefined;
   if (kind === 'pixel') return { pixel: { title: title ?? 'pixel art', palette: j.palette, rows: j.rows } };
-  if (kind === 'timeline') return { marks: [{ kind: 'timeline', title, events: (j.events ?? []).slice(0, 10).map((e) => ({ when: String(e.when ?? '').slice(0, 16), text: String(e.text ?? '').slice(0, 60) })) }] };
+  if (kind === 'timeline') return { marks: [{ kind: 'timeline', title, events: (j.events ?? []).slice(0, 10).map((e) => ({ when: shortWhen(e.when), text: String(e.text ?? '').slice(0, 60) })) }] };
   if (kind === 'graph') return { marks: [{ kind: 'graph', title, x_label: j.x_label && String(j.x_label).slice(0, 24), y_label: j.y_label && String(j.y_label).slice(0, 24), x_range: j.x_range, y_range: j.y_range, plots: (j.plots ?? []).slice(0, 4).map((p) => ({ label: p.label && String(p.label).slice(0, 30), points: p.points })) }] };
   if (kind === 'bars') return { marks: [{ kind: 'bars', title, unit: j.unit && String(j.unit).slice(0, 20), bars: (j.bars ?? []).slice(0, 12).map((b) => ({ label: String(b.label ?? '').slice(0, 30), value: Number(b.value) })) }] };
   if (kind === 'flow') return { marks: [{ kind: 'flow', title, dir: j.dir === 'right' ? 'right' : 'down', nodes: j.nodes, links: j.links }] };
   if (kind === 'model') return { marks: [{ kind: 'model', title, parts: j.parts }] };
+  if (kind === 'infographic') {
+    // Each section is a card of its own (a beat each, so they draw one after another), through the same builders.
+    const secs = (Array.isArray(j.sections) ? j.sections : []).filter((x) => x && ['card', 'bars', 'timeline'].includes(x.kind)).slice(0, 4);
+    if (secs.length < 2) throw new Error('An infographic needs 2 to 4 sections (card, bars or timeline).');
+    return { beats: secs.map((x) => (x.kind === 'card'
+      ? { kind: 'card', title: String(x.title ?? '').slice(0, 60) || undefined, text: String(x.text ?? x.title ?? '').slice(0, 80), items: (x.items ?? []).slice(0, 8).map((v) => String(v).slice(0, 120)) }
+      : marksFrom(x.kind, x).marks[0])), title };
+  }
   throw new Error(`Unknown kind ${kind}.`);
 }
 

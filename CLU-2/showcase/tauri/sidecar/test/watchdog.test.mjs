@@ -81,7 +81,10 @@ assert.equal(deadlineMs(241), 30 * 60_000);
   assert.match(side, /e\.type === 'thinking_delta'\) ui\(\{ kind: 'agent', e: \{ type: 'thinking', text: '' \} \}\)/);
   assert.ok(!/type: 'thinking', text: e\.text/.test(side), 'nothing passes the reasoning text to the overlay');
   // Local models (Free Claude Code, Ollama, LM Studio) get the watching transport; the request has its deadline.
-  assert.match(side, /config\.provider === 'local' \? \{ fetch: localTransport \} : config\.provider === GLM \? \{ fetch: hostedTransport \} : \{\}/);
+  // CLU Stage 8: through agentTransport, which wraps localTransport (the stream is still watched) and turns thinking off
+  // when no level is set.
+  assert.match(side, /config\.provider === 'local' \? \{ fetch: agentTransport \} : config\.provider === GLM \? \{ fetch: hostedTransport \} : \{\}/);
+  assert.match(side, /const agentTransport = noThinkFetch\(\(url, init\) => localTransport\(url, init\)/);
   assert.match(side, /deadlineMs\(config\.requestDeadlineMinutes\)/);
 }
 console.log('watchdog tests: passed');

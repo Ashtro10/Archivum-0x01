@@ -24,7 +24,9 @@ const no = [
 for (const q of no) assert.equal(actionAsked(q), null, q);
 ok(`${no.length} other requests go to the model (more than opening, ambiguous, unknown names, or programs that change the system: command prompt, PowerShell, Task Manager, Settings)`);
 const side = fs.readFileSync(new URL('../sidekick.mjs', import.meta.url), 'utf8');
-const fn = side.slice(side.indexOf('async function actionTurn('), side.indexOf('function identityTurn('));
+// actionTurn alone: from its start to the next top-level function (other fast paths follow it).
+const at = side.indexOf('async function actionTurn('), next = side.slice(at + 1).search(/\n(?:async )?function |\n\/\/ CLU: (?:task lists|the visual fast path)/);
+const fn = side.slice(at, at + 1 + next);
 assert.match(fn, /tools\.find\(\(x\) => x\.name === 'open'\)/, 'the real open tool'); assert.match(fn, /toolRecord\.isOn\('open'\)/, 'its switch');
 assert.match(fn, /toolRecord\.ran\('open'/, 'recorded'); assert.doesNotMatch(fn, /oneShot|streamFn|agent\.prompt|runAgent/, 'no model call');
 assert.match(side, /!companionOn\(\) && persona\(\) === 'clu' \? actionAsked\(turnWords\)/, 'CLU only, never a companion');

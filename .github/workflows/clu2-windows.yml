@@ -58,6 +58,14 @@ jobs:
 
       # CLU: the voice model's pinned files are really there. They vanished once (the model's owner rewrote its history),
       # so every download failed and Ctrl+Alt never listened; this stops a build that would ship that again.
+      # CLU Stage 7: "Open YouTube." through CLU's own fast path and Windows opener, with the result observed: a browser
+      # process must start with the YouTube address. Reported either way (a runner may have no default browser set),
+      # so it doesn't hold up the build; its log says which.
+      - name: Open YouTube starts a real browser
+        working-directory: CLU-2/showcase/tauri/sidecar
+        continue-on-error: true
+        run: node e2e/open-win.mjs
+
       - name: Voice model is downloadable (live)
         working-directory: CLU-2/showcase/tauri/sidecar
         run: node e2e/voicemodel-live.mjs

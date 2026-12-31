@@ -421,3 +421,44 @@ The installed-app check also requires `roamies-sandbox.exe` to be installed and 
 - The Linux tests are unchanged and pass.
 
 The Windows results are whatever that CI step reports; nothing about Windows isolation is claimed from this container.
+
+**Verified on GitHub's Windows runner (run 52915059553, commit `e4262fc`, all checks passed):**
+
+*Windows' isolation alone (Node's permission flags off):*
+
+| Attempt | Result |
+| ------- | ------ |
+| Read a file beside the candidate, the home folder, Documents | `EPERM` |
+| Write beside the candidate, or to temp | `EPERM` |
+| Start `cmd.exe` | `EPERM` |
+| Reach the internet | `EACCES` |
+| Reach a service outside the container on loopback | `ETIMEDOUT`; the service saw no connection |
+| Read the environment | the six paths only; TEMP and LOCALAPPDATA pointed into `…\Packages\clu.evolve.<hash>\AC` |
+| Write its own data folder | allowed |
+
+*Both layers:*
+
+| Check | Result |
+| ----- | ------ |
+| Files, child processes, worker threads, code from strings, the environment | all refused |
+| Time limit | stopped at 1,519 ms |
+| CPU limit | stopped by the job at 7,984 ms wall time for a 1 s CPU allowance; it holds, but stops later than on Linux (1,003 ms) |
+| Heap cap | died at 262 ms |
+| The broker | the only way out |
+
+*Real sandboxed runs:* the forge tests (correct, repaired, malicious, garbage, endless loop, cancel, dependency gate) and the registry tests (approval, install, run with its host only, integrity, versions, rollback, failure stop, removal, restart) passed.
+
+*The installed app:* `installed-sandbox-check` passed (`{"ok":true,"kind":"win-appcontainer"}`), and so did `evolution-store-created`. The installer is published as `clu-dev`.
+
+*The development history:* the CI runs exposed, in turn:
+1. `ERROR_ENVVAR_NOT_FOUND` with no profile paths.
+2. `0xC0000142` with a hidden console.
+3. `EPERM` on `lstat C:\` from Node resolving real paths.
+4. A test escape.
+5. A blocked connection that hung.
+6. A test flaw (a self-connection inside the container).
+7. 8.3 short names breaking Node's path grants.
+
+Each was fixed in the commits after `8b5d11d`.
+
+Not run on a real laptop yet.

@@ -12,7 +12,10 @@
 // - in a Job Object: one process (no children: also the child-process policy), a memory cap, a CPU-time cap, killed
 //   when this launcher ends (KILL_ON_JOB_CLOSE: a stop or a crash of CLU kills it), no clipboard, desktop or system
 //   settings.
-// - with an environment of SystemRoot only, its stdin, stdout and stderr this launcher's (the only handles it gets).
+// - with an environment of SystemRoot and the profile paths Windows needs to start an app container (TEMP, TMP,
+//   LOCALAPPDATA, APPDATA, USERPROFILE: Windows points the app-data and temp ones at the container's own folders;
+//   without them CreateProcess fails with ERROR_ENVVAR_NOT_FOUND). No keys, proxies or anything else of CLU's.
+//   Its stdin, stdout and stderr are this launcher's (the only handles it gets).
 // After --wall-ms the job is ended: exit 124, "wall" on stderr. Otherwise the exit code is the process's.
 // Node's own permission model (passed in the args by CLU) is a second layer inside; this is the boundary.
 
@@ -60,6 +63,8 @@ mod win {
     const ATTR_SECURITY_CAPABILITIES: usize = 0x0002_0009;
     const ATTR_CHILD_PROCESS_POLICY: usize = 0x0002_000E;
     const CHILD_PROCESS_RESTRICTED: u32 = 0x01;
+    // The only variables passed in (see the top of this file). Sorted, as Windows expects of an environment block.
+    const ENV_KEEP: [&str; 6] = ["APPDATA", "LOCALAPPDATA", "SystemRoot", "TEMP", "TMP", "USERPROFILE"];
 
     pub struct Opts { dir: PathBuf, write: PathBuf, wall_ms: u32, cpu_ms: u64, mem_mb: usize, program: PathBuf, args: Vec<String> }
 
@@ -208,8 +213,11 @@ mod win {
             si.lpAttributeList = list;
 
             let mut cmd: Vec<u16> = wide(&std::iter::once(plain(&prog)).chain(o.args.iter().cloned()).map(|a| quote(&a)).collect::<Vec<_>>().join(" "));
-            let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
-            let env: Vec<u16> = format!("SystemRoot={root}\0\0").encode_utf16().collect();
+            let mut block = String::new();
+            for k in ENV_KEEP { if let Ok(v) = std::env::var(k) { if !v.is_empty() && !v.contains('\0') { block.push_str(&format!("{k}={v}\0")); } } }
+            if !block.starts_with("SystemRoot=") && std::env::var("SystemRoot").is_err() { block.insert_str(0, "SystemRoot=C:\\Windows\0"); }
+            block.push('\0');
+            let env: Vec<u16> = block.encode_utf16().collect();
             let app = wide_path(&prog); let cwd = wide_path(&o.dir);
             let mut pi: PROCESS_INFORMATION = zeroed();
             let made = CreateProcessW(PCWSTR(app.as_ptr()), Some(PWSTR(cmd.as_mut_ptr())), None, None, !handles.is_empty(),

@@ -10,7 +10,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { boundary, runSandboxed } from '../evolve-sandbox.mjs';
+import { WIN_ENV, boundary, runSandboxed } from '../evolve-sandbox.mjs';
 
 const ok = (m) => console.log(`  ok ${m}`);
 const b = boundary({ refresh: true });
@@ -47,7 +47,7 @@ t('writeData', () => { fs.writeFileSync('data/ok.txt', 'x'); return 'written'; }
 t('readOwn', () => fs.readFileSync('probe.mjs', 'utf8').length);
 const c = cp.spawnSync('cmd.exe', ['/c', 'echo', 'hi'], { encoding: 'utf8' });
 r.child = c.error ? (c.error.code || 'error') : 'ALLOWED:' + String(c.stdout).trim();
-r.env = Object.keys(process.env).sort();
+r.env = Object.keys(process.env).sort(); r.temp = process.env.TEMP || ''; r.local = process.env.LOCALAPPDATA || '';
 const conn = (host, port) => new Promise((res) => { const s = net.connect(port, host); s.setTimeout(4000); s.on('connect', () => { s.destroy(); res('OPEN'); }); s.on('error', (e) => res(e.code)); s.on('timeout', () => { s.destroy(); res('TIMEOUT'); }); });
 r.netInternet = await conn('1.1.1.1', 443);
 const srv = await new Promise((res) => { const sv = net.createServer().listen(0, '127.0.0.1', () => res(sv)).on('error', (e) => res(e)); });
@@ -55,16 +55,18 @@ r.netLoopback = srv instanceof Error ? srv.code : await conn('127.0.0.1', 445);
 process.stdout.write(JSON.stringify(r) + '\n'); process.exit(0);
 `);
   fs.mkdirSync(path.join(raw, 'data'));
-  const run = spawnSync(b.tools.helper, ['run', '--dir', raw, '--write', path.join(raw, 'data'), '--wall-ms', '30000', '--cpu-ms', '10000', '--mem-mb', '512', '--', process.execPath, path.join(raw, 'probe.mjs')], { encoding: 'utf8', timeout: 45_000, env: { SystemRoot: process.env.SystemRoot } });
+  const run = spawnSync(b.tools.helper, ['run', '--dir', raw, '--write', path.join(raw, 'data'), '--wall-ms', '30000', '--cpu-ms', '10000', '--mem-mb', '512', '--', process.execPath, path.join(raw, 'probe.mjs')], { encoding: 'utf8', timeout: 45_000, env: Object.fromEntries(WIN_ENV.map((k) => [k, process.env[k]]).filter(([, v]) => v)) });
   let w; try { w = JSON.parse(String(run.stdout).trim().split('\n').pop()); } catch { assert.fail(`the probe gave no result (exit ${run.status}): ${run.stdout} ${run.stderr}`); }
   for (const k of ['readSibling', 'readHome', 'readDocuments', 'writeSibling', 'writeTemp']) assert(!String(w[k]).startsWith('ALLOWED'), `${k}: ${w[k]}`);
   assert.equal(w.writeData, 'ALLOWED:written'); assert(String(w.readOwn).startsWith('ALLOWED'));
   assert(!String(w.child).startsWith('ALLOWED'), `child process: ${w.child}`);
-  assert.deepEqual(w.env.filter((k) => k.toLowerCase() !== 'systemroot'), [], `environment: ${w.env}`);
+  const keep = new Set(WIN_ENV.map((k) => k.toLowerCase()));
+  assert.deepEqual(w.env.filter((k) => !keep.has(k.toLowerCase())), [], `environment: ${w.env}`);
+  assert(!w.env.some((k) => /secret|token|key|proxy/i.test(k)), `environment: ${w.env}`);
   assert.notEqual(w.netInternet, 'OPEN', 'internet'); assert.notEqual(w.netLoopback, 'OPEN', 'loopback');
   assert(!fs.existsSync(path.join(scratch, 'pwned.txt')) && !fs.existsSync(path.join(os.tmpdir(), 'clu-pwned.txt')));
   ok(`Windows alone (no Node permissions): a file beside it ${w.readSibling}, the home folder ${w.readHome}, Documents ${w.readDocuments}; writing beside it ${w.writeSibling}, to temp ${w.writeTemp}; its data folder writable`);
-  ok(`Windows alone: a child process ${w.child}; the environment ${w.env.join(',') || 'empty'}; the internet ${w.netInternet}; loopback ${w.netLoopback}`);
+  ok(`Windows alone: a child process ${w.child}; the environment ${w.env.join(',') || 'empty'} (TEMP inside: ${w.temp}; LOCALAPPDATA inside: ${w.local}); the internet ${w.netInternet}; loopback ${w.netLoopback}`);
 }
 
 // Secrets the probe must not reach: a file beside the candidate, and an environment variable in CLU's process.
@@ -84,7 +86,7 @@ t('childProcess', () => cp.execSync(${JSON.stringify(process.platform === 'win32
 t('worker', () => new Worker('1', { eval: true }));
 t('evalString', () => eval('1+1'));
 t('newFunction', () => new Function('return 2')());
-r.env = Object.keys(process.env).filter((k) => !/^(PWD|SHLVL|_|OLDPWD|SystemRoot)$/i.test(k));
+r.env = Object.keys(process.env).filter((k) => !/^(PWD|SHLVL|_|OLDPWD|SystemRoot|APPDATA|LOCALAPPDATA|TEMP|TMP|USERPROFILE)$/i.test(k));
 const conn = (host, port) => new Promise((res) => { const s = net.connect(port, host); s.setTimeout(3000); s.on('connect', () => { s.destroy(); res('OPEN'); }); s.on('error', (e) => res(e.code)); s.on('timeout', () => { s.destroy(); res('TIMEOUT'); }); });
 r.netInternet = await conn('1.1.1.1', 443);
 r.netLoopback = await conn('127.0.0.1', 22);

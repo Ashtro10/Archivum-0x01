@@ -396,7 +396,7 @@ A small native launcher, bundled with the app beside the voice and hands helpers
 | ----- | ------------ |
 | **AppContainer** | No capabilities: no internet, no local network, no loopback. None of the user's files (profile, Documents, temp, CLU's data and keys) unless granted to the container. One container per candidate (`CLU.Evolve.<hash of its folder>`), granted read on the candidate's folder and write on its `data` folder only. Node itself is granted read and execute for app containers (ALL APPLICATION PACKAGES), as Windows grants its own programs |
 | **Job Object** | One process; child processes also blocked by the child-process policy. A memory cap (heap + 384 MB) and a CPU-time cap. Killed when the launcher ends (`KILL_ON_JOB_CLOSE`), so stopping CLU, cancelling or a crash kills it. No clipboard, desktop, global atoms or system settings |
-| **Environment and handles** | An environment of `SystemRoot` only; only the launcher's stdin, stdout and stderr are passed in (an explicit handle list) |
+| **Environment and handles** | `SystemRoot` and the profile paths Windows needs to start an app container (`TEMP`, `TMP`, `LOCALAPPDATA`, `APPDATA`, `USERPROFILE`). Windows points the temp and app-data ones at the container's own folders; without them, starting the process fails with `ERROR_ENVVAR_NOT_FOUND`, as the first CI run showed. No keys, proxies or anything else of CLU's. Only the launcher's stdin, stdout and stderr are passed in (an explicit handle list) |
 | **Wall limit** | The launcher ends the job after its wall limit (exit 124); CLU's own timer fires first |
 | **Node's permission model** | The same flags as on Linux, as a second layer inside |
 

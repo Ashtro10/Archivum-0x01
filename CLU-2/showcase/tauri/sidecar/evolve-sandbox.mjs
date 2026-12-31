@@ -22,6 +22,10 @@ import path from 'node:path';
 
 const which = (cmd) => { for (const d of ['/usr/bin', '/bin', '/usr/local/bin', '/usr/sbin', '/sbin']) { const p = path.join(d, cmd); if (fs.existsSync(p)) return p; } return null; };
 let cached = null;
+// Windows: what the launcher gets (it passes these on, and only these: SystemRoot and the profile paths an app container
+// needs to start; Windows points the temp and app-data ones at the container's own folders).
+export const WIN_ENV = ['APPDATA', 'LOCALAPPDATA', 'SystemRoot', 'TEMP', 'TMP', 'USERPROFILE'];
+const winEnv = () => Object.fromEntries(WIN_ENV.map((k) => [k, process.env[k]]).filter(([, v]) => v));
 
 /** The boundary this computer can enforce: { kind: 'linux-ns' | 'none', reason, tools }. Probed once. */
 export function boundary({ platform = process.platform, refresh = false } = {}) {
@@ -72,7 +76,7 @@ export function runSandboxed({ dir, entry, input = null, broker = null, limits =
     : ['-rn', b.tools.prlimit, `--cpu=${cpuS}`, `--as=${4 * 2 ** 30}`, process.execPath, ...nodeArgs];
   const t0 = Date.now();
   return new Promise((resolve) => {
-    const child = spawn(cmd, args, { cwd: abs, env: win ? { SystemRoot: process.env.SystemRoot ?? 'C:\\Windows' } : {}, stdio: ['pipe', 'pipe', 'pipe'], detached: !win, windowsHide: true });
+    const child = spawn(cmd, args, { cwd: abs, env: win ? winEnv() : {}, stdio: ['pipe', 'pipe', 'pipe'], detached: !win, windowsHide: true });
     const logs = [], fetches = [];
     let buf = '', err = '', done = null, timedOut = false, settled = false;
     // Linux: the whole process group. Windows: the launcher (its job is closed with it, which kills the process).

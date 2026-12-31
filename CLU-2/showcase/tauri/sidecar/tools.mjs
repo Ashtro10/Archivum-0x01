@@ -311,7 +311,7 @@ export function searchCap(tool, turnNow, max = SEARCHES_PER_REQUEST) {
   } };
 }
 
-export function createTools({ allowActions, ui, ask, openUrl, onCommitments, focus = null, firedReminders = () => [], showList, fmtWhen, commitmentsText, userName, onPlan = () => {}, speak = () => false, onHandoff = () => {}, watchClicks = () => {}, onInkGone = () => {}, askShell = async () => ({ ok: false, error: 'Roamies isn\'t running.' }), workdir = HOME, own = null, sideSearch = async () => null, pointScale = () => 'pixels', shotMax = () => 1568, onResearchTiming = () => {}, skipAllow = () => false, jobs = null, skills = null, saveAvatarPin = () => {}, editBackupDir = null, onToolStop = () => {}, saveScene = null, saveDiagram = null }) {
+export function createTools({ allowActions, ui, ask, openUrl, onCommitments, focus = null, firedReminders = () => [], showList, fmtWhen, commitmentsText, userName, onPlan = () => {}, speak = () => false, onHandoff = () => {}, watchClicks = () => {}, onInkGone = () => {}, askShell = async () => ({ ok: false, error: 'Roamies isn\'t running.' }), workdir = HOME, own = null, sideSearch = async () => null, pointScale = () => 'pixels', shotMax = () => 1568, onResearchTiming = () => {}, skipAllow = () => false, jobs = null, skills = null, saveAvatarPin = () => {}, editBackupDir = null, onToolStop = () => {}, saveScene = null, saveDiagram = null, chem = null }) {
   const webFetch = createWebFetchTool(undefined, { guardUrl: guardFetch });
   // Relative paths (and run_command) start in workdir: ~/Roamies for the chat, its own folder for an agent.
   const at = (p) => { const s = String(p ?? ''); return /^~(?=$|\/|\\)/.test(s) || path.isAbsolute(s) || /^[a-z]:[\\/]/i.test(s) ? s : path.join(workdir, s); };
@@ -709,6 +709,13 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, foc
   async function draw(args, ctx, opts = {}) {
     const problems = checkDraw(args);
     if (problems.length) throw new Error(problems.join('\n'));
+    // CLU: every molecule is read by RDKit first (chem.mjs): one it can't read is refused with its reason, not drawn.
+    const chemNotes = [];
+    if (chem) for (const b of args.beats ?? []) for (const m of b.marks ?? []) if (m.kind === 'molecule' && m.smiles) {
+      const r = await chem.check(m.smiles);
+      if (r && !r.ok) throw new Error(`${m.label ?? m.title ?? 'The molecule'}: ${r.why}`);
+      if (r?.ok) { let saved = ''; try { saved = chem.save({ name: m.label ?? m.title ?? 'molecule', svg: r.svg }); } catch {} chemNotes.push(`RDKit checked ${m.label ?? m.title ?? 'the molecule'}: ${r.formula}, ${r.atoms} heavy atoms, ${r.rings} ring${r.rings === 1 ? '' : 's'}${saved ? `; its standard structure diagram is saved as ${saved}` : ''}.`); }
+    }
     // Labels on a picture the model hasn't seen would be guesses: it looks first (see_photo), then draws.
     const unseen = photos.unseen(args.beats);
     if (unseen) throw new Error(unseen);
@@ -800,6 +807,7 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, foc
       try { const f = saveScene({ title: m.title || 'model', parts: m.parts }); notes.push(`Saved the 3D scene as ${f}: it opens in a browser, where it can be turned and zoomed (open it with the open tool if they want it).`); }
       catch (e) { notes.push(`The 3D scene was drawn but not saved as a file: ${e.message}`); }
     }
+    notes.push(...chemNotes);
     // CLU: each flowchart drawn is also saved as diagrams to edit (an Excalidraw file and Mermaid source).
     if (saveDiagram) for (const b of beats) for (const m of b.marks) if (m.kind === 'flow' && Array.isArray(m.nodes) && m.nodes.length) {
       try { const f = saveDiagram({ mark: m }); notes.push(`Saved the flowchart to edit as ${f.excalidraw} (opens in Excalidraw) and ${f.mermaid} (Mermaid text).`); }

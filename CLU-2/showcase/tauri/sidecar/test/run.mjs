@@ -29,6 +29,7 @@ const FIRST = [
   'modelcpu.test.mjs',
   'visual.test.mjs',
   'diagram.test.mjs',
+  'chem.test.mjs',
   'agentstream.test.mjs',
   'claudecode.test.mjs',
   'providers.test.mjs',

@@ -25,6 +25,7 @@
     "@kenkaiiii/gg-ai": "5.109.0",
     "@kenkaiiii/gg-core": "5.109.0",
     "@kenkaiiii/ggcoder": "5.109.0",
+    "@rdkit/rdkit": "2026.9.3",
     "onnxruntime-node": "1.31.1",
     "zod": "4.6.7"
   },

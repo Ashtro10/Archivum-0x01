@@ -37,6 +37,8 @@ done
 cp hermeswarm.py dist/hermeswarm.py
 # CLU Stage 5: the 3D renderer, inlined into saved scenes (scene3d.mjs).
 cp ../../roamies/ink3d.js dist/ink3d.js
+# CLU: RDKit (chem.mjs), loaded beside the bundle: its JavaScript and WebAssembly.
+cp node_modules/@rdkit/rdkit/dist/RDKit_minimal.js node_modules/@rdkit/rdkit/dist/RDKit_minimal.wasm dist/
 # CLU: the Hands page (hands.mjs serves it from beside the bundle): the original CLU's camera gesture interface.
 mkdir -p dist/hands && cp hands/hands.html hands/hands.css hands/hands.js hands/gestures.cjs hands/console.html hands/console.css hands/console.js dist/hands/
 # The readers and their dependencies, laid out as npm installed them (a nested copy travels with its parent).

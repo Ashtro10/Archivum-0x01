@@ -62,6 +62,7 @@ import { withoutAdvice } from './toolguard.mjs';
 import { cpuBusyCheck } from './modelcpu.mjs';
 import { saveScene } from './scene3d.mjs';
 import { saveDiagram } from './diagram.mjs';
+import { checkSmiles, saveDepiction } from './chem.mjs';
 import { pixelArtTool } from './pixelart.mjs';
 import { compoundMarks, fillRanges, jsonIn, marksFrom, specSystem, visualAsked } from './visual.mjs';
 import { smilesFor } from './molecules.mjs';
@@ -949,6 +950,7 @@ let onToolStop = null; // set for the request under way: the tool guard (toolgua
 const { tools, hands, whereNow, frontNow: frontData, frontBounds, ink, nextTurn, forgetSeen } = createTools({
   saveScene: ({ title, parts }) => saveScene({ dir: path.join(STORE_DIR, 'scenes'), title, parts }), // CLU Stage 5
   saveDiagram: ({ mark }) => saveDiagram({ dir: path.join(STORE_DIR, 'diagrams'), mark }), // CLU: editable flowcharts
+  chem: { check: (smiles) => checkSmiles(smiles), save: ({ name, svg }) => saveDepiction({ dir: path.join(STORE_DIR, 'images'), name, svg }) }, // CLU: RDKit
   onToolStop: (reason) => onToolStop?.(reason),
   focus: HANDS_OK ? { start: (m, t) => startFocus(m, t), stop: () => stopFocus() } : null,
   firedReminders: () => firedReminders,

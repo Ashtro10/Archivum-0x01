@@ -6,7 +6,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { checkSmiles, rdkit, saveDepiction } from '../chem.mjs';
 import { MOLECULES } from '../molecules.mjs';
 
@@ -31,7 +31,7 @@ const here = path.dirname(fileURLToPath(import.meta.url)), side = path.join(here
 const inst = fs.mkdtempSync(path.join(os.tmpdir(), 'clu-chem-inst-'));
 (await import('esbuild')).buildSync({ entryPoints: [path.join(side, 'chem.mjs')], bundle: true, platform: 'node', format: 'esm', outfile: path.join(inst, 'chem.mjs'), logLevel: 'error' }); // the same bundler as bundle.sh, through its API (works on Windows too)
 for (const x of ['RDKit_minimal.js', 'RDKit_minimal.wasm']) fs.copyFileSync(path.join(side, 'node_modules/@rdkit/rdkit/dist', x), path.join(inst, x));
-const out = execFileSync(process.execPath, ['--input-type=module', '-e', `const c = await import(${JSON.stringify(path.join(inst, 'chem.mjs'))}); const r = await c.checkSmiles('CN1C=NC2=C1C(=O)N(C)C(=O)N2C'); console.log(r && r.formula);`], { cwd: inst, encoding: 'utf8' }).trim();
+const out = execFileSync(process.execPath, ['--input-type=module', '-e', `const c = await import(${JSON.stringify(pathToFileURL(path.join(inst, 'chem.mjs')).href)}); const r = await c.checkSmiles('CN1C=NC2=C1C(=O)N(C)C(=O)N2C'); console.log(r && r.formula);`], { cwd: inst, encoding: 'utf8' }).trim();
 assert.equal(out, 'C8H10N4O2');
 assert.match(fs.readFileSync(path.join(side, 'bundle.sh'), 'utf8'), /cp node_modules\/@rdkit\/rdkit\/dist\/RDKit_minimal\.js node_modules\/@rdkit\/rdkit\/dist\/RDKit_minimal\.wasm dist\//);
 ok('as installed (bundled, RDKit beside it, no node_modules) it loads and reads caffeine');

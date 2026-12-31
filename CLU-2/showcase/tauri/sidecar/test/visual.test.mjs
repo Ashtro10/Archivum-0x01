@@ -1,0 +1,57 @@
+// CLU visual fast path (visual.mjs): plain visual requests skip the full agent (whose 13,000-token prompt took a real
+// Qwen3 4B 14 minutes for a timeline on a CPU). Built by CLU where nothing is left to decide; else one small call
+// with only that kind's spec. Checked here: routing, the computed numbers, the specs, the parsing and the prompt size.
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { DrawArgs, checkDraw, parseSmiles } from '../draw.mjs';
+import { smilesFor } from '../molecules.mjs';
+import { compoundAsked, compoundMarks, fillRanges, jsonIn, marksFrom, specKinds, specSystem, visualAsked } from '../visual.mjs';
+
+const ok = (m) => console.log(`  ok ${m}`);
+const kinds = (qs) => qs.map((q) => visualAsked(q)?.kind ?? null);
+assert.deepEqual(kinds(['Draw the molecular structure of caffeine.', 'Show me the molecular structure of caffeine.', 'Draw a caffeine molecule', 'What is the structure of aspirin?',
+  'Create a Space Race timeline with Sputnik, Yuri Gagarin, Apollo 11 and the ISS.', 'Graph a $1,000 investment growing at 7% annual compound interest over 30 years.',
+  'Create Saturn with Titan orbiting it.', 'Make a 3D model of Saturn with its rings', 'Draw a pixel-art cat.', 'Create an editable flowchart explaining how CLU processes a request.',
+  'Make a bar chart of the five largest countries by area', 'Plot y = x squared from -3 to 3']),
+  ['molecule', 'molecule', 'molecule', 'molecule', 'timeline', 'compound', 'model', 'model', 'pixel', 'flow', 'bars', 'graph']);
+assert.deepEqual(kinds(['Open YouTube.', 'hi there', 'Make me a task list called This week', 'What is the capital of France?', 'Draw the structure of the atom', 'Show the structure of my essay',
+  'circle the button on this page', 'tell me about the timeline of my project in words? no, just talk', 'What does an electron orbit look like? explain']).filter((k) => k && k !== 'timeline'), []);
+ok('plain visual requests are recognised by kind; chat, actions, lists, unknown molecules and pointing at the screen are not');
+
+const c = compoundAsked('Graph a $1,000 investment growing at 7% annual compound interest over 30 years.');
+const g = compoundMarks(c), pts = g.marks[0].plots[0].points;
+assert.equal(pts.length, 31); assert.deepEqual(pts[0], [0, 1000]); assert.equal(pts[10][1], 1967.15); assert.equal(pts[30][1], 7612.26);
+for (const [t, v] of pts) assert(Math.abs(v - 1000 * 1.07 ** t) < 0.01, `year ${t}`);
+assert.match(g.say, /\$7,612 after 30 years/); assert.deepEqual(checkDraw(DrawArgs.parse({ beats: [{ say: g.say, marks: g.marks }] })), []);
+assert.equal(compoundMarks(compoundAsked('Draw a graph of $1,000 invested at 5% a year for 30 years.')).end, 4321.94);
+assert.equal(compoundAsked('show $2k saved at 4.5% compounded monthly for 10 years').principal, 2000);
+assert.equal(compoundMarks(compoundAsked('show $2k saved at 4.5% compounded monthly for 10 years')).end, 3133.99);
+ok('compound interest is computed by CLU, every year: $1,000 at 7% → $1,967.15 at year 10, $7,612.26 at 30 (1000 × 1.07^t); 5% → $4,321.94; monthly works');
+
+const n = (s) => { const { atoms } = parseSmiles(s); const f = {}; for (const a of atoms) { f[a.el] = (f[a.el] ?? 0) + 1; f.H = (f.H ?? 0) + (a.h ?? 0); } return f; };
+assert.deepEqual(n(smilesFor(visualAsked('Draw the molecular structure of caffeine.').name)), { C: 8, N: 4, O: 2, H: 10 });
+ok('caffeine by name is C8H10N4O2 (no model call)');
+
+for (const k of specKinds) assert(specSystem(k).length < 900, `${k}: ${specSystem(k).length}`);
+const side = fs.readFileSync(new URL('../sidekick.mjs', import.meta.url), 'utf8');
+ok(`each kind's prompt is under 900 characters (about 220 tokens), against ~13,000 tokens for the full agent`);
+
+assert.deepEqual(jsonIn('Sure! ```json\n{"a": {"b": "x}y"}, "c": [1]}\n``` done'), { a: { b: 'x}y' }, c: [1] });
+assert.equal(jsonIn('no json'), null); assert.equal(jsonIn('{"broken": '), null);
+assert.deepEqual(jsonIn('<think>{"no": 1}</think>{"yes": 2}'), { yes: 2 });
+ok('the JSON is found in an answer with words or a code fence around it; reasoning is skipped');
+
+const tl = marksFrom('timeline', { title: 'Space Race', events: [{ when: '1957', text: 'Sputnik 1' }, { when: '1961', text: 'Yuri Gagarin orbits Earth' }, { when: '1969', text: 'Apollo 11 lands on the Moon' }, { when: '1998', text: 'ISS first module launched' }] });
+assert.deepEqual(checkDraw(DrawArgs.parse({ beats: [{ say: '', marks: tl.marks }] })), []);
+const gr = fillRanges(marksFrom('graph', { title: 'y = x²', plots: [{ points: [[-3, 9], [0, 0], [3, 9]] }] }).marks[0]);
+assert.deepEqual([gr.x_range, gr.y_range], [[-3, 3], [0, 9]]);
+const bad = marksFrom('flow', { nodes: [{ id: 'a', text: 'start' }], links: [{ from: 'a', to: 'zz' }] }).marks;
+assert(checkDraw(DrawArgs.parse({ beats: [{ say: '', marks: bad }] })).length > 0, 'a link to no node is refused');
+assert.deepEqual(marksFrom('pixel', { title: 'cat', palette: { k: '#000' }, rows: ['kkkk'] }), { pixel: { title: 'cat', palette: { k: '#000' }, rows: ['kkkk'] } });
+assert.throws(() => marksFrom('timeline', null), /no JSON/);
+ok('specs become the same marks the draw tool takes, through the same checks (a bad one refused); missing graph ranges come from its points');
+
+assert.match(side, /if \(v\) return visualTurn\(v, text\);/); assert.match(side, /logLine\('fast_visual', \{ kind: v\.kind, ok, ms: Date\.now\(\) - t0, modelMs: times\.model, renderMs: times\.render/);
+assert.match(side, /for \(let attempt = 0; attempt < 2 && !ok; attempt\+\+\)/);
+ok('wired in before the full agent, timed in parts (model, rendering), one repair at most');
+console.log('visual fast path tests: passed');

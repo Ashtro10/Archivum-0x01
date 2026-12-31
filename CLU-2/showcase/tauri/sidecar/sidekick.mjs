@@ -48,7 +48,7 @@ import { EMOTES, EchoFilter, ReplyStream } from './reply.mjs';
 import { downloadModel, isReady, modelDir, sizeLabel, totalBytes } from './voicemodel.mjs';
 import { copyText, createTools, expand, fitImage, formatWindows, guardFetch, imageBlock, oneYesNoAtATime, winOpen } from './tools.mjs';
 import { describeMarks } from './marks.mjs';
-import { faviconFor } from './draw.mjs';
+import { DrawArgs, checkDraw, faviconFor } from './draw.mjs';
 import { QUESTIONS, openNote, answerTurn, wantsSkip, endsChat, splitTurn, plain, stripNote, tourBeats, goalFrom, showcaseBeats } from './intro.mjs';
 import { SpeechText, CueFilter, VOICE_CUES, LISTEN_SECS, listenWait, listensAfter } from './speech.mjs';
 import { END_PHRASES, LIVE_IDLE, LIVE_WAIT, cleanEndPhrases, liveLine, saysGoodbye, wantsLive } from './live.mjs';
@@ -61,7 +61,10 @@ import { capabilityTool, createCapabilities } from './capabilities.mjs';
 import { withoutAdvice } from './toolguard.mjs';
 import { cpuBusyCheck } from './modelcpu.mjs';
 import { saveScene } from './scene3d.mjs';
+import { saveDiagram } from './diagram.mjs';
 import { pixelArtTool } from './pixelart.mjs';
+import { compoundMarks, fillRanges, jsonIn, marksFrom, specSystem, visualAsked } from './visual.mjs';
+import { smilesFor } from './molecules.mjs';
 import { cardOf, createTaskLists, defaultFile as taskListFile, taskListTool } from './tasklists.mjs';
 import { JOB_KINDS, findModelByName, findModelMention, hybridOn, isChitchat, jobKinds, kindOfTool, parseSpec, pickHeavy, userDefault } from './route.mjs';
 import { becauseOf, createLimits, firstFree, isQuota, limitFrom, platformOf, untilWords } from './limits.mjs';
@@ -945,6 +948,7 @@ let turnVoice = null;
 let onToolStop = null; // set for the request under way: the tool guard (toolguard.mjs) ended it
 const { tools, hands, whereNow, frontNow: frontData, frontBounds, ink, nextTurn, forgetSeen } = createTools({
   saveScene: ({ title, parts }) => saveScene({ dir: path.join(STORE_DIR, 'scenes'), title, parts }), // CLU Stage 5
+  saveDiagram: ({ mark }) => saveDiagram({ dir: path.join(STORE_DIR, 'diagrams'), mark }), // CLU: editable flowcharts
   onToolStop: (reason) => onToolStop?.(reason),
   focus: HANDS_OK ? { start: (m, t) => startFocus(m, t), stop: () => stopFocus() } : null,
   firedReminders: () => firedReminders,
@@ -2643,6 +2647,67 @@ async function actionTurn(a, text) {
   if (session) { session.messages.push({ role: 'user', content: String(text) }, { role: 'assistant', content: [{ type: 'text', text: answer }] }); saveSession(session).catch(() => {}); }
   logLine('fast_action', { kind: a.kind, target: a.target, ok, ms: Date.now() - t0, ...(why ? { why: why.slice(0, 120) } : {}) });
 }
+// CLU: the visual fast path (visual.mjs). Timed in parts: the model's answer, the check, the drawing.
+async function visualTurn(v, text) {
+  const t0 = Date.now(), times = { model: 0, render: 0, calls: 0 };
+  if (!intro && !String(text).startsWith('(')) activity.asked(text);
+  const ctl = new AbortController();
+  controller = ctl; busy = true; panel();
+  ui({ kind: 'agent', e: { type: 'start' } });
+  const draw = tools.find((x) => x.name === 'draw'), pixel = tools.find((x) => x.name === 'pixel_art');
+  let answer = '', ok = false, why = '', spec = null;
+  const ask = async (system, words) => {
+    const r = await sideRoute(), quick = onThisComputer() && serverFor(servers(), config.model)?.id !== FCC.id, m0 = Date.now();
+    try { return (await oneShot({ ...r, ...(quick ? { chatThinking: null, fetch: noThinkFetch(r.fetch ?? plainTransport, { log: (k, d) => logLine(k, d) }) } : {}), system, text: words, signal: ctl.signal, timeoutMs: onThisComputer() ? LOCAL_STALL_MS : 120_000 })).text; }
+    finally { times.model += Date.now() - m0; times.calls++; }
+  };
+  const run = async (fn) => { const r0 = Date.now(); try { return await fn(); } finally { times.render += Date.now() - r0; } };
+  const tag = `visual-${t0}`;
+  ui({ kind: 'agent', e: { type: 'tool', id: tag, anim: { tool: 'run', variant: 'progress', label: 'drawing', detail: v.kind === 'compound' ? 'the graph' : v.kind === 'pixel' ? 'pixel art' : `the ${v.kind === 'model' ? '3D model' : v.kind}` } } });
+  try {
+    if (v.kind === 'compound') {
+      const c = compoundMarks(v);
+      await run(() => draw.execute({ beats: [{ say: c.say, marks: c.marks }] }, { signal: ctl.signal, toolCallId: tag }));
+      ok = true; answer = c.say; spec = { end: c.end };
+    } else if (v.kind === 'molecule') {
+      const smiles = smilesFor(v.name), label = v.name.replace(/\b\w/g, (ch) => ch.toUpperCase());
+      await run(() => draw.execute({ beats: [{ say: `This is ${label}.`, marks: [{ kind: 'molecule', smiles, label, title: `${label}` }] }] }, { signal: ctl.signal, toolCallId: tag }));
+      ok = true; answer = `Here's the structure of ${label}.`; spec = { smiles };
+    } else {
+      let words = String(text), problems = null;
+      for (let attempt = 0; attempt < 2 && !ok; attempt++) {
+        const got = jsonIn(await ask(specSystem(v.kind), problems ? `${words}\n\nYour last answer had these problems; fix them and answer again with the JSON only: ${problems}` : words));
+        if (ctl.signal.aborted) break;
+        let built;
+        try { built = marksFrom(v.kind, got); } catch (e) { problems = e.message; continue; }
+        if (built.pixel) {
+          try { const r = await run(() => pixel.execute(built.pixel, { signal: ctl.signal, toolCallId: tag })); ok = true; answer = `Here's ${built.pixel.title}.`; spec = { pixel: String(r).slice(0, 200) }; }
+          catch (e) { problems = withoutAdvice(e.message); }
+          continue;
+        }
+        const marks = built.marks.map(fillRanges), beats = [{ say: '', marks }];
+        const bad = checkDraw(DrawArgs.parse({ beats }));
+        if (bad.length) { problems = bad.join(' '); continue; }
+        await run(() => draw.execute({ beats: DrawArgs.parse({ beats }).beats }, { signal: ctl.signal, toolCallId: tag }));
+        ok = true; spec = marks[0];
+        answer = marks[0].title ? `Here it is: ${marks[0].title}.` : 'Here it is.';
+      }
+      if (!ok && !ctl.signal.aborted) { why = problems ?? 'no answer'; answer = `I couldn't make that ${v.kind === 'model' ? '3D model' : v.kind === 'pixel' ? 'pixel art' : v.kind}: ${String(why).slice(0, 220)}`; }
+    }
+  } catch (e) {
+    why = withoutAdvice(e?.message ?? e).slice(0, 220);
+    answer = ctl.signal.aborted ? 'Stopped.' : `I couldn't make that ${v.kind === 'model' ? '3D model' : v.kind}: ${why}`;
+  } finally {
+    ui({ kind: 'agent', e: { type: 'tool_end', id: tag } });
+    busy = false; if (controller === ctl) controller = null;
+  }
+  ui({ kind: 'agent', e: { type: 'text', text: answer } });
+  ui({ kind: 'agent', e: { type: 'done' } });
+  panel();
+  if (VOICE_ON() && !quietMuted() && ok) { const s2 = speech.start(); if (s2) { s2.say(answer); s2.end(); } }
+  if (session) { session.messages.push({ role: 'user', content: String(text) }, { role: 'assistant', content: [{ type: 'text', text: answer }] }); saveSession(session).catch(() => {}); }
+  logLine('fast_visual', { kind: v.kind, ok, ms: Date.now() - t0, modelMs: times.model, renderMs: times.render, calls: times.calls, ...(why ? { why: String(why).slice(0, 160) } : {}), ...(spec ? { spec: JSON.stringify(spec).slice(0, 600) } : {}) });
+}
 function identityTurn(kind, text, { aside = false } = {}) {
   const t0 = Date.now();
   if (!intro && !String(text).startsWith('(')) activity.asked(text);
@@ -2690,6 +2755,10 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
   // CLU: "open YouTube", "launch Notepad": done at once with the open tool, no model call (actions.mjs). CLU only: the
   // companions have no tools.
   { const a = turnWords && !news && !intro && !image && !companionOn() && persona() === 'clu' ? actionAsked(turnWords) : null; if (a) return actionTurn(a, text); }
+  // CLU: a request that plainly asks for one kind of visual (a timeline, a graph, a molecule, a flowchart, a 3D model,
+  // pixel art) skips the full agent: built by CLU where nothing is left to decide, otherwise one small model call
+  // with only that kind's spec, then drawn by CLU's own renderer (visual.mjs). CLU only, and only with draw on.
+  { const v = turnWords && !news && !intro && !image && !companionOn() && persona() === 'clu' && toolRecord.isOn('draw') && process.env.CLU_VISUAL_FAST !== '0' ? visualAsked(turnWords) : null; if (v) return visualTurn(v, text); }
   // CLU Project Evolve, round 2: an explicit request to develop an ability ("…develop that capability", "make yourself
   // a tool that…"): answered at once, and the gap and the plan worked out in the background (evolve-gap.mjs). CLU's own
   // only (companions don't evolve). Whether CLU can already do it is decided there, not by these words.

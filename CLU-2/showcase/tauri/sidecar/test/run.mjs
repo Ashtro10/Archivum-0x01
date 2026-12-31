@@ -27,6 +27,8 @@ const FIRST = [
   'scene3d.test.mjs',
   'pixelart.test.mjs',
   'modelcpu.test.mjs',
+  'visual.test.mjs',
+  'diagram.test.mjs',
   'agentstream.test.mjs',
   'claudecode.test.mjs',
   'providers.test.mjs',

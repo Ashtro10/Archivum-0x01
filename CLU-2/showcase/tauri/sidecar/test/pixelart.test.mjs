@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
-import { checkGrid, pixelArtTool, pixelPng } from '../pixelart.mjs';
+import { checkGrid, evenRows, pixelArtTool, pixelPng } from '../pixelart.mjs';
 
 const ok = (m) => console.log(`  ok ${m}`);
 // A 16×16 heart: k outline, r red, w highlight, . clear.
@@ -49,4 +49,8 @@ assert.match(side, /pixelArtTool\(\{\s*dir: path\.join\(STORE_DIR, 'images'\)/);
 assert.match(tl, /m\.kind === 'photo' && typeof m\.localSrc === 'string' && \/\^data:image\\\/png;base64,/);
 ok("wired in: saved to Data/images, shown on a photo card from its own PNG (only a PNG data URL, nothing fetched)");
 fs.rmSync(dir, { recursive: true, force: true });
+const ragged = ['kkkk', 'kkk', 'kkkkk', 'kkkk', 'k'];
+assert.deepEqual(evenRows(ragged, { k: '#000', '.': 'clear' }), { rows: ['kkkk', 'kkk.', 'kkkk', 'kkkk', 'k'], fixed: 2 });
+assert.throws(() => checkGrid({ palette: { k: '#000', '.': 'clear' }, rows: evenRows(ragged, { k: '#000', '.': 'clear' }).rows }), /Row 5 is 1 pixels wide/);
+ok('rows a pixel or two off the common width are evened with the see-through colour; rows further off are still refused (found with a real model)');
 console.log('pixel art tests: passed');

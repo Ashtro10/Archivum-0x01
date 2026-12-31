@@ -311,7 +311,7 @@ export function searchCap(tool, turnNow, max = SEARCHES_PER_REQUEST) {
   } };
 }
 
-export function createTools({ allowActions, ui, ask, openUrl, onCommitments, focus = null, firedReminders = () => [], showList, fmtWhen, commitmentsText, userName, onPlan = () => {}, speak = () => false, onHandoff = () => {}, watchClicks = () => {}, onInkGone = () => {}, askShell = async () => ({ ok: false, error: 'Roamies isn\'t running.' }), workdir = HOME, own = null, sideSearch = async () => null, pointScale = () => 'pixels', shotMax = () => 1568, onResearchTiming = () => {}, skipAllow = () => false, jobs = null, skills = null, saveAvatarPin = () => {}, editBackupDir = null, onToolStop = () => {}, saveScene = null }) {
+export function createTools({ allowActions, ui, ask, openUrl, onCommitments, focus = null, firedReminders = () => [], showList, fmtWhen, commitmentsText, userName, onPlan = () => {}, speak = () => false, onHandoff = () => {}, watchClicks = () => {}, onInkGone = () => {}, askShell = async () => ({ ok: false, error: 'Roamies isn\'t running.' }), workdir = HOME, own = null, sideSearch = async () => null, pointScale = () => 'pixels', shotMax = () => 1568, onResearchTiming = () => {}, skipAllow = () => false, jobs = null, skills = null, saveAvatarPin = () => {}, editBackupDir = null, onToolStop = () => {}, saveScene = null, saveDiagram = null }) {
   const webFetch = createWebFetchTool(undefined, { guardUrl: guardFetch });
   // Relative paths (and run_command) start in workdir: ~/Roamies for the chat, its own folder for an agent.
   const at = (p) => { const s = String(p ?? ''); return /^~(?=$|\/|\\)/.test(s) || path.isAbsolute(s) || /^[a-z]:[\\/]/i.test(s) ? s : path.join(workdir, s); };
@@ -799,6 +799,11 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, foc
     if (saveScene) for (const b of beats) for (const m of b.marks) if (m.kind === 'model' && Array.isArray(m.parts) && m.parts.length) {
       try { const f = saveScene({ title: m.title || 'model', parts: m.parts }); notes.push(`Saved the 3D scene as ${f}: it opens in a browser, where it can be turned and zoomed (open it with the open tool if they want it).`); }
       catch (e) { notes.push(`The 3D scene was drawn but not saved as a file: ${e.message}`); }
+    }
+    // CLU: each flowchart drawn is also saved as diagrams to edit (an Excalidraw file and Mermaid source).
+    if (saveDiagram) for (const b of beats) for (const m of b.marks) if (m.kind === 'flow' && Array.isArray(m.nodes) && m.nodes.length) {
+      try { const f = saveDiagram({ mark: m }); notes.push(`Saved the flowchart to edit as ${f.excalidraw} (opens in Excalidraw) and ${f.mermaid} (Mermaid text).`); }
+      catch (e) { notes.push(`The flowchart was drawn but not saved as a file: ${e.message}`); }
     }
     if (beats.some((b) => b.marks.some((m) => m.kind === 'quiz'))) notes.push(`${userName} answers the quiz by clicking and sees right or wrong on the card; how they did reaches you with their next message, so don't ask for their answers or score.`);
     return [drawn.length ? `Drew ${list}.` : edits.length ? 'Edited the drawing.' : 'Done.', ...notes, edits.length || drawn.length ? `On screen now: ${parts.describe() || 'nothing'}.` : '', heard].filter(Boolean).join(' ');

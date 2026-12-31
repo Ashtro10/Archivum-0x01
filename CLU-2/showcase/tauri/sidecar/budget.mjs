@@ -10,7 +10,10 @@
 // - Retries: one budget (agentstream.mjs retryBudget) for the agent; FCC's own upstream retries are not added to it.
 
 export const PREFLIGHT = Object.freeze({ searchMs: 15_000, alsoMs: 10_000 });
-export const WRITING_GAP_MS = Object.freeze({ local: 60_000, online: 45_000 });
+// CLU Phase 9: Ollama sends a tool call whole when it is finished, not piece by piece, so while a model on this
+// computer writes a long one (a drawing's JSON: hundreds of tokens) nothing arrives at all. 60 s stopped real drawings
+// partway (a real Qwen3 4B on a CPU); a request that has really hung still ends at the request deadline, or with Stop.
+export const WRITING_GAP_MS = Object.freeze({ local: 300_000, online: 45_000 });
 const READ = Object.freeze({ local: { min: 45_000, max: 600_000 }, online: { min: 60_000, max: 150_000 } });
 // What a model reads per second before its first token, when nothing has been measured yet: this computer's processor
 // (a 4-bit 4B model on 4 cores reads ~60 tokens/s, e2e/infbench.py) and a hosted provider.
@@ -19,7 +22,11 @@ const DEFAULT_TPS = Object.freeze({ local: 40, online: 400 });
 /** How long to wait for a model to start, reading `tokens`: 1.6x the expected time plus 20 s, within [min, max]. */
 export function readLimit({ local, tokens, tps }) {
   const kind = local ? 'local' : 'online', r = READ[kind];
-  const rate = Number.isFinite(tps) && tps > 0 ? tps : DEFAULT_TPS[kind];
+  // CLU: on this computer, never faster than the default: a small request read from the model's cache measured as
+  // thousands of tokens a second, and the next request (12,450 tokens, mostly new) got 61 s and "stopped answering"
+  // (measured with a real Qwen3 4B). The limit only matters when something has really hung, so erring long is cheap.
+  const learned = Number.isFinite(tps) && tps > 0 ? tps : DEFAULT_TPS[kind];
+  const rate = local ? Math.min(learned, DEFAULT_TPS.local) : learned;
   const expect = (Math.max(0, Number(tokens) || 0) / rate) * 1000;
   return Math.round(Math.min(r.max, Math.max(r.min, expect * 1.6 + 20_000)));
 }

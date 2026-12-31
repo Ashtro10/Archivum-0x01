@@ -10,12 +10,18 @@ const ok = (m) => console.log(`  ok ${m}`);
 // Reading limits: a 600-token chat on this computer at 60 tok/s waits ~36 s (min 45 s); a 12k-token agent prompt at
 // 60 tok/s ~340 s; at 40 tok/s (nothing measured) 500 s; never past 10 min; online 60-150 s.
 assert.equal(readLimit({ local: true, tokens: 600, tps: 60 }), 45_000);
-assert.equal(readLimit({ local: true, tokens: 12_000, tps: 60 }), 340_000);
+// CLU Phase 9: on this computer a learned rate faster than the default doesn't shorten the limit (a cached request
+// measured thousands of tokens a second, and the next long one got 61 s); a slower one still lengthens it.
+assert.equal(readLimit({ local: true, tokens: 12_000, tps: 60 }), 500_000);
+assert.equal(readLimit({ local: true, tokens: 12_450, tps: 5000 }), 518_000);
+assert.equal(readLimit({ local: true, tokens: 12_000, tps: 20 }), 600_000, 'a slower model still gets longer');
+assert.equal(readLimit({ local: false, tokens: 12_450, tps: 5000 }), 60_000, 'online is unchanged');
 assert.equal(readLimit({ local: true, tokens: 12_000 }), 500_000);
 assert.equal(readLimit({ local: true, tokens: 50_000, tps: 20 }), 600_000);
 assert.equal(readLimit({ local: false, tokens: 12_000 }), 68_000);
 assert.equal(readLimit({ local: false, tokens: 200_000, tps: 400 }), 150_000);
-assert.deepEqual([WRITING_GAP_MS.local, WRITING_GAP_MS.online, PREFLIGHT.searchMs, PREFLIGHT.alsoMs], [60_000, 45_000, 15_000, 10_000]);
+// CLU Phase 9: a model on this computer gets 5 minutes of quiet once writing (Ollama sends a tool call whole); online stays 45 s.
+assert.deepEqual([WRITING_GAP_MS.local, WRITING_GAP_MS.online, PREFLIGHT.searchMs, PREFLIGHT.alsoMs], [300_000, 45_000, 15_000, 10_000]);
 ok('reading limits follow the prompt and the measured speed, bounded; writing gaps and the pre-answer search are short');
 
 // Learned rates: an average per model; tiny samples ignored.

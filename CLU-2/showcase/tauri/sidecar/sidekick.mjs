@@ -1647,6 +1647,7 @@ const withoutLive = (msgs) => msgs.map((m) => {
   if (typeof m.content === 'string') { const c = stripLive(m.content); return c === m.content ? m : { ...m, content: c }; }
   return { ...m, content: m.content.map((p, j) => (j === 0 && p.type === 'text' ? { ...p, text: stripLive(p.text) } : p)) };
 });
+export const STAMP_LEAD = /^\s*\[(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun),? [A-Z][a-z]{2,8} \d{1,2},? \d{4},? \d{1,2}:\d{2}(?::\d{2})?\s?(?:AM|PM)?[^\]\n]{0,16}\]\s*/;
 // CLU: the words a failed or stopped request had shown, saved as its answer, marked as cut off (once: if the agent
 // already kept them, nothing is added).
 function keepCutOff(shown, why) {
@@ -2688,6 +2689,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
   const spoken = voice && new SpeechText((t) => voice.say(t), { early: 'punct' });
   // This request's own record of what its model put on screen, and where (an answer cut off partway is marked).
   const attempt = { shown: '', reply: null };
+  let lead = ''; // CLU: the start of the reply, until it's clear it doesn't open with a copied stamp (STAMP_LEAD)
   let turnFailed = false; // CLU: this request failed or was stopped (its partial answer is kept: keepCutOff)
   let stalled = false, gaveUp = null, deadlineHit = false, toolStopped = null, deadline = null, watch = null, learnAfter = false, rated = false, learn = null;
   let convo = null; // CLU 2: this turn in Conversation Mode (convo.mjs), until it hands off
@@ -2734,7 +2736,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     // CLU 2's evidence rule (evidence.mjs): what this request's research tools retrieved, and what the reply claims.
     // Once a research tool has run, the answer is held back (not streamed) until it's checked against what was retrieved.
     const research = { calls: [], args: new Map(), values: [], said: '', holding: false, held: '', turnText: '', lastTurn: '', newTurn: false };
-    attempt.shown = ''; attempt.reply = reply; // what this request's model has put on screen (an answer cut off partway is marked, not repeated)
+    attempt.shown = ''; attempt.reply = reply; lead = ''; // what this request's model has put on screen (an answer cut off partway is marked, not repeated)
     learn = { ok: 0, bad: 0, saved: false }; // for the skill pass: tools that worked, ones that failed
     const soon = frontSoon; frontSoon = null;
     frontNow = await frontWithin(soon && Date.now() - soon.at < 8000 ? soon.p : whereNow());
@@ -2870,7 +2872,15 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
         if (use.first == null && (e.text ?? '').trim()) use.first = Date.now() - use.t; // CLU 2: time to the model's first words
         use.chars += (e.text ?? '').length;
         research.said += e.text ?? '';
-        const t = echo.push(e.text);
+        let t = echo.push(e.text);
+        // CLU: a reply that opens with the stamp CLU puts on messages ("[Thu, Dec 31, 2026, 1:18:05 PM UTC]"), copied by a
+        // small model: the start is held until it's clear, and the stamp left out. Dates elsewhere in a reply are untouched.
+        if (lead !== null) {
+          lead += t;
+          if (/^\s*\[/.test(lead) && !lead.includes(']') && lead.length < 64) continue;
+          t = lead.replace(STAMP_LEAD, ''); lead = null;
+          if (!t) { lead = ''; continue; }
+        }
         if (launched) continue;
         if (hold != null) { hold += t; continue; }
         if (research.holding) {
@@ -2882,7 +2892,12 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
         }
         reply.push(t); attempt.shown += t; if (fresh) { lastReply = ''; fresh = false; } lastReply += t;
       }
-      else if (e.type === 'turn_end') {
+      else if (e.type === 'turn_end' && lead) {
+        // A short reply still held (it began with "[" and never closed it) is shown, not lost.
+        const t = lead.replace(STAMP_LEAD, ''); lead = null;
+        if (t && !launched && hold == null && !research.holding) { reply.push(t); attempt.shown += t; if (fresh) { lastReply = ''; fresh = false; } lastReply += t; }
+      }
+      if (e.type === 'turn_end') {
         doneWriting();
         if (hold != null) { hold += echo.flush(); if (e.stopReason !== 'tool_use') release(); }
         fresh = true;

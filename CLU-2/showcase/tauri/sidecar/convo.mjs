@@ -27,6 +27,9 @@ const NEEDS_AGENT = [
   /https?:\/\/|www\./,
   // CLU: this computer's state (device.mjs: device_status, open_settings).
   /\b(battery|charging|wi-?fi|bluetooth|brightness|disk space|free space|storage space|cpu|processors?|ram|memory usage|uptime)\b/i,
+  // CLU Phase 9: lists and drawings the chat can't make without tools (a real Qwen3 4B in quick chat said "dentist called,
+  // groceries bought" without touching the list, and molecule and 3D requests handed off late, then stalled).
+  /\b(task list|to-?do( list)?|checklist|my (list|tasks)|mark .{0,40}\b(done|complete|completed|finished)|tick (it )?off|cross (it )?off|(add|put) .{0,60}\bto (my|the) (list|tasks)|molecul\w*|chemical structure|structure of|3d|3-d|model of|orbit\w*|revolv\w*|animat\w*)\b/i,
 ];
 // The rules above that are about this computer (the screen and apps, files and code, reminders, settings, its state).
 const LOCAL = [NEEDS_AGENT[0], NEEDS_AGENT[1], NEEDS_AGENT[2], NEEDS_AGENT[8], NEEDS_AGENT[10]];

@@ -20,6 +20,7 @@ const FIRST = [
   'cutoff.test.mjs',
   'molecules.test.mjs',
   'team.test.mjs',
+  'phase9.test.mjs',
   'agentstream.test.mjs',
   'claudecode.test.mjs',
   'providers.test.mjs',

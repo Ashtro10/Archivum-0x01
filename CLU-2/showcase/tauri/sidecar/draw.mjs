@@ -144,7 +144,12 @@ function tidyBeat(b) {
     else if (marks.length === 1 && isObj(marks[0]) && (!extra.kind || extra.kind === marks[0].kind)) marks = [{ ...extra, ...marks[0] }];
   }
   // No line to say (#117): it draws without a caption instead of the whole drawing failing.
-  return { ...b, say: typeof b.say === 'string' ? b.say : '', marks: Array.isArray(marks) ? marks.map(tidyMark) : marks };
+  const out = { ...b, say: typeof b.say === 'string' ? b.say : '', marks: Array.isArray(marks) ? marks.map(tidyMark) : marks };
+  // CLU Stage 8: a wait (for a click or a hover) on a beat with nothing on screen to wait on (only cards: a timeline,
+  // a graph) has nothing to wait for: it's left out instead of the drawing being refused. A real Qwen3 4B wrote a whole
+  // Space Race timeline with wait 'click' and lost it to that check after 20 minutes of work on a CPU.
+  if (out.wait && Array.isArray(out.marks) && out.marks.length && out.marks.every((m) => isObj(m) && CARDS.includes(m.kind))) delete out.wait;
+  return out;
 }
 // Reading a card (#143): a deep explanation closes each card as the next opens, so a card stays at least as long as its
 // words take to read, about 200 a minute, between 3 and 30 seconds. Names, places and settings aren't read.

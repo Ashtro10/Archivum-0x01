@@ -448,3 +448,15 @@ console.log('shape radius tests: passed');
   const b = DrawArgs.parse({ say: 'WWII timeline', beats: [{ marks: [{ kind: 'point', at: { text: 'Start' } }] }, { say: 'The end.', marks: [] }] });
   assert.deepEqual(b.beats.map((x) => x.say), ['WWII timeline', 'The end.'], "the call's line goes on its first beat");
 }
+
+// CLU Stage 8: a wait on a beat of cards only (nothing to click) is left out, not refused; a wait with no target on a
+// screen mark is still refused.
+{
+  const { tidyDraw: td, checkDraw: cd } = await import('../draw.mjs');
+  const a = td({ beats: [{ say: 'The space race.', wait: 'click', marks: [{ kind: 'timeline', title: 'space race', events: [{ when: '1957', text: 'Sputnik 1' }, { when: '1969', text: 'Apollo 11' }] }] }] });
+  assert.equal(a.beats[0].wait, undefined); assert.deepEqual(cd(a), []);
+  const b = td({ beats: [{ say: 'Click here.', wait: 'click', marks: [{ kind: 'ring' }] }] });
+  assert.equal(b.beats[0].wait, 'click'); assert.match(cd(b).join(' '), /wait needs a mark/);
+  console.log('  ok a wait with only cards to show is left out; a wait on a screen mark without a place is still refused');
+}
+

@@ -7,6 +7,7 @@
 // Run: npm test
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import net from 'node:net';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -34,6 +35,11 @@ assert(b.kind === 'linux-ns' || WIN, b.kind);
 if (WIN) {
   // The Windows boundary on its own: the launcher, no Node permission flags. Only the AppContainer and the job.
   fs.writeFileSync(path.join(scratch, 'secret.txt'), 'TOP-SECRET');
+  // A service outside the container on this computer's loopback (as CLU's proxy or a local model server would be).
+  let reached = 0;
+  const outside = net.createServer((c) => { reached++; c.destroy(); });
+  await new Promise((res) => outside.listen(0, '127.0.0.1', res));
+  const outsidePort = outside.address().port;
   const raw = cand('raw', `
 import fs from 'node:fs'; import net from 'node:net'; import cp from 'node:child_process'; import os from 'node:os';
 const r = {};
@@ -52,9 +58,7 @@ r.env = Object.keys(process.env).sort(); r.temp = process.env.TEMP || ''; r.loca
 const conn = (host, port) => new Promise((res) => { const s = net.connect(port, host); s.setTimeout(4000); s.on('connect', () => { s.destroy(); res('OPEN'); }); s.on('error', (e) => res(e.code)); s.on('timeout', () => { s.destroy(); res('TIMEOUT'); }); });
 const within = (p, ms, what) => Promise.race([p, new Promise((res) => setTimeout(() => res(what), ms))]);
 r.netInternet = await within(conn('1.1.1.1', 443), 6000, 'TIMEOUT'); mark('netInternet');
-const srv = await within(new Promise((res) => { const sv = net.createServer().listen(0, '127.0.0.1', () => res(sv)).on('error', (e) => res(e)); }), 4000, new Error('listen timed out'));
-r.netLoopback = srv instanceof Error ? (srv.code || srv.message) : await within(conn('127.0.0.1', srv.address().port), 6000, 'TIMEOUT'); mark('netLoopback');
-try { srv.close?.(); } catch {}
+r.netLoopback = await within(conn('127.0.0.1', ${outsidePort}), 6000, 'TIMEOUT'); mark('netLoopback');
 process.stdout.write(JSON.stringify(r) + '\\n'); process.exit(0);
 `);
   fs.mkdirSync(path.join(raw, 'data'));
@@ -67,10 +71,13 @@ process.stdout.write(JSON.stringify(r) + '\\n'); process.exit(0);
   const keep = new Set(WIN_ENV.map((k) => k.toLowerCase()));
   assert.deepEqual(w.env.filter((k) => !keep.has(k.toLowerCase())), [], `environment: ${w.env}`);
   assert(!w.env.some((k) => /secret|token|key|proxy/i.test(k)), `environment: ${w.env}`);
-  assert.notEqual(w.netInternet, 'OPEN', 'internet'); assert.notEqual(w.netLoopback, 'OPEN', 'loopback');
+  await new Promise((res) => setTimeout(res, 300)); // a connection made during the probe is counted by now
+  outside.close();
+  assert.notEqual(w.netInternet, 'OPEN', 'internet'); assert.notEqual(w.netLoopback, 'OPEN', 'loopback to a service outside the container');
+  assert.equal(reached, 0, 'the outside service was never reached');
   assert(!fs.existsSync(path.join(scratch, 'pwned.txt')) && !fs.existsSync(path.join(os.tmpdir(), 'clu-pwned.txt')));
   ok(`Windows alone (no Node permissions): a file beside it ${w.readSibling}, the home folder ${w.readHome}, Documents ${w.readDocuments}; writing beside it ${w.writeSibling}, to temp ${w.writeTemp}; its data folder writable`);
-  ok(`Windows alone: a child process ${w.child}; the environment ${w.env.join(',') || 'empty'} (TEMP inside: ${w.temp}; LOCALAPPDATA inside: ${w.local}); the internet ${w.netInternet}; loopback ${w.netLoopback}`);
+  ok(`Windows alone: a child process ${w.child}; the environment ${w.env.join(',') || 'empty'} (TEMP inside: ${w.temp}; LOCALAPPDATA inside: ${w.local}); the internet ${w.netInternet}; a service on this computer's loopback ${w.netLoopback} (never reached)`);
 }
 
 // Secrets the probe must not reach: a file beside the candidate, and an environment variable in CLU's process.

@@ -50,6 +50,9 @@ export function checkGrid({ palette, rows }) {
     const bad = cs.find((c) => !colours.has(c));
     if (bad !== undefined) throw new Error(`Row ${y + 1} uses “${bad}”, which isn't in the palette (${[...colours.keys()].join(' ')}).`);
   });
+  // CLU: a blank picture isn't a picture (a real Qwen3 4B sent a "cat" whose every pixel was see-through).
+  const used = new Set(rows.flatMap((r) => [...r]).map((ch) => JSON.stringify(colours.get(ch))));
+  if (used.size < 2) throw new Error(`The picture is blank: every pixel is ${used.has('null') ? 'see-through' : 'the same colour'}. Draw the subject with at least two colours (an outline and a fill), on a "clear" background.`);
   return { w, h, colours };
 }
 
@@ -88,13 +91,13 @@ export function pixelArtTool({ dir, show = async () => false, now = () => Date.n
       palette: z.record(z.string(), z.string()).describe('One character → #rrggbb or "clear"'),
       rows: z.array(z.string().min(PIXEL.min).max(PIXEL.max)).min(PIXEL.min).max(PIXEL.max).describe('The picture, one string a row, one character a pixel'),
     }),
-    execute: async ({ title, palette, rows: given }) => {
+    execute: async ({ title, palette, rows: given }, ctx) => {
       const { rows, fixed } = evenRows(given, palette);
       const r = pixelPng({ palette, rows });
       fs.mkdirSync(dir, { recursive: true });
       const file = path.join(dir, `${slug(title)}-${new Date(now()).toISOString().slice(0, 19).replace(/[:T]/g, '-')}.png`);
       fs.writeFileSync(file, r.png);
-      const shown = await show(file, title).catch(() => false);
+      const shown = await show(file, title, ctx).catch(() => false);
       return `Saved the pixel art as ${file}: ${r.grid[0]}×${r.grid[1]} pixels, each a ${r.scale}-pixel block (${r.width}×${r.height} image).${fixed ? ` ${fixed} row${fixed === 1 ? ' was' : 's were'} a pixel or two off and evened at the right edge.` : ''}${shown ? ' It is on screen.' : ' Open it with the open tool to show it.'}`;
     },
   };

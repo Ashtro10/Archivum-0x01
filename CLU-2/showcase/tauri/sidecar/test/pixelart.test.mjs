@@ -53,4 +53,8 @@ const ragged = ['kkkk', 'kkk', 'kkkkk', 'kkkk', 'k'];
 assert.deepEqual(evenRows(ragged, { k: '#000', '.': 'clear' }), { rows: ['kkkk', 'kkk.', 'kkkk', 'kkkk', 'k'], fixed: 2 });
 assert.throws(() => checkGrid({ palette: { k: '#000', '.': 'clear' }, rows: evenRows(ragged, { k: '#000', '.': 'clear' }).rows }), /Row 5 is 1 pixels wide/);
 ok('rows a pixel or two off the common width are evened with the see-through colour; rows further off are still refused (found with a real model)');
+assert.throws(() => checkGrid({ palette: { '.': 'clear', k: '#000' }, rows: Array(16).fill('.'.repeat(16)) }), /blank: every pixel is see-through/);
+assert.throws(() => checkGrid({ palette: { k: '#000', j: '#000000' }, rows: Array(4).fill('kjkj') }), /blank: every pixel is the same colour/);
+assert.match(fs.readFileSync(new URL('../sidekick.mjs', import.meta.url), 'utf8'), /toolCallId: ctx\?\.toolCallId \?\? `pixel-/);
+ok('a blank picture (all see-through, or one colour) is refused (a real model sent an all-clear cat); showing it passes the request on to draw');
 console.log('pixel art tests: passed');

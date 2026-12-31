@@ -1127,10 +1127,10 @@ tools.push(capabilityTool(capabilities));
 // CLU Stage 5: pixel art, a real PNG made on this computer (Data/images), shown on a photo card.
 tools.push(pixelArtTool({
   dir: path.join(STORE_DIR, 'images'),
-  show: async (file, title) => {
+  show: async (file, title, ctx) => {
     const draw = tools.find((t) => t.name === 'draw');
     if (!draw) return false;
-    await draw.execute({ beats: [{ say: `Here's ${String(title).slice(0, 60)}.`, marks: [{ kind: 'photo', title: String(title).slice(0, 60), localSrc: `data:image/png;base64,${readFileSync(file).toString('base64')}`, text: String(title).slice(0, 60) }] }] });
+    await draw.execute({ beats: [{ say: `Here's ${String(title).slice(0, 60)}.`, marks: [{ kind: 'photo', title: String(title).slice(0, 60), localSrc: `data:image/png;base64,${readFileSync(file).toString('base64')}`, text: String(title).slice(0, 60) }] }] }, { signal: ctx?.signal, toolCallId: ctx?.toolCallId ?? `pixel-${Date.now()}` });
     return true;
   },
 }));

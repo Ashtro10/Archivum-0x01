@@ -59,6 +59,7 @@ import { DELEGATE_MODES, SUBAGENTS, activeCrew, crewText, delegateNote, findSuba
 import { createTeams } from './team.mjs';
 import { capabilityTool, createCapabilities } from './capabilities.mjs';
 import { withoutAdvice } from './toolguard.mjs';
+import { cpuBusyCheck } from './modelcpu.mjs';
 import { saveScene } from './scene3d.mjs';
 import { pixelArtTool } from './pixelart.mjs';
 import { cardOf, createTaskLists, defaultFile as taskListFile, taskListTool } from './tasklists.mjs';
@@ -78,7 +79,7 @@ import { applyPendingRestore, createBackups } from './backup.mjs';
 import { checkHealth, healthLine } from './health.mjs';
 import { identityAnswer, identityAsked } from './identity.mjs';
 import { actionAsked } from './actions.mjs';
-import { PREFLIGHT, WRITING_GAP_MS, createReadRates, phasedWatch, providerBudget, readLimit } from './budget.mjs';
+import { EXTEND, PREFLIGHT, WRITING_GAP_MS, createReadRates, phasedWatch, providerBudget, readLimit } from './budget.mjs';
 import { createImageGen, find as findImageGen } from './imagegen.mjs';
 import { createEvolution } from './evolve.mjs';
 import { developAsked, duplicateOf, evolvePlan, inventory } from './evolve-gap.mjs';
@@ -2863,7 +2864,11 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     untagWait = () => { if (waitTag) { ui({ kind: 'agent', e: { type: 'tool_end', id: waitTag } }); waitTag = null; } };
     tagRetry = (why) => tagWait('retrying', why);
     if (local) readingTimer = setTimeout(() => { if (busy && watch?.phase === 'reading' && !waitNote) { waitNote = `${whoFailed(null) ?? 'The model'} is reading the request`; panel(); tagWait('reading', 'your request'); } }, 5000);
+    // CLU Stage 8: a model on this computer that's still using the processor is still reading, not hung.
+    const cpu = local && !override && onThisComputer() ? cpuBusyCheck() : null;
     watch = phasedWatch({
+      busy: cpu ? () => cpu.busy() : null,
+      onExtend: (ms) => { readMsNow += EXTEND.stepMs; logLine('read_extended', { turn, extraMs: ms, why: 'the model server is still using the processor' }); },
       readMs: () => (readMsNow = override || readLimit({ local, tokens: estTokens(), tps: readRates.get(model) })),
       gapMs: override || (local ? WRITING_GAP_MS.local : WRITING_GAP_MS.online),
       onFirst: (ms) => { clearTimeout(readingTimer); untagWait(); if (waitNote) { waitNote = null; panel(); } const tps = readRates.seen(model, estTokens(), ms); if (tps) logLine('read_rate', { turn, tps: Math.round(tps) }); },

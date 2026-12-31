@@ -52,14 +52,29 @@ export function createReadRates({ weight = 0.4 } = {}) {
  * a tool); gapMs: once it writes. A running tool pauses it (it may be waiting on the user). onFirst(ms): the first
  * model event of each reading phase (for the learned rate). onStall(phase): when a limit passes.
  */
-export function phasedWatch({ readMs, gapMs, onStall, onFirst = () => {}, now = () => Date.now() }) {
+// CLU Stage 8: when the reading limit passes and busy() (a model server on this computer still using the processor)
+// says it is still working, the limit is extended EXTEND.stepMs at a time, at most EXTEND.maxMs in all; idle, or
+// unknown, it has stalled as before. onExtend(ms so far) is told each time.
+export const EXTEND = Object.freeze({ stepMs: 60_000, maxMs: 15 * 60_000 });
+export function phasedWatch({ readMs, gapMs, onStall, onFirst = () => {}, busy = null, onExtend = () => {}, extend = EXTEND, now = () => Date.now() }) {
   const tools = new Set();
-  let timer = null, done = false, phase = 'reading', since = now();
+  let timer = null, done = false, phase = 'reading', since = now(), extra = 0, gen = 0;
+  const fire = async (g) => {
+    if (done || g !== gen) return;
+    if (phase === 'reading' && busy && extra < extend.maxMs) {
+      let b = null; try { b = await busy(); } catch {}
+      if (done || g !== gen) return;
+      if (b === true) { extra += extend.stepMs; onExtend(extra); timer = setTimeout(() => fire(g), extend.stepMs); return; }
+    }
+    done = true; onStall(phase);
+  };
   const arm = () => {
-    clearTimeout(timer); timer = null;
+    clearTimeout(timer); timer = null; gen++;
     if (done || tools.size) return;
     const ms = phase === 'reading' ? readMs() : gapMs;
-    timer = setTimeout(() => { done = true; onStall(phase); }, ms);
+    if (phase === 'reading') extra = 0;
+    const g = gen;
+    timer = setTimeout(() => fire(g), ms);
   };
   arm();
   return {

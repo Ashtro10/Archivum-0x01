@@ -37,7 +37,7 @@ platform actually enforces. If no boundary can be established, it doesn't run at
 | Platform | Boundary | Measured |
 | -------- | -------- | -------- |
 | Linux (development and CI) | Its own process; a separate network namespace (`unshare -rn`: no network); Node's permission model (`--permission`: files only in the candidate's folder, no child processes, no worker threads); `prlimit` (memory, CPU time, processes); a time limit; an empty environment | In this container, 2026-12-30: `unshare -rn` works and a connection fails with `ENETUNREACH`; `--permission` refuses reading `/etc/hostname` (`ERR_ACCESS_DENIED`) |
-| Windows (the target) | A small native launcher: an **AppContainer** with no capabilities (no network, no access to the user's files unless granted to the container's SID), inside a **Job Object** (memory, CPU time, process count, kill on close); Node's permission model inside it as a second layer | **Not measured yet.** Built and verified on GitHub's Windows runner in round 3; until then Windows runs no generated code |
+| Windows (the target) | Planned: a small native launcher, an **AppContainer** with no capabilities (no network, no access to the user's files unless granted to the container's SID), inside a **Job Object** (memory, CPU time, process count, kill on close); Node's permission model inside it as a second layer | **Not built.** Until it is built and verified on GitHub's Windows runner, generated code is refused on Windows (tested: `test/evolve-sandbox.test.mjs` asserts the refusal there) |
 | Anything else | None | Generated code is refused |
 
 Static checks (parsing, forbidden imports, declared permissions) are filters before the boundary, never the boundary.
@@ -89,7 +89,7 @@ A proposal that touches these files is refused before it's written.
 | ----- | ----- | ------ |
 | 1 | Architecture, persistent history | Done (`eca707a`) |
 | 2 | Gap detection, planning | Done (this round, below) |
-| 3 | Skill generation, isolated verification (Linux boundary; Windows launcher verified on CI) | Not started |
+| 3 | Skill generation, isolated verification (Linux boundary; Windows refused until its launcher exists) | Done for Linux (this round, below); the Windows launcher is round 3b |
 | 4 | Registry, versions, rollback | Not started |
 | 5 | Self-improvement analysis, core patch proposals | Not started |
 | 6 | Learning, performance evaluation | Not started |
@@ -120,3 +120,66 @@ Measured in the real sidecar with a stand-in model (not a real model), for the I
 - Gaps CLU notices on its own during a task (failed tools, refusals, corrections) are round 5's analysis. A model tool for it would add to every tool request's prompt, so none was added.
 - Generating and testing the code is round 3.
 - With a real 4B model, the quality of the judgement and plans is untested.
+
+## Round 3: the skill forge and the sandbox (`evolve-forge.mjs`, `evolve-sandbox.mjs`)
+
+**The boundary** (Linux), each part tested with raw escape attempts in `test/evolve-sandbox.test.mjs`, where the static
+filters are bypassed on purpose:
+
+| Attempt | Result, measured here |
+| ------- | --------------------- |
+| Read a file beside the candidate, `/etc/hostname`, the home folder | `ERR_ACCESS_DENIED` (Node's permission model) |
+| Write outside the candidate's `data/` folder | `ERR_ACCESS_DENIED`; writing in `data/` works |
+| Start a program (`child_process`), a worker thread | `ERR_ACCESS_DENIED` |
+| `eval`, `new Function` | refused (`--disallow-code-generation-from-strings`) |
+| Read CLU's environment (a secret put in it for the test) | the environment is empty |
+| Connect to the internet, to this computer's loopback | `ENETUNREACH` both (its own empty network namespace, `unshare -rn`) |
+| Wait forever | killed at the wall-clock limit (1.5 s in the test) |
+| Burn the CPU | killed by the kernel at its CPU limit (1 s, `prlimit`) |
+| Allocate without end | dies at its heap cap (48 MB in the test) |
+| Reach the network | only through CLU's broker over its stdin and stdout, which decides each request; without one, every fetch is refused |
+
+- **Windows:** generated code is refused (no boundary yet).
+- **macOS:** refused.
+
+**The forge:**
+
+1. The configured model writes `skill.mjs` (one default async function `(params, clu)`; `clu.fetch` for the network, `clu.log`) and `tests.mjs` (cases with mocked services and a check on each result).
+2. **Static filters** come first. They are filters, not the boundary. They reject:
+   - files that don't parse (`node --check`, which never runs them);
+   - imports, `require`, `process`, `eval`, `Function`, WebAssembly and the global `fetch`;
+   - prototype tricks, the global object and Node module names;
+   - hosts the plan didn't declare.
+3. **The tests** run in the sandbox against mocks only. A version passes only when every case passes, there are at least as many cases as the plan's tests, and a failure case passes.
+4. **Repairs:** a failure goes back to the model with the real errors, up to 3 repairs.
+5. **Versions:** each is kept under `Data/evolution/candidates/<attempt>/v<n>/`, with its manifest, files and report, failed ones included.
+6. **Verified isn't activated:** a verified skill isn't switched on; that is round 4.
+
+**Dependencies:** none in this version. A plan that needs a package stops, recorded as waiting for your approval; nothing
+is ever installed automatically. An isolated install after approval (per skill, no install scripts, pinned and
+hashed) is part of round 4.
+
+**Tested with a scripted model** (`test/evolve-forge.test.mjs`; not a real model):
+
+- **A correct ISS skill:** verified, its 4 cases run in the sandbox.
+- **A skill that makes up a position when the service is down:** its failure case fails; it is repaired with that error and passes as version 2, with version 1 kept.
+- **Code that reads `~/.gg/auth.json`:** stopped by the filters on all 3 tries and never run; failed, every version kept.
+- **An answer with no code:** rejected.
+- **An endless loop:** stopped by the sandbox.
+- **A cancelled run:** recorded as cancelled.
+- **A plan with a package:** held for your approval.
+- **Level 1:** nothing is generated.
+
+**In the real sidecar with a stand-in model**, the ISS request at level 2:
+
+- The reply in 10 ms; a question meanwhile answered in 30 ms.
+- "Plan ready" at 36 s, then "Built and tested 'iss_position': 3 tests passed in the sandbox" at 38.5 s.
+- The attempt is recorded as verified, version 1, its files in the candidates folder.
+- The side model call yielded to the question asked meanwhile and was sent again afterwards, as designed.
+
+**Not done in round 3:**
+
+- The Windows launcher (round 3b).
+- A real model writing the code: how well the local 4B model does is untested, and the original CLU measured small models writing little working code.
+- Live tests through the broker against the real service.
+- Activation, installation and hot registration (round 4).

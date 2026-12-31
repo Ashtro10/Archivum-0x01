@@ -75,6 +75,7 @@ import { PREFLIGHT, WRITING_GAP_MS, createReadRates, phasedWatch, providerBudget
 import { createImageGen, find as findImageGen } from './imagegen.mjs';
 import { createEvolution } from './evolve.mjs';
 import { developAsked, duplicateOf, evolvePlan, inventory } from './evolve-gap.mjs';
+import { forge } from './evolve-forge.mjs';
 import { createRemarks, settingsOf as remarksOf } from './remarks.mjs';
 import { createProactive, settingsOf as proactiveOf } from './proactive.mjs';
 import { FORMATION, createSuggestions, formationOf } from './suggestions.mjs';
@@ -2359,6 +2360,23 @@ async function evolveInBackground(task) {
     const r = await evolvePlan({ evolution, task, inv, model, research, signal: ctl.signal });
     logLine('evolve_plan', { outcome: r.outcome, attempt: r.attempt?.id ?? null, verdict: r.gap?.verdict ?? null, ms: Date.now() - t0 });
     const level = evolution.level();
+    // Round 3: at level 2 or higher, a plan is built and verified straight away (evolve-forge.mjs: the sandbox, the
+    // tests against the plan, the repair budget). Not activated: that is round 4.
+    if (r.outcome === 'planned' && level >= 2 && !ctl.signal.aborted) {
+      say(`Plan ready for "${r.plan.name}". Building and testing it now.`);
+      while (busy && !ctl.signal.aborted) await new Promise((res) => setTimeout(res, 500));
+      const f = await forge({ evolution, attemptId: r.attempt.id, model, dir: path.join(DATA_DIR, 'evolution', 'candidates'), signal: ctl.signal });
+      logLine('evolve_forge', { outcome: f.outcome, attempt: r.attempt.id, version: f.version ?? null, repairs: f.attempt?.repairs ?? null, ms: Date.now() - t0 });
+      const fm = {
+        verified: () => `Built and tested "${r.plan.name}": ${f.results.length} tests passed in the sandbox${f.attempt.repairs ? `, after ${f.attempt.repairs} repair${f.attempt.repairs === 1 ? '' : 's'}` : ''}. It isn't switched on yet: that step isn't built.`,
+        failed: () => `I couldn't build "${r.plan.name}" so that it passes its tests (${f.version ?? 0} version${f.version === 1 ? '' : 's'} tried): ${String(f.problems?.[0] ?? '').slice(0, 160)}. I kept the attempts for a look.`,
+        'needs-approval': () => `"${r.plan.name}" would need ${r.plan.dependencies.map((d) => d.name).join(', ')}. I won't install anything without your approval, so it's waiting.`,
+        'no-boundary': () => `I can't test generated code safely on this computer yet (${f.problems[0]}), so "${r.plan.name}" stays a plan.`,
+        cancelled: () => null,
+      }[f.outcome]?.();
+      if (fm) say(fm);
+      return;
+    }
     const msg = {
       duplicate: () => (r.duplicate.type === 'attempt' ? `I'm already on that: "${r.duplicate.goal.slice(0, 80)}" (${r.duplicate.status}).` : `I already have a skill for that: ${r.duplicate.name}.`),
       exists: () => `I can already do that, with ${r.gap.uses.join(', ')}.`,

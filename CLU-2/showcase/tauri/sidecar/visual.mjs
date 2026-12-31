@@ -118,3 +118,44 @@ export function fillRanges(m) {
   const span = (i) => { const v = pts.map((q) => q[i]); const lo = Math.min(...v), hi = Math.max(...v); return [Math.min(0, lo), hi === lo ? hi + 1 : hi]; };
   return { ...m, x_range: Array.isArray(m.x_range) ? m.x_range : span(0), y_range: Array.isArray(m.y_range) ? m.y_range : span(1) };
 }
+
+// ---------------------------------------------------------------- task lists: the same idea (CLU, after a real run)
+// "Make me a task list called This week: a, b, c" is read here (no model call); a change to a saved list ("mark the
+// dentist as done, and change the slides to Friday") is one small model call given that list's own items, answering
+// with operations as JSON, applied through the task-list store (tasklists.mjs). The full agent took ~15 minutes a turn
+// for these with a real Qwen3 4B on a CPU (its 13,000-token prompt).
+const LIST_WORDS = /\b(task ?list|to-?do(?: list)?|checklist|list)\b/i;
+/** A new list asked for with its items in the words, or null. → { title, items }. */
+export function listCreateAsked(text) {
+  const t = String(text).trim();
+  const m = /^(?:please\s+)?(?:make|create|start|set up)\s+(?:me\s+)?(?:a\s+|an\s+)?(?:new\s+)?(?:task ?list|to-?do(?: list)?|checklist|list)(?:\s+(?:called|named|titled)\s+["“]?([^:"”]{1,60}?)["”]?)?(?:\s+for\s+([^:]{1,40}?))?\s*[:\-–]\s*(.+)$/i.exec(t);
+  if (!m) return null;
+  const items = m[3].replace(/[.!]+$/, '').split(/\s*(?:,|;|\band\b)\s*/i).map((x) => x.trim()).filter(Boolean);
+  if (items.length < 1 || items.length > 30) return null;
+  const title = (m[1] ?? m[2] ?? 'Tasks').trim();
+  return { title: title.replace(/^\w/, (c) => c.toUpperCase()).slice(0, 60), items: items.map((x) => x.replace(/^\w/, (c) => c.toUpperCase()).slice(0, 120)) };
+}
+/** A change to a saved list (it names the list, or it is about ticking, adding, changing or removing items). */
+export function listChangeAsked(text, titles = []) {
+  const t = String(text);
+  const named = titles.find((x) => new RegExp(`\\b${x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(t));
+  const verb = /\b(mark|tick|untick|cross (?:it )?off|done|finished|complete|add|put|change|rename|move|remove|delete|take off)\b/i.test(t);
+  if (!verb || (!named && !LIST_WORDS.test(t))) return null;
+  if (/^\s*(show|what'?s on|read|list)\b/i.test(t)) return null;
+  return { title: named ?? null };
+}
+/** The model's instructions for a change, given the list's items. */
+export function listChangeSystem(list) {
+  return `The user's task list "${list.title}" has these items: ${list.items.map((it, k) => `${k + 1}. ${it.text}${it.done ? ' [done]' : ''}`).join('; ')}.
+Turn their message into changes to this list. Answer with ONE JSON object and nothing else:
+{"ops": [{"op": "tick", "item": 2}, {"op": "edit", "item": 1, "text": "new words"}, {"op": "add", "text": "new item"}, {"op": "untick", "item": 3}, {"op": "remove", "item": 4}]}
+"item" is the item's number from the list above. Only the changes they asked for.`;
+}
+export const LIST_OPS = new Set(['tick', 'untick', 'edit', 'add', 'remove']);
+/** "Show me my This week list": the saved list by its title (or the latest one), or null. */
+export function listShowAsked(text, titles = []) {
+  const t = String(text);
+  if (!/^\s*(?:please\s+)?(show|open|display|bring up|what'?s on|read( me)?)\b/i.test(t) || !LIST_WORDS.test(t)) return null;
+  const named = titles.find((x) => new RegExp(`\\b${x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(t));
+  return named || /\bmy\b/i.test(t) ? { title: named ?? null } : null;
+}

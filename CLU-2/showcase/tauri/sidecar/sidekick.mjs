@@ -64,7 +64,7 @@ import { saveScene } from './scene3d.mjs';
 import { saveDiagram } from './diagram.mjs';
 import { checkSmiles, saveDepiction } from './chem.mjs';
 import { pixelArtTool } from './pixelart.mjs';
-import { compoundMarks, fillRanges, jsonIn, marksFrom, specSystem, visualAsked } from './visual.mjs';
+import { LIST_OPS, compoundMarks, fillRanges, jsonIn, listChangeAsked, listChangeSystem, listCreateAsked, listShowAsked, marksFrom, specSystem, visualAsked } from './visual.mjs';
 import { smilesFor } from './molecules.mjs';
 import { cardOf, createTaskLists, defaultFile as taskListFile, taskListTool } from './tasklists.mjs';
 import { JOB_KINDS, findModelByName, findModelMention, hybridOn, isChitchat, jobKinds, kindOfTool, parseSpec, pickHeavy, userDefault } from './route.mjs';
@@ -2649,6 +2649,47 @@ async function actionTurn(a, text) {
   if (session) { session.messages.push({ role: 'user', content: String(text) }, { role: 'assistant', content: [{ type: 'text', text: answer }] }); saveSession(session).catch(() => {}); }
   logLine('fast_action', { kind: a.kind, target: a.target, ok, ms: Date.now() - t0, ...(why ? { why: why.slice(0, 120) } : {}) });
 }
+// CLU: task lists without the full agent (visual.mjs, tasklists.mjs). The answer is read back from what was saved.
+async function listTurn(v, text) {
+  const t0 = Date.now(), times = { model: 0, calls: 0 };
+  if (!intro && !String(text).startsWith('(')) activity.asked(text);
+  const ctl = new AbortController();
+  controller = ctl; busy = true; panel();
+  ui({ kind: 'agent', e: { type: 'start' } });
+  const tool = tools.find((x) => x.name === 'task_list'), ctx = { signal: ctl.signal, toolCallId: `list-${t0}` };
+  let answer = '', ok = false, why = '';
+  try {
+    if (v.kind === 'create') { answer = await tool.execute({ op: 'create', title: v.title, items: v.items }, ctx); ok = true; }
+    else if (v.kind === 'show') { answer = await tool.execute({ op: 'show', ...(v.title ? { title: v.title } : {}) }, ctx); ok = true; }
+    else {
+      const list = taskLists.find(v.title ?? undefined);
+      if (!list) throw new Error('There is no task list to change yet.');
+      const r = await sideRoute(), quick = onThisComputer() && serverFor(servers(), config.model)?.id !== FCC.id, m0 = Date.now();
+      let got;
+      try { got = jsonIn((await oneShot({ ...r, ...(quick ? { chatThinking: null, fetch: noThinkFetch(r.fetch ?? plainTransport, { log: (k, d) => logLine(k, d) }) } : {}), system: listChangeSystem(list), text: String(text), signal: ctl.signal, timeoutMs: onThisComputer() ? LOCAL_STALL_MS : 120_000 })).text); }
+      finally { times.model += Date.now() - m0; times.calls++; }
+      const ops = (Array.isArray(got?.ops) ? got.ops : []).filter((o) => o && LIST_OPS.has(o.op)).slice(0, 12);
+      if (!ops.length) throw new Error("I couldn't tell what to change on the list.");
+      const done = [];
+      // Numbers refer to the list as it was shown, so removals go last (highest first) and edits and ticks first.
+      const order = [...ops].sort((a, b) => (a.op === 'remove') - (b.op === 'remove') || (a.op === 'remove' ? (b.item ?? 0) - (a.item ?? 0) : 0));
+      for (const o of order) {
+        try { done.push(taskLists.change(list.title, { op: o.op, item: o.item, text: o.text }).what); }
+        catch (e) { done.push(`couldn't ${o.op} item ${o.item ?? ''}: ${e.message}`); }
+      }
+      answer = await tool.execute({ op: 'show', title: list.title }, ctx);
+      answer = `${done.map((d) => d.replace(/^\w/, (ch) => ch.toUpperCase())).join('; ')}. ${answer.replace(/^Saved: shown\. /, '')}`;
+      ok = done.some((d) => !/^couldn't/.test(d));
+    }
+  } catch (e) { why = withoutAdvice(e?.message ?? e).slice(0, 200); answer = ctl.signal.aborted ? 'Stopped.' : why; }
+  finally { busy = false; if (controller === ctl) controller = null; }
+  answer = answer.replace(/^Saved: (created|shown)\. /, (m, w) => (w === 'created' ? 'Made the list: ' : ''));
+  ui({ kind: 'agent', e: { type: 'text', text: answer } });
+  ui({ kind: 'agent', e: { type: 'done' } });
+  panel();
+  if (session) { session.messages.push({ role: 'user', content: String(text) }, { role: 'assistant', content: [{ type: 'text', text: answer }] }); saveSession(session).catch(() => {}); }
+  logLine('fast_list', { kind: v.kind, ok, ms: Date.now() - t0, modelMs: times.model, calls: times.calls, ...(why ? { why: why.slice(0, 160) } : {}) });
+}
 // CLU: the visual fast path (visual.mjs). Timed in parts: the model's answer, the check, the drawing.
 async function visualTurn(v, text) {
   const t0 = Date.now(), times = { model: 0, render: 0, calls: 0 };
@@ -2767,6 +2808,13 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
   // pixel art) skips the full agent: built by CLU where nothing is left to decide, otherwise one small model call
   // with only that kind's spec, then drawn by CLU's own renderer (visual.mjs). CLU only, and only with draw on.
   { const v = turnWords && !news && !intro && !image && !companionOn() && persona() === 'clu' && toolRecord.isOn('draw') && process.env.CLU_VISUAL_FAST !== '0' ? visualAsked(turnWords) : null; if (v) return visualTurn(v, text); }
+  // CLU: task lists the same way: a new list with its items read from the words, a saved one shown, or a change to one
+  // worked out by one small model call given that list's items (visual.mjs), all through the task-list store.
+  if (turnWords && !news && !intro && !image && !companionOn() && persona() === 'clu' && toolRecord.isOn('task_list') && process.env.CLU_VISUAL_FAST !== '0') {
+    const titles = taskLists.lists().map((l) => l.title);
+    const c = listCreateAsked(turnWords), sh = !c && listShowAsked(turnWords, titles), ch = !c && !sh && titles.length ? listChangeAsked(turnWords, titles) : null;
+    if (c || sh || ch) return listTurn(c ? { kind: 'create', ...c } : sh ? { kind: 'show', ...sh } : { kind: 'change', ...ch }, text);
+  }
   // CLU Project Evolve, round 2: an explicit request to develop an ability ("…develop that capability", "make yourself
   // a tool that…"): answered at once, and the gap and the plan worked out in the background (evolve-gap.mjs). CLU's own
   // only (companions don't evolve). Whether CLU can already do it is decided there, not by these words.

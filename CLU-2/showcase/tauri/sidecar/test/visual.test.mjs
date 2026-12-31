@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { DrawArgs, checkDraw, parseSmiles } from '../draw.mjs';
 import { smilesFor } from '../molecules.mjs';
-import { compoundAsked, compoundMarks, fillRanges, jsonIn, marksFrom, specKinds, specSystem, visualAsked } from '../visual.mjs';
+import { compoundAsked, compoundMarks, fillRanges, jsonIn, listChangeAsked, listChangeSystem, listCreateAsked, listShowAsked, marksFrom, specKinds, specSystem, visualAsked } from '../visual.mjs';
 
 const ok = (m) => console.log(`  ok ${m}`);
 const kinds = (qs) => qs.map((q) => visualAsked(q)?.kind ?? null);
@@ -56,4 +56,14 @@ ok('specs become the same marks the draw tool takes, through the same checks (a 
 assert.match(side, /if \(v\) return visualTurn\(v, text\);/); assert.match(side, /logLine\('fast_visual', \{ kind: v\.kind, ok, ms: Date\.now\(\) - t0, modelMs: times\.model, renderMs: times\.render/);
 assert.match(side, /for \(let attempt = 0; attempt < 2 && !ok; attempt\+\+\)/);
 ok('wired in before the full agent, timed in parts (model, rendering), one repair at most');
+assert.deepEqual(listCreateAsked('Make me a task list called This week: finish slides Thursday, call dentist, gym Monday, gym Wednesday.'), { title: 'This week', items: ['Finish slides Thursday', 'Call dentist', 'Gym Monday', 'Gym Wednesday'] });
+assert.deepEqual(listCreateAsked('create a to-do list: milk; eggs and bread'), { title: 'Tasks', items: ['Milk', 'Eggs', 'Bread'] });
+assert.equal(listCreateAsked('make a list of reasons to exercise'), null, 'no items given: the full agent decides');
+assert.deepEqual(listChangeAsked('On my This week list, mark calling the dentist as done, and change the slides to Friday.', ['This week']), { title: 'This week' });
+assert.equal(listChangeAsked('mark this email as done', []), null); assert.equal(listChangeAsked('Show me my This week task list.', ['This week']), null);
+assert.deepEqual(listShowAsked('Show me my This week task list.', ['This week']), { title: 'This week' }); assert.equal(listShowAsked('show me a list of countries', []), null);
+const sys = listChangeSystem({ title: 'This week', items: [{ text: 'Call dentist', done: false }, { text: 'Gym', done: true }] });
+assert.match(sys, /1\. Call dentist; 2\. Gym \[done\]/); assert(sys.length < 700);
+assert.match(side, /if \(c \|\| sh \|\| ch\) return listTurn\(/); assert.match(side, /logLine\('fast_list'/);
+ok('task lists: a new list with its items is read from the words; "show my list" opens it; a change is one small call given the list (under 700 characters)');
 console.log('visual fast path tests: passed');

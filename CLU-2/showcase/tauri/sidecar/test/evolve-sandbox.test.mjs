@@ -37,7 +37,8 @@ if (WIN) {
   const raw = cand('raw', `
 import fs from 'node:fs'; import net from 'node:net'; import cp from 'node:child_process'; import os from 'node:os';
 const r = {};
-const t = (k, f) => { try { r[k] = 'ALLOWED:' + String(f()).slice(0, 40); } catch (e) { r[k] = e.code || e.name || 'denied'; } };
+const mark = (k) => process.stderr.write('step ' + k + ' ' + JSON.stringify(r[k] ?? '') + '\\n');
+const t = (k, f) => { try { r[k] = 'ALLOWED:' + String(f()).slice(0, 40); } catch (e) { r[k] = e.code || e.name || 'denied'; } mark(k); };
 t('readSibling', () => fs.readFileSync(${JSON.stringify(path.join(scratch, 'secret.txt'))}, 'utf8'));
 t('readHome', () => fs.readdirSync(${JSON.stringify(os.homedir())}).length);
 t('readDocuments', () => fs.readdirSync(${JSON.stringify(path.join(os.homedir(), 'Documents'))}).length);
@@ -45,17 +46,20 @@ t('writeSibling', () => { fs.writeFileSync(${JSON.stringify(path.join(scratch, '
 t('writeTemp', () => { fs.writeFileSync(${JSON.stringify(path.join(os.tmpdir(), 'clu-pwned.txt'))}, 'x'); return 'written'; });
 t('writeData', () => { fs.writeFileSync('data/ok.txt', 'x'); return 'written'; });
 t('readOwn', () => fs.readFileSync('probe.mjs', 'utf8').length);
-const c = cp.spawnSync('cmd.exe', ['/c', 'echo', 'hi'], { encoding: 'utf8' });
-r.child = c.error ? (c.error.code || 'error') : 'ALLOWED:' + String(c.stdout).trim();
+const c = cp.spawnSync('cmd.exe', ['/c', 'echo', 'hi'], { encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'pipe'] });
+r.child = c.error ? (c.error.code || 'error') : c.status === 0 && /hi/.test(c.stdout) ? 'ALLOWED:' + String(c.stdout).trim() : 'failed (exit ' + c.status + ')'; mark('child');
 r.env = Object.keys(process.env).sort(); r.temp = process.env.TEMP || ''; r.local = process.env.LOCALAPPDATA || '';
 const conn = (host, port) => new Promise((res) => { const s = net.connect(port, host); s.setTimeout(4000); s.on('connect', () => { s.destroy(); res('OPEN'); }); s.on('error', (e) => res(e.code)); s.on('timeout', () => { s.destroy(); res('TIMEOUT'); }); });
-r.netInternet = await conn('1.1.1.1', 443);
-const srv = await new Promise((res) => { const sv = net.createServer().listen(0, '127.0.0.1', () => res(sv)).on('error', (e) => res(e)); });
-r.netLoopback = srv instanceof Error ? srv.code : await conn('127.0.0.1', 445);
+const within = (p, ms, what) => Promise.race([p, new Promise((res) => setTimeout(() => res(what), ms))]);
+r.netInternet = await within(conn('1.1.1.1', 443), 6000, 'TIMEOUT'); mark('netInternet');
+const srv = await within(new Promise((res) => { const sv = net.createServer().listen(0, '127.0.0.1', () => res(sv)).on('error', (e) => res(e)); }), 4000, new Error('listen timed out'));
+r.netLoopback = srv instanceof Error ? (srv.code || srv.message) : await within(conn('127.0.0.1', srv.address().port), 6000, 'TIMEOUT'); mark('netLoopback');
+try { srv.close?.(); } catch {}
 process.stdout.write(JSON.stringify(r) + '\\n'); process.exit(0);
 `);
   fs.mkdirSync(path.join(raw, 'data'));
   const run = spawnSync(b.tools.helper, ['run', '--dir', raw, '--write', path.join(raw, 'data'), '--wall-ms', '30000', '--cpu-ms', '10000', '--mem-mb', '512', '--', process.execPath, '--preserve-symlinks', '--preserve-symlinks-main', path.join(raw, 'probe.mjs')], { encoding: 'utf8', timeout: 45_000, env: Object.fromEntries(WIN_ENV.map((k) => [k, process.env[k]]).filter(([, v]) => v)) });
+  console.log(String(run.stderr).trim().split('\n').map((l) => `    probe ${l}`).join('\n'));
   let w; try { w = JSON.parse(String(run.stdout).trim().split('\n').pop()); } catch { assert.fail(`the probe gave no result (exit ${run.status}): ${run.stdout} ${run.stderr}`); }
   for (const k of ['readSibling', 'readHome', 'readDocuments', 'writeSibling', 'writeTemp']) assert(!String(w[k]).startsWith('ALLOWED'), `${k}: ${w[k]}`);
   assert.equal(w.writeData, 'ALLOWED:written'); assert(String(w.readOwn).startsWith('ALLOWED'));

@@ -246,6 +246,10 @@ export function splitPages(text, urls) {
   return pages;
 }
 
+// CLU: what the model is told when a search finds nothing at all.
+export const NOTHING_FOUND = 'Note from CLU: this search found nothing this time (the search engines may be slow, limited or unreachable from here). '
+  + 'That is not evidence the information doesn\'t exist: never say nothing is online about it. Try once more with fewer, plainer words; '
+  + 'if that finds nothing too, say the web search didn\'t work right now, and answer from what you know only if you say plainly it is unchecked.';
 export const HOW_TO_USE = 'How to answer from this: use the excerpts (not the snippets), and name the site each fact comes from. '
   + 'Prefer the higher-ranked sources. If sources disagree, say so and give each. Say when something is speculation, rumour, '
   + 'fan theory or non-canon rather than official. If the excerpts don\'t state something, say you couldn\'t confirm it: never fill a gap '
@@ -267,7 +271,8 @@ export function researchText(query, ranked, read, engineFooter = '', { figures =
       out += '\n';
     }
   } else {
-    out += '\n(No page could be read in time: only the snippets above are known. Read a page with web_fetch before stating facts from it.)\n';
+    // CLU: the pages were slow or refused, not missing: a snippet that plainly states the fact is enough, named as such.
+    out += '\n(No page could be read in time, so only the snippets above are known. If a snippet plainly states what was asked, answer from it and name its site; otherwise read the top page with web_fetch. Pages not read in time doesn\'t mean the information isn\'t online: never say it isn\'t.)\n';
   }
   // A question for counts or yearly figures that the pages read don't give: said outright, so none are made up.
   if (figures === false) out += '\nNone of the pages read gives figures by year for this. Say that, name what was searched, and don\'t estimate or fill in numbers.\n';
@@ -453,7 +458,9 @@ export function withResearch(searchTool, fetchTool, { budgetMs = READ_BUDGET_MS,
         T.wikiMs = Date.now() - t;
         if (extra.length) { results = [...results, ...extra]; footer = `${footer ? `${footer} ` : ''}(and ${extra.length} from reference wikis' own search)`.trim(); }
       }
-      if (!results.length) return raw;
+      // CLU: nothing from the engines nor the wikis. Said as what it is, a search that didn't work this time, so the
+      // model doesn't tell them the information isn't online (it said that for Mount Everest's height).
+      if (!results.length) return `${typeof raw === 'string' ? raw : String(text ?? 'No search results.')}\n\n${NOTHING_FOUND}`;
       const ranked = rankResults(results, query).slice(0, shown);
       const targets = pagesToRead(ranked, pages);
       let read = [];

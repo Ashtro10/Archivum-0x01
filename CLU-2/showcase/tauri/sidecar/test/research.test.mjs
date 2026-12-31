@@ -86,6 +86,15 @@ assert.equal(pages.get('https://a.org/x'), 'Page A text');
   const late = await slow.execute({ query: 'primarchs' }, {});
   assert.ok(Date.now() - t0 < 2000, 'within the budget');
   assert.match(late, /No page could be read in time/);
+  // CLU: pages not read in time isn't "nothing online": a snippet that states it is enough, named, and it's said plainly.
+  assert.match(late, /If a snippet plainly states what was asked, answer from it and name its site/);
+  assert.match(late, /doesn't mean the information isn't online: never say it isn't/);
+  // CLU: nothing found at all (every engine and the wikis) is said as a search that didn't work this time, not as nothing
+  // online (CLU once said there was no readable information about Mount Everest's height).
+  const empty = withResearch({ name: 'web_search', execute: async () => 'No search results found.' }, fetchTool, { wikis: async () => [] });
+  const none = await empty.execute({ query: 'how tall is mount everest' }, {});
+  assert.match(none, /^No search results found\.\n\nNote from CLU: this search found nothing this time/);
+  assert.match(none, /never say nothing is online about it/); assert.match(none, /Try once more with fewer, plainer words/);
   // One slow page out of three: the other two are still read (before, all three were lost with it).
   const mixed = withResearch(search, { execute: (a) => (a.url.includes('fandom') ? new Promise(() => {}) : Promise.resolve(fetchTool.execute(a))) }, { pageMs: 100 });
   const part = await mixed.execute({ query: 'primarchs warhammer 40k' }, {});

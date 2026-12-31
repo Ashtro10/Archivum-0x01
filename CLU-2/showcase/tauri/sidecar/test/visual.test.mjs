@@ -16,7 +16,9 @@ assert.deepEqual(kinds(['Draw the molecular structure of caffeine.', 'Show me th
   ['molecule', 'molecule', 'molecule', 'molecule', 'timeline', 'compound', 'model', 'model', 'pixel', 'flow', 'bars', 'graph']);
 assert.deepEqual(kinds(['Open YouTube.', 'hi there', 'Make me a task list called This week', 'What is the capital of France?', 'Draw the structure of the atom', 'Show the structure of my essay',
   'circle the button on this page', 'tell me about the timeline of my project in words? no, just talk', 'What does an electron orbit look like? explain']).filter((k) => k && k !== 'timeline'), []);
-ok('plain visual requests are recognised by kind; chat, actions, lists, unknown molecules and pointing at the screen are not');
+assert.deepEqual(kinds(['Generate a cinematic science-fiction image.', 'Paint a picture of a lighthouse at dusk', 'Draw a flowchart image of login', 'Make a pixel art picture of a dog']), ['image', 'image', 'flow', 'pixel']);
+assert.match(fs.readFileSync(new URL('../sidekick.mjs', import.meta.url), 'utf8'), /if \(!imageWhere\(\) \|\| !mk\) \{ why = 'not installed'; answer = "I can't make pictures yet: no image engine is installed/);
+ok('plain visual requests are recognised by kind (a picture from an image model too: said at once when no engine is installed); chat, actions, lists, unknown molecules and pointing at the screen are not');
 
 const c = compoundAsked('Graph a $1,000 investment growing at 7% annual compound interest over 30 years.');
 const g = compoundMarks(c), pts = g.marks[0].plots[0].points;

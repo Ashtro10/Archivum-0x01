@@ -2667,7 +2667,13 @@ async function visualTurn(v, text) {
   const tag = `visual-${t0}`;
   ui({ kind: 'agent', e: { type: 'tool', id: tag, anim: { tool: 'run', variant: 'progress', label: 'drawing', detail: v.kind === 'compound' ? 'the graph' : v.kind === 'pixel' ? 'pixel art' : `the ${v.kind === 'model' ? '3D model' : v.kind}` } } });
   try {
-    if (v.kind === 'compound') {
+    if (v.kind === 'image') {
+      // CLU: no model call either way: the engine is there or it isn't (a real Qwen3 4B spent 21 minutes and then asked
+      // questions as if it could make one, with no engine installed).
+      const mk = tools.find((x) => x.name === 'make_image');
+      if (!imageWhere() || !mk) { why = 'not installed'; answer = "I can't make pictures yet: no image engine is installed on this computer. To add one, put stable-diffusion.cpp's sd program (the Vulkan build, for an AMD graphics chip) and a Stable Diffusion 1.5 model file in the imagegen folder in CLU's Data folder. Diagrams, charts, molecules, 3D models and pixel art work without it."; }
+      else { const r = await run(() => mk.execute({ prompt: String(text).replace(/^(please\s+)?(generate|make|create|paint|render|draw)\s+(me\s+)?(an?\s+)?/i, '').slice(0, 600), size: /wide|landscape|wallpaper|cinematic/i.test(text) ? 'wide' : undefined }, { signal: ctl.signal, toolCallId: tag })); ok = true; answer = String(r).slice(0, 300); }
+    } else if (v.kind === 'compound') {
       const c = compoundMarks(v);
       await run(() => draw.execute({ beats: [{ say: c.say, marks: c.marks }] }, { signal: ctl.signal, toolCallId: tag }));
       ok = true; answer = c.say; spec = { end: c.end };

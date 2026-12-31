@@ -48,12 +48,14 @@ const FILLER = /^(the|a|an|its|this|that|molecular|chemical|show|draw|me)$/i;
 export function visualAsked(text) {
   const t = String(text).trim();
   if (t.length > 400 || /\b(on (my|the) screen|this (page|window|app)|here|that|it)\b.*\b(point|circle|highlight|click)\b/i.test(t)) return null;
-  if (!/\b(draw|show|make|create|graph|chart|plot|visuali[sz]e|generate|render|build|give me|what does|structure)\b/i.test(t)) return null;
+  if (!/\b(draw|show|make|create|graph|chart|plot|visuali[sz]e|generate|render|build|give me|what does|structure|paint|imagine)\b/i.test(t)) return null;
   const c = compoundAsked(t);
   if (c) return { kind: 'compound', ...c };
   const bare = t.replace(/[.?!]+$/, ''), of = MOLE_OF.exec(bare);
   const names = [of?.[1], ...[...bare.matchAll(MOLE_X)].map((x) => x[1])].filter((n) => n && !FILLER.test(n.trim()));
   for (const n of names) { const name = n.replace(/\b(the|a|an|molecular|chemical)\b/gi, '').trim(); if (smilesFor(name)) return { kind: 'molecule', name }; }
+  // A picture from an image model (a painting, a photo-like scene), not a diagram: the image engine, or plainly not.
+  if (/\b(generate|make|create|paint|render|draw)\b.{0,40}\b(image|picture|painting|photo|illustration|artwork|wallpaper|concept art)\b/i.test(t) && !/\bpixel\b|diagram|chart|graph|time ?line|molecul|\b3-?d\b/i.test(t)) return { kind: 'image' };
   if (/\bpixel[- ]?art\b|\b(8|16)-?bit (picture|sprite|art|image)\b|\bsprite\b/i.test(t)) return { kind: 'pixel' };
   if (/\btime ?line\b/i.test(t)) return { kind: 'timeline' };
   if (/\b(flow ?chart|flow diagram|process diagram|decision tree)\b/i.test(t)) return { kind: 'flow' };

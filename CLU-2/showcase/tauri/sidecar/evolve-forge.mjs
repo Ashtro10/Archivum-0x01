@@ -58,12 +58,12 @@ export function parseFiles(text) {
 }
 
 /** The model's prompt to write the skill and its tests from the plan. */
-export function forgePrompt(plan) {
+export function forgePrompt(plan, lessons = '') {
   const system = `You write one small, self-contained JavaScript ability for an assistant, and its tests. Answer with exactly two fenced code blocks, the first labelled skill.mjs, the second tests.mjs.
 skill.mjs: \`export default async function (params, clu) { ... }\`. No imports, no require, no process, no eval, no global fetch: for the network use \`const r = await clu.fetch(url)\` (r.ok, r.status, await r.json(), await r.text()); clu.log(text) to log. Only these hosts: ${plan.permissions.network.join(', ') || '(none: no network)'}. Return a plain JSON-able object. When the service fails or gives bad data, throw an Error with a clear message: never return made-up values.
 tests.mjs: \`export default [ { name, params, mock, failure, check({ value, error }) } ]\`. mock maps a URL prefix to { status, body } (body: an object or a string), or is 'down' for a network failure. check returns true when the result is right: for a normal case check value's fields and ranges; for a failure case (failure: true) check that error is set and value is undefined. One case per test in the plan, at least ${Math.max(3, plan.tests.length)}, a failure case among them. No imports.`;
   const text = `The ability: ${plan.name}\nObjective: ${plan.objective}\nHow: ${plan.solution}\nParameters: ${JSON.stringify(plan.parameters)}\nReturns: ${plan.output}\nTests from the plan:\n${plan.tests.map((t, i) => `${i + 1}. ${t.name}: ${t.expect}${t.input && Object.keys(t.input).length ? ` (input ${JSON.stringify(t.input)})` : ''}`).join('\n')}`;
-  return { system, text };
+  return { system: lessons ? `${system}\n\n${String(lessons).slice(0, 600)}` : system, text };
 }
 
 /** Whether a test run shows the objective met: every case passed, enough cases, a passing failure case. → [] or reasons. */
@@ -81,7 +81,7 @@ export function judge(results, plan) {
  * Builds and verifies a planned attempt: { outcome: 'verified' | 'failed' | 'needs-approval' | 'no-boundary' | 'cancelled', attempt, version, problems }.
  * model({ system, text }) → text; dir: Data/evolution/candidates; repairs: the repair budget.
  */
-export async function forge({ evolution, attemptId, model, dir, repairs = 3, signal = null, by = 'clu', limits = { ms: 30_000, cpuS: 10, heapMB: 96 } }) {
+export async function forge({ evolution, attemptId, model, dir, repairs = 3, signal = null, by = 'clu', limits = { ms: 30_000, cpuS: 10, heapMB: 96 }, lessons = '' }) {
   let a = evolution.get(attemptId);
   if (!a || a.status !== 'planned' || !a.plan) throw new Error(`Attempt ${attemptId} isn't planned.`);
   const plan = a.plan;
@@ -93,7 +93,7 @@ export async function forge({ evolution, attemptId, model, dir, repairs = 3, sig
   if (b.kind === 'none') { evolution.test(attemptId, { name: 'sandbox', ok: false, detail: b.reason }); return { outcome: 'no-boundary', attempt: evolution.get(attemptId), problems: [b.reason] }; }
   const t0 = Date.now();
   a = evolution.move(attemptId, 'generating', { by, model: a.model ?? null });
-  let prompt = forgePrompt(plan), problems = [], version = 0;
+  let prompt = forgePrompt(plan, lessons), problems = [], version = 0;
   try {
     for (let round = 0; round <= repairs; round++) {
       if (signal?.aborted) throw Object.assign(new Error('cancelled'), { cancelled: true });
@@ -127,7 +127,7 @@ export async function forge({ evolution, attemptId, model, dir, repairs = 3, sig
       }
       if (round < repairs) {
         evolution.move(attemptId, 'repairing', { by, note: problems[0].slice(0, 200) });
-        prompt = { ...forgePrompt(plan), text: `${forgePrompt(plan).text}\n\nYour last version (v${version}) failed:\n- ${problems.slice(0, 8).join('\n- ')}\n\nThe last skill.mjs:\n\`\`\`js\n${files.skill.slice(0, 6000)}\n\`\`\`\nThe last tests.mjs:\n\`\`\`js\n${files.tests.slice(0, 4000)}\n\`\`\`\nFix it and answer with both files again.` };
+        prompt = { ...forgePrompt(plan, lessons), text: `${forgePrompt(plan, lessons).text}\n\nYour last version (v${version}) failed:\n- ${problems.slice(0, 8).join('\n- ')}\n\nThe last skill.mjs:\n\`\`\`js\n${files.skill.slice(0, 6000)}\n\`\`\`\nThe last tests.mjs:\n\`\`\`js\n${files.tests.slice(0, 4000)}\n\`\`\`\nFix it and answer with both files again.` };
       }
     }
     a = evolution.move(attemptId, 'failed', { by, note: `not verified after ${version} version(s): ${problems[0] ?? ''}`.slice(0, 380), ms: Date.now() - t0 });

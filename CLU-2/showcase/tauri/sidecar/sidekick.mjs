@@ -77,6 +77,7 @@ import { createEvolution } from './evolve.mjs';
 import { developAsked, duplicateOf, evolvePlan, inventory } from './evolve-gap.mjs';
 import { forge } from './evolve-forge.mjs';
 import { createRegistry } from './evolve-registry.mjs';
+import { engineMetrics, evaluateSkills, lessonNote, lessons as evolveLessons, recordEvaluations, report as evolveReport } from './evolve-learn.mjs';
 import { analyse as evolveAnalyse, applyProposal, parseLog as parseEvolveLog, proposePatch, recordFindings, revertProposal } from './evolve-improve.mjs';
 import { EnvHttpProxyAgent, fetch as undiciFetch } from 'undici';
 import { boundary as evolveBoundary } from './evolve-sandbox.mjs';
@@ -2422,7 +2423,24 @@ async function weaknessTurn(text) {
   if (session) { session.messages.push({ role: 'user', content: String(text) }, { role: 'assistant', content: [{ type: 'text', text: answer }] }); saveSession(session).catch(() => {}); }
   logLine('evolve_weakness', { findings: f.length, ms: Date.now() - t0 });
 }
-if (evolution) setInterval(() => { if (!busy && !evolveJob && !evolution.paused() && !companionOn()) selfAnalysis().catch(() => {}); }, 6 * 3600_000).unref?.();
+// Round 6 (evolve-learn.mjs): what evolution has learned and how its abilities perform. Exact wording, no model call.
+const LEARN_ASKED = /^(?:clu[,:]?\s+)?(?:what have you learned(?: from (?:your )?(?:attempts|evolution|experience))?|how is your evolution going|how are your (?:new |evolved )?(?:abilities|skills) doing)\s*[?.!]*$/i;
+const skillEvals = () => (registry ? evaluateSkills(registry.list()) : []);
+function evolutionReview() {
+  const evals = skillEvals(), opened = evolution.paused() ? [] : recordEvaluations(evals, evolution);
+  logLine('evolve_review', { skills: evals.map((e) => `${e.name}:${e.verdict}${e.regression ? ':regression' : ''}`), recorded: opened.length });
+  if (opened.length || evals.some((e) => e.regression)) menu();
+  return evals;
+}
+function learnTurn(text) {
+  if (!intro && !String(text).startsWith('(')) activity.asked(text);
+  const t0 = Date.now(), atts = evolution.list();
+  const answer = evolveReport({ metrics: engineMetrics(atts), evals: evolutionReview(), ls: evolveLessons(atts) });
+  ui({ kind: 'agent', e: { type: 'start' } }); ui({ kind: 'agent', e: { type: 'text', text: answer } }); ui({ kind: 'agent', e: { type: 'done' } });
+  if (session) { session.messages.push({ role: 'user', content: String(text) }, { role: 'assistant', content: [{ type: 'text', text: answer }] }); saveSession(session).catch(() => {}); }
+  logLine('evolve_learned', { ms: Date.now() - t0 });
+}
+if (evolution) setInterval(() => { if (!busy && !evolveJob && !evolution.paused() && !companionOn()) { selfAnalysis().catch(() => {}); try { evolutionReview(); } catch {} } }, 6 * 3600_000).unref?.();
 // A change to CLU itself (level 4): a patch in an isolated copy of the owner's source checkout (CLU_EVOLVE_SOURCE or
 // settings evolveSourceDir), tested behind a boundary, then offered for review. Applied only by the owner, on a new branch.
 const evolveSource = () => String(config.evolveSourceDir || process.env.CLU_EVOLVE_SOURCE || '');
@@ -2451,7 +2469,8 @@ async function evolveInBackground(task) {
     const search = tools.find((t) => t.name === 'web_search');
     const research = search ? async (q) => textOf(await search.execute({ query: q, max_results: 5 }, { signal: AbortSignal.any([ctl.signal, AbortSignal.timeout(30_000)]), toolCallId: `evolve-${Date.now()}` })) : null;
     const inv = evolveInventory();
-    const r = await evolvePlan({ evolution, task, inv, model, research, signal: ctl.signal });
+    const lessonsNow = lessonNote(evolveLessons(evolution.list())); // round 6: the few strongest lessons, ≤ 500 characters
+    const r = await evolvePlan({ evolution, task, inv, model, research, signal: ctl.signal, lessons: lessonsNow });
     logLine('evolve_plan', { outcome: r.outcome, attempt: r.attempt?.id ?? null, verdict: r.gap?.verdict ?? null, ms: Date.now() - t0 });
     const level = evolution.level();
     // Round 3: at level 2 or higher, a plan is built and verified straight away (evolve-forge.mjs: the sandbox, the
@@ -2460,7 +2479,7 @@ async function evolveInBackground(task) {
     if (r.outcome === 'planned' && level >= 2 && !ctl.signal.aborted) {
       say(`Plan ready for "${r.plan.name}". Building and testing it now.`);
       while (busy && !ctl.signal.aborted) await new Promise((res) => setTimeout(res, 500));
-      const f = await forge({ evolution, attemptId: r.attempt.id, model, dir: path.join(DATA_DIR, 'evolution', 'candidates'), signal: ctl.signal });
+      const f = await forge({ evolution, attemptId: r.attempt.id, model, dir: path.join(DATA_DIR, 'evolution', 'candidates'), signal: ctl.signal, lessons: lessonsNow });
       logLine('evolve_forge', { outcome: f.outcome, attempt: r.attempt.id, version: f.version ?? null, repairs: f.attempt?.repairs ?? null, ms: Date.now() - t0 });
       const fm = {
         verified: () => `Built and tested "${r.plan.name}": ${f.results.length} tests passed in the sandbox${f.attempt.repairs ? `, after ${f.attempt.repairs} repair${f.attempt.repairs === 1 ? '' : 's'}` : ''}.`,
@@ -2534,6 +2553,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
   // only (companions don't evolve). Whether CLU can already do it is decided there, not by these words.
   if (turnWords && !news && !intro && !image && evolution && !companionOn() && persona() === 'clu' && developAsked(turnWords)) return evolveTurn(text);
   if (turnWords && !news && !intro && !image && evolution && !companionOn() && persona() === 'clu' && WEAKNESS_ASKED.test(turnWords)) return weaknessTurn(text);
+  if (turnWords && !news && !intro && !image && evolution && !companionOn() && persona() === 'clu' && LEARN_ASKED.test(turnWords)) return learnTurn(text);
   // CLU 2: a face they asked CLU to make (the grin, or an expression by name) shows on his head while he answers.
   { const face = !companionOn() && turnWords ? expressionAsked(turnWords) : null; if (face) { ui({ kind: 'expression', name: face, secs: face === 'menace' ? 6 : 5 }); logLine('expression', { name: face }); } }
   nextMessageLearn(turnWords);
@@ -3546,6 +3566,7 @@ function menu() {
     ...(evolution ? evolution.list({ status: 'verified' }).slice(0, 3).flatMap((a) => [{ sep: true }, { id: `evolve:approve:${a.id}`, label: `Switch On New Ability "${a.plan?.name ?? a.id}"${a.plan?.permissions?.network?.length ? ` (uses ${a.plan.permissions.network.join(', ')})` : ''}` }, { id: `evolve:reject:${a.id}`, label: `Discard "${a.plan?.name ?? a.id}"` }]) : []),
     ...(evolution ? evolution.list({ status: 'proposed' }).slice(0, 2).flatMap((a) => [{ sep: true }, { id: `evolve:apply:${a.id}`, label: `Apply Change to CLU: ${a.goal.slice(0, 50)} (on a new branch)` }, { id: `evolve:reject:${a.id}`, label: 'Discard That Change' }]) : []),
     ...(evolution ? evolution.list({ status: 'applied' }).slice(0, 2).map((a) => ({ id: `evolve:revert:${a.id}`, label: `Roll Back Change to CLU: ${a.goal.slice(0, 50)}` })) : []),
+    ...(registry ? skillEvals().filter((e) => e.regression).slice(0, 2).map((e) => ({ id: `evolve:rollback:${e.name}`, label: `Roll Back "${e.name}" to ${e.regression.from} (worse since ${e.regression.to})` })) : []),
     ...(evolveJob ? [{ id: 'evolve:pause', label: 'Pause Evolution' }] : evolution?.paused() ? [{ id: 'evolve:resume', label: 'Resume Evolution' }] : []),
     ...(update.available ? [{ sep: true }, { id: 'install_update', label: update.page ? `Get CLU ${update.available}…` : update.installing ? `Installing ${update.available}…` : `Install Update ${update.available} and Restart`, enabled: !update.installing }] : []),
     { sep: true },

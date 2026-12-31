@@ -92,7 +92,7 @@ A proposal that touches these files is refused before it's written.
 | 3 | Skill generation, isolated verification (Linux boundary; Windows refused until its launcher exists) | Done for Linux (this round, below); the Windows launcher is round 3b |
 | 4 | Registry, versions, rollback | Done (this round, below) |
 | 5 | Self-improvement analysis, core patch proposals | Done (this round, below) |
-| 6 | Learning, performance evaluation | Not started |
+| 6 | Learning, performance evaluation | Done (this round, below) |
 | 7 | Interface, Windows packaging | Not started |
 
 ## Round 2: gap detection and planning (`evolve-gap.mjs`)
@@ -287,3 +287,55 @@ Run with a scratch git repository and a scripted model (`test/evolve-improve.tes
 
 - A real model writing patches to CLU (untested).
 - The panel's review screen for a diff (round 7). For now, the diff is a file in the proposals folder, and Apply is in the tray menu.
+
+## Round 6: learning and performance evaluation (`evolve-learn.mjs`)
+
+Everything here is worked out from Project Evolve's own records: the attempts with their tests and history, and the registry's runs. There's no model call and no new store; the registry now also keeps each skill's last 200 runs, by version.
+
+**Lessons**
+- **What it reads:** the failure messages from the forge and the patch checker, sorted into 11 kinds:
+  - imports;
+  - undeclared hosts;
+  - a missing failure case;
+  - too few tests;
+  - syntax errors;
+  - forbidden globals;
+  - limits;
+  - wrong results;
+  - no code;
+  - the protected core;
+  - broken tests.
+- **What it keeps:** how often each happened, in which attempts, and how many of them a later run fixed.
+- **Where they go:** the 4 strongest go into later planning and code prompts as one note of at most 500 characters. The note is only added when there are lessons, never as the whole history.
+
+**Skill evaluation**
+- Each evolved skill is judged on its last 30 runs of the active version: healthy (90% or more succeed), degraded (60% or more), failing (less), or no verdict below 5 runs. The median time of successful runs is kept too.
+- **Regressions:** a version doing 30 points worse than the one before it, both measured, is a regression. The tray menu then offers "Roll Back "<skill>" to v1 (worse since v2)"; you decide.
+- Degraded, failing and regressed skills become improvement attempts, once while open.
+
+**Engine metrics**
+- How evolution itself performs: attempts, plans, builds, how many passed their tests (and on the first try), median repairs, median time to a verified skill, activations, proposals, rollbacks, and weaknesses found.
+
+**When it runs:**
+- When you ask in exact words: "What have you learned?", "How is your evolution going?" or "How are your abilities doing?". The answer comes from the records, with no model call.
+- Before each plan and build, for the lessons.
+- Every 6 hours while CLU is idle, for skill evaluation.
+
+**Cost, measured here:** analysing 2,000 attempts and 50 skills with 200 runs each took 3.5 ms. It never runs on the chat path.
+
+**Tested** (`test/evolve-learn.test.mjs`, built records and a scripted model):
+- Lessons are grouped correctly, with what fixed them, and the note stays short.
+- The lessons reach both the planning and the code prompts.
+- Healthy, degraded, failing and no-verdict skills are judged correctly; v2 doing worse than v1 is flagged as a regression.
+- Bad skills are recorded once.
+- The metrics and report are right.
+- The cost stays small.
+
+**In the real sidecar with a stand-in model:**
+- After the ISS ability was built, "What have you learned?" was answered in 7 ms: "I've worked on 1 improvement: 1 planned, 1 built, 1 passed their tests (100%; first try 100%), 0 switched on, 0 rolled back…".
+- "What have you learned about Roman history?" went to the model as usual.
+
+**Not done in round 6:**
+- Whether the lessons make a real model write better code is not measured: that needs a real model and repeated builds.
+- No automatic rollback: a regression is a recommendation.
+- No panel view yet (round 7).

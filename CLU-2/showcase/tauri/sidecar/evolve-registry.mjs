@@ -41,7 +41,7 @@ export function createRegistry({ dir, registryFile, evolution, builtins = () => 
   for (const s of Object.values(db.skills)) if (s.active && s.enabled && !lockOk(s, s.active)) { s.enabled = false; s.stoppedBy = 'integrity'; journal('skill.integrity', s.name, `files of ${s.active} changed: disabled`); }
 
   const api = {
-    list: () => Object.values(db.skills).map((s) => ({ name: s.name, active: s.active, enabled: s.enabled, versions: s.versions.map((v) => v.version), network: s.network, stats: s.stats, stoppedBy: s.stoppedBy ?? null, description: s.versions.find((v) => v.version === s.active)?.manifest.description ?? '' })),
+    list: () => Object.values(db.skills).map((s) => ({ name: s.name, active: s.active, enabled: s.enabled, versions: s.versions.map((v) => v.version), network: s.network, stats: s.stats, recent: s.recent ?? [], stoppedBy: s.stoppedBy ?? null, description: s.versions.find((v) => v.version === s.active)?.manifest.description ?? '' })),
     get: (name) => (db.skills[name] ? JSON.parse(JSON.stringify(db.skills[name])) : null),
     /** What installing this verified attempt needs: { ok, needsOwner, reason, network }. */
     check(attemptId) {
@@ -136,6 +136,7 @@ export function createRegistry({ dir, registryFile, evolution, builtins = () => 
       const t0 = now();
       const r = await runSandboxed({ dir: vdir(name, s.active), entry: 'harness.mjs', input: { mode: 'run', params, callMs: 15_000 }, broker, limits: { ms: 20_000, cpuS: 10, heapMB: 96 }, signal });
       s.stats.runs++; s.stats.lastAt = now(); s.stats.lastMs = now() - t0;
+      s.recent = [...(s.recent ?? []), { at: now(), v: s.active, ok: !!r.ok, ms: s.stats.lastMs }].slice(-200); // round 6: per-version evaluation
       if (r.ok) { s.stats.inARow = 0; s.stats.lastError = null; save(); return r.result; }
       s.stats.failed++; s.stats.inARow++; s.stats.lastError = String(r.error ?? 'failed').slice(0, 200);
       if (s.stats.inARow >= MAX_FAILS) { s.enabled = false; s.stoppedBy = 'failures'; journal('skill.auto-disable', name, `${MAX_FAILS} failures in a row: switched off (${s.stats.lastError})`); }

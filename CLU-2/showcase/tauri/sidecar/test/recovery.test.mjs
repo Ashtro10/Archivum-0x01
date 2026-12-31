@@ -2,8 +2,9 @@
 // unsupported); a tool that only looks is tried once more after a passing failure, never one that changes anything;
 // the model is told what kind of failure it was and what else could do the job. No retry loops.
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import { classifyFailure } from '../capabilities.mjs';
-import { advice, createToolGuard } from '../toolguard.mjs';
+import { advice, createToolGuard, withoutAdvice } from '../toolguard.mjs';
 
 const ok = (m) => console.log(`  ok ${m}`);
 assert.equal(classifyFailure(new Error('fetch failed: ECONNRESET')), 'transient');
@@ -44,4 +45,8 @@ ok('a permission refusal says not to work around it, and the existing guard stil
 assert.match(advice('read_file', new Error('ENOENT')), /^\[dependency: .*instead try search_files or find_files/);
 assert.match(advice('draw', new Error('bad')), /^\[other: a failure; or the capabilities tool/);
 ok('the advice names the alternatives the registry lists');
+assert.equal(withoutAdvice("Couldn't open https://www.youtube.com.\n[other: a failure; instead try act_in_app; or the capabilities tool, for another way]"), "Couldn't open https://www.youtube.com.");
+assert.equal(withoutAdvice('Plain error.'), 'Plain error.');
+assert.match(fs.readFileSync(new URL('../sidekick.mjs', import.meta.url), 'utf8'), /why = withoutAdvice\(e\?\.message/);
+ok('the note for the model never reaches the user: the fast path shows the error without it (found with the real sidecar)');
 console.log('recovery tests: passed');

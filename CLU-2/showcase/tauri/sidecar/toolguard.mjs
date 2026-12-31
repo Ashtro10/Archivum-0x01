@@ -25,6 +25,9 @@ export function advice(name, err) {
   return `[${kind}: ${what}${kind !== 'permission' && alt.length ? `; instead try ${alt.join(' or ')}` : ''}${kind !== 'permission' ? '; or the capabilities tool, for another way' : ''}]`;
 }
 
+/** The words for the user: an error without the note added for the model. */
+export const withoutAdvice = (msg) => String(msg ?? '').replace(/\n?\[(transient|dependency|permission|unsupported|other):[^\]]*\]\s*$/, '').trim();
+
 export const GUARD_LIMITS = { perTarget: 3, perRequest: 5 };
 // Tools whose failures count toward stopping the request (file and command work, where loops did harm).
 const COUNTED = new Set(['read_file', 'list_files', 'search_files', 'find_files', 'write_file', 'edit_file', 'run_command']);

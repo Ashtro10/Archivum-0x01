@@ -58,6 +58,7 @@ import { handoffNote } from './quote.mjs';
 import { DELEGATE_MODES, SUBAGENTS, activeCrew, crewText, delegateNote, findSubagent } from './subagents.mjs';
 import { createTeams } from './team.mjs';
 import { capabilityTool, createCapabilities } from './capabilities.mjs';
+import { withoutAdvice } from './toolguard.mjs';
 import { saveScene } from './scene3d.mjs';
 import { pixelArtTool } from './pixelart.mjs';
 import { cardOf, createTaskLists, defaultFile as taskListFile, taskListTool } from './tasklists.mjs';
@@ -2627,7 +2628,7 @@ async function actionTurn(a, text) {
     try {
       await tool.execute({ target: a.target }, { signal: AbortSignal.timeout(20_000), toolCallId: `fast-${t0}` });
       ok = true; answer = `Opened ${a.label}.`;
-    } catch (e) { why = String(e?.message ?? e).split(/\s+Don't /)[0].slice(0, 200); answer = /blocked|refus|not allowed/i.test(why) ? `I didn't open ${a.label}: ${why}` : `I couldn't open ${a.label}: ${why}`; }
+    } catch (e) { why = withoutAdvice(e?.message ?? e).split(/\s+Don't /)[0].slice(0, 200); answer = /blocked|refus|not allowed/i.test(why) ? `I didn't open ${a.label}: ${why}` : `I couldn't open ${a.label}: ${why}`; }
     toolRecord.ran('open', { ok, ms: Date.now() - t0, text: ok ? `Opened ${a.label}` : `Couldn't open ${a.label}` });
   }
   ui({ kind: 'agent', e: { type: 'start' } });

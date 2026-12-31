@@ -1,5 +1,5 @@
 // CLU Stage 8 (modelcpu.mjs, budget.mjs): a model on this computer still reading a long prompt isn't taken for a
-// hung one. The reading limit is extended a minute at a time (at most 15 more) while the model server uses the
+// hung one, reading or writing (Ollama sends a tool call whole). The limit is extended a minute at a time (at most 15 more) while the model server uses the
 // processor; idle or unknown, it stalls as before. Found with a real Qwen3 4B: Ollama was 88% through a 12,792-token
 // prompt when the fixed 531 s limit ended it.
 import assert from 'node:assert/strict';
@@ -33,10 +33,13 @@ for (const b of [async () => false, async () => null, async () => { throw new Er
   await sleep(60);
   assert.deepEqual([stalls, extended], [['reading'], []]);
 }
+stalls = []; extended = [];
+phasedWatch({ readMs: () => 1000, gapMs: 30, busy: async () => true, extend: ext, onExtend: (ms, p) => extended.push([ms, p]), onStall: (p) => stalls.push(p) }).event({ type: 'text_delta' });
+await sleep(30 + 40 * 3 + 80); assert.deepEqual(stalls, ['writing']); assert.deepEqual(extended, [[40, 'writing'], [80, 'writing'], [120, 'writing']]);
 stalls = [];
-phasedWatch({ readMs: () => 1000, gapMs: 30, busy: async () => true, extend: ext, onStall: (p) => stalls.push(p) }).event({ type: 'text_delta' });
-await sleep(70); assert.deepEqual(stalls, ['writing'], 'writing gaps are not extended');
-ok('idle, unknown or a failed check: it stalls as before; a silent gap once writing is never extended');
+phasedWatch({ readMs: () => 1000, gapMs: 30, busy: async () => false, extend: ext, onStall: (p) => stalls.push(p) }).event({ type: 'text_delta' });
+await sleep(60); assert.deepEqual(stalls, ['writing']);
+ok('idle, unknown or a failed check: it stalls as before; the silent gap once writing is extended the same way while the server works, up to the same most');
 
 // Stop during the busy check: nothing fires afterwards.
 stalls = []; extended = [];

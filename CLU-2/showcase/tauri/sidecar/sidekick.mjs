@@ -2868,7 +2868,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     const cpu = local && !override && onThisComputer() ? cpuBusyCheck() : null;
     watch = phasedWatch({
       busy: cpu ? () => cpu.busy() : null,
-      onExtend: (ms) => { readMsNow += EXTEND.stepMs; logLine('read_extended', { turn, extraMs: ms, why: 'the model server is still using the processor' }); },
+      onExtend: (ms, phase) => { if (phase === 'reading') readMsNow += EXTEND.stepMs; logLine(phase === 'reading' ? 'read_extended' : 'gap_extended', { turn, extraMs: ms, why: 'the model server is still using the processor' }); },
       readMs: () => (readMsNow = override || readLimit({ local, tokens: estTokens(), tps: readRates.get(model) })),
       gapMs: override || (local ? WRITING_GAP_MS.local : WRITING_GAP_MS.online),
       onFirst: (ms) => { clearTimeout(readingTimer); untagWait(); if (waitNote) { waitNote = null; panel(); } const tps = readRates.seen(model, estTokens(), ms); if (tps) logLine('read_rate', { turn, tps: Math.round(tps) }); },

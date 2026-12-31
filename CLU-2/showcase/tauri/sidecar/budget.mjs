@@ -52,19 +52,21 @@ export function createReadRates({ weight = 0.4 } = {}) {
  * a tool); gapMs: once it writes. A running tool pauses it (it may be waiting on the user). onFirst(ms): the first
  * model event of each reading phase (for the learned rate). onStall(phase): when a limit passes.
  */
-// CLU Stage 8: when the reading limit passes and busy() (a model server on this computer still using the processor)
-// says it is still working, the limit is extended EXTEND.stepMs at a time, at most EXTEND.maxMs in all; idle, or
-// unknown, it has stalled as before. onExtend(ms so far) is told each time.
+// CLU Stage 8: when a limit passes (reading, or the silent gap once writing) and busy() (a model server on this
+// computer still using the processor) says it is still working, the limit is extended EXTEND.stepMs at a time, at
+// most EXTEND.maxMs in all; idle, or unknown, it has stalled as before. onExtend(ms so far, phase) is told each time.
+// Writing too: Ollama sends a tool call whole when it's finished, so a long one (a drawing) is minutes of silence on
+// a CPU while the model is still writing it (a real Qwen3 4B, thinking off: 5 minutes of quiet ended a timeline).
 export const EXTEND = Object.freeze({ stepMs: 60_000, maxMs: 15 * 60_000 });
 export function phasedWatch({ readMs, gapMs, onStall, onFirst = () => {}, busy = null, onExtend = () => {}, extend = EXTEND, now = () => Date.now() }) {
   const tools = new Set();
   let timer = null, done = false, phase = 'reading', since = now(), extra = 0, gen = 0;
   const fire = async (g) => {
     if (done || g !== gen) return;
-    if (phase === 'reading' && busy && extra < extend.maxMs) {
+    if (busy && extra < extend.maxMs) {
       let b = null; try { b = await busy(); } catch {}
       if (done || g !== gen) return;
-      if (b === true) { extra += extend.stepMs; onExtend(extra); timer = setTimeout(() => fire(g), extend.stepMs); return; }
+      if (b === true) { extra += extend.stepMs; onExtend(extra, phase); timer = setTimeout(() => fire(g), extend.stepMs); return; }
     }
     done = true; onStall(phase);
   };
@@ -72,7 +74,7 @@ export function phasedWatch({ readMs, gapMs, onStall, onFirst = () => {}, busy =
     clearTimeout(timer); timer = null; gen++;
     if (done || tools.size) return;
     const ms = phase === 'reading' ? readMs() : gapMs;
-    if (phase === 'reading') extra = 0;
+    extra = 0; // each new reading or writing stretch gets its own extensions
     const g = gen;
     timer = setTimeout(() => fire(g), ms);
   };

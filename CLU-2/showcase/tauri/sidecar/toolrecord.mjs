@@ -93,6 +93,8 @@ export function createToolRecord({ paths, now = () => Date.now(), keep = () => t
       return true;
     },
     stats: (name) => stats[name] ?? null,
+    /** Every tool's counts (a copy), for Project Evolve's weakness analysis. */
+    allStats: () => JSON.parse(JSON.stringify(stats)),
     /** Newest first, from the newest 500 lines. filter: { kind ('tool' | 'failed' | 'switch'), actor ('clu' | 'agents'), q }. */
     list({ kind = '', actor = '', q = '', limit = 200 } = {}) {
       const want = clean(q, 80).toLowerCase();

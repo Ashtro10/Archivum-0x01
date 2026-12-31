@@ -77,6 +77,7 @@ import { createEvolution } from './evolve.mjs';
 import { developAsked, duplicateOf, evolvePlan, inventory } from './evolve-gap.mjs';
 import { forge } from './evolve-forge.mjs';
 import { createRegistry } from './evolve-registry.mjs';
+import { analyse as evolveAnalyse, applyProposal, parseLog as parseEvolveLog, proposePatch, recordFindings, revertProposal } from './evolve-improve.mjs';
 import { EnvHttpProxyAgent, fetch as undiciFetch } from 'undici';
 import { boundary as evolveBoundary } from './evolve-sandbox.mjs';
 import { createRemarks, settingsOf as remarksOf } from './remarks.mjs';
@@ -2402,6 +2403,46 @@ async function switchOn(attemptId, by) {
 // What CLU can do now, for Evolve: its tools, skills and activated evolved abilities (names and descriptions).
 const evolveInventory = () => inventory({ tools: tools.map((t) => ({ name: t.name, description: t.description })), skills: listSkills(),
   evolved: evolution.list({ status: ['activated'] }).map((a) => ({ name: a.plan?.name ?? a.id, description: `${a.plan?.objective ?? a.goal}` })) });
+// Round 5 (evolve-improve.mjs): CLU's weaknesses, from its own records (the tool record and the last 7 days of the
+// log). Exact wording only, no model call; also run quietly every 6 hours while idle, recording what it finds.
+const WEAKNESS_ASKED = /^(?:clu[,:]?\s+)?(?:what are your (?:weak(?:ness(?:es)?| spots?)|limitations|recurring problems)|(?:show|list) (?:me )?your weak(?:ness(?:es)?| spots?)|analy[sz]e your(?:self| own performance| weaknesses))\s*[?.!]*$/i;
+async function selfAnalysis() {
+  let text = '';
+  for (let i = 0; i < 7; i++) { const day = new Date(Date.now() - i * 86_400_000).toLocaleDateString('en-CA'); try { text += await fs.readFile(path.join(LOG_DIR, `${day}.log`), 'utf8'); } catch {} }
+  const findings = evolveAnalyse({ toolStats: toolRecord.allStats?.() ?? {}, log: parseEvolveLog(text) });
+  const opened = evolution.paused() ? [] : recordFindings(findings, evolution);
+  logLine('evolve_analysis', { findings: findings.map((f) => f.id), recorded: opened.length });
+  return findings;
+}
+async function weaknessTurn(text) {
+  if (!intro && !String(text).startsWith('(')) activity.asked(text);
+  const t0 = Date.now(), f = await selfAnalysis();
+  const answer = f.length ? `From my own records, my weakest points right now:\n${f.slice(0, 5).map((x) => `- ${x.title}: ${x.evidence}.`).join('\n')}\nI've noted ${f.length === 1 ? 'it' : 'them'} so I can work on ${f.length === 1 ? 'it' : 'them'}.` : "My records don't show a recurring weakness yet: not enough failures or slow replies to say anything with evidence.";
+  ui({ kind: 'agent', e: { type: 'start' } }); ui({ kind: 'agent', e: { type: 'text', text: answer } }); ui({ kind: 'agent', e: { type: 'done' } });
+  if (session) { session.messages.push({ role: 'user', content: String(text) }, { role: 'assistant', content: [{ type: 'text', text: answer }] }); saveSession(session).catch(() => {}); }
+  logLine('evolve_weakness', { findings: f.length, ms: Date.now() - t0 });
+}
+if (evolution) setInterval(() => { if (!busy && !evolveJob && !evolution.paused() && !companionOn()) selfAnalysis().catch(() => {}); }, 6 * 3600_000).unref?.();
+// A change to CLU itself (level 4): a patch in an isolated copy of the owner's source checkout (CLU_EVOLVE_SOURCE or
+// settings evolveSourceDir), tested behind a boundary, then offered for review. Applied only by the owner, on a new branch.
+const evolveSource = () => String(config.evolveSourceDir || process.env.CLU_EVOLVE_SOURCE || '');
+const SIDECAR_NM = fileURLToPath(new URL('./node_modules', import.meta.url));
+async function coreChange(r, model, ctl) {
+  if (evolution.level() < 4) { say(`That needs a change to CLU itself (${r.plan.files.join(', ')}). I only prepare those at autonomy level 4, and you'd review it before anything changes.`); return; }
+  say(`Preparing a change to CLU itself (${r.plan.files.join(', ')}) in an isolated copy, with its tests.`);
+  while (busy && !ctl.signal.aborted) await new Promise((res) => setTimeout(res, 500));
+  const p = await proposePatch({ evolution, attemptId: r.attempt.id, sourceDir: evolveSource(), workRoot: os.tmpdir(), proposalsDir: path.join(DATA_DIR, 'evolution', 'proposals'), nodeModules: SIDECAR_NM, model, signal: ctl.signal });
+  logLine('evolve_core', { outcome: p.outcome, attempt: r.attempt.id });
+  const m = {
+    proposed: () => `A change to CLU is ready for your review: ${p.report.files.join(', ')}; ${p.report.patched.filter((x) => x.ok).length} of ${p.report.patched.length} tests pass with it. Nothing has changed yet: review it, then Apply in CLU's menu.`,
+    failed: () => `I couldn't make a change to CLU that keeps its tests passing: ${String(p.problems?.[0] ?? '').slice(0, 200)}`,
+    'no-boundary': () => `I can't test changes to CLU safely on this computer (${p.problems[0]}).`,
+    'no-source': () => p.problems[0],
+    cancelled: () => null,
+  }[p.outcome]?.();
+  if (m) say(m);
+  menu();
+}
 async function evolveInBackground(task) {
   const ctl = new AbortController(), job = evolveJob = { ctl, task }, t0 = Date.now();
   try {
@@ -2415,6 +2456,7 @@ async function evolveInBackground(task) {
     const level = evolution.level();
     // Round 3: at level 2 or higher, a plan is built and verified straight away (evolve-forge.mjs: the sandbox, the
     // tests against the plan, the repair budget). Not activated: that is round 4.
+    if (r.outcome === 'planned' && r.plan.change === 'core-modification' && !ctl.signal.aborted) return coreChange(r, model, ctl);
     if (r.outcome === 'planned' && level >= 2 && !ctl.signal.aborted) {
       say(`Plan ready for "${r.plan.name}". Building and testing it now.`);
       while (busy && !ctl.signal.aborted) await new Promise((res) => setTimeout(res, 500));
@@ -2491,6 +2533,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
   // a tool that…"): answered at once, and the gap and the plan worked out in the background (evolve-gap.mjs). CLU's own
   // only (companions don't evolve). Whether CLU can already do it is decided there, not by these words.
   if (turnWords && !news && !intro && !image && evolution && !companionOn() && persona() === 'clu' && developAsked(turnWords)) return evolveTurn(text);
+  if (turnWords && !news && !intro && !image && evolution && !companionOn() && persona() === 'clu' && WEAKNESS_ASKED.test(turnWords)) return weaknessTurn(text);
   // CLU 2: a face they asked CLU to make (the grin, or an expression by name) shows on his head while he answers.
   { const face = !companionOn() && turnWords ? expressionAsked(turnWords) : null; if (face) { ui({ kind: 'expression', name: face, secs: face === 'menace' ? 6 : 5 }); logLine('expression', { name: face }); } }
   nextMessageLearn(turnWords);
@@ -3501,6 +3544,8 @@ function menu() {
     { id: 'diagnostics', label: 'Save Diagnostics…', enabled: !diagnosing },
     // Project Evolve: abilities waiting for the owner's OK, and pausing work under way (additions only while relevant).
     ...(evolution ? evolution.list({ status: 'verified' }).slice(0, 3).flatMap((a) => [{ sep: true }, { id: `evolve:approve:${a.id}`, label: `Switch On New Ability "${a.plan?.name ?? a.id}"${a.plan?.permissions?.network?.length ? ` (uses ${a.plan.permissions.network.join(', ')})` : ''}` }, { id: `evolve:reject:${a.id}`, label: `Discard "${a.plan?.name ?? a.id}"` }]) : []),
+    ...(evolution ? evolution.list({ status: 'proposed' }).slice(0, 2).flatMap((a) => [{ sep: true }, { id: `evolve:apply:${a.id}`, label: `Apply Change to CLU: ${a.goal.slice(0, 50)} (on a new branch)` }, { id: `evolve:reject:${a.id}`, label: 'Discard That Change' }]) : []),
+    ...(evolution ? evolution.list({ status: 'applied' }).slice(0, 2).map((a) => ({ id: `evolve:revert:${a.id}`, label: `Roll Back Change to CLU: ${a.goal.slice(0, 50)}` })) : []),
     ...(evolveJob ? [{ id: 'evolve:pause', label: 'Pause Evolution' }] : evolution?.paused() ? [{ id: 'evolve:resume', label: 'Resume Evolution' }] : []),
     ...(update.available ? [{ sep: true }, { id: 'install_update', label: update.page ? `Get CLU ${update.available}…` : update.installing ? `Installing ${update.available}…` : `Install Update ${update.available} and Restart`, enabled: !update.installing }] : []),
     { sep: true },
@@ -3767,6 +3812,16 @@ async function onMenu(id, via) {
   else if (id === 'stop') { endLive(via === 'esc' ? 'esc' : 'stop'); const cancelled = busy; if (busy) logLine('stopped', { by: via === 'esc' ? 'esc' : 'stop' }); endIntro(); controller?.abort(); speech.stop(); ink.stop(cancelled); holdWake(false); }
   // CLU Project Evolve: the owner's controls (from the app's menu or panel, never from the model): pause, resume, level.
   else if (id === 'evolve:pause' || id === 'evolve:resume') { if (evolution) { const c = evolution.setPaused(id === 'evolve:pause', { by: 'owner' }); if (id === 'evolve:pause') evolveJob?.ctl.abort(); logLine('evolve_owner', { [id.slice(7)]: true, cancelled: c.length }); } }
+  else if (id.startsWith('evolve:apply:') && evolution) {
+    try { const b = applyProposal({ evolution, attemptId: id.slice(13), sourceDir: evolveSource(), workRoot: os.tmpdir(), by: 'owner' }); say(`Applied on a new branch of your source checkout, ${b}. Your current branch and the running app are unchanged: build from that branch to try it.`); logLine('evolve_owner', { applied: id.slice(13) }); }
+    catch (e) { say(`Not applied: ${String(e.message).slice(0, 200)}`, 'concerned'); }
+    menu();
+  }
+  else if (id.startsWith('evolve:revert:') && evolution) {
+    try { revertProposal({ evolution, attemptId: id.slice(14), sourceDir: evolveSource(), by: 'owner' }); say('Rolled back: that branch is deleted.'); logLine('evolve_owner', { reverted: id.slice(14) }); }
+    catch (e) { say(`Not rolled back: ${String(e.message).slice(0, 200)}`, 'concerned'); }
+    menu();
+  }
   else if (id.startsWith('evolve:approve:') && registry) switchOn(id.slice(15), 'owner').catch((e) => console.error('evolve', e));
   else if (id.startsWith('evolve:reject:') && evolution) { try { evolution.move(id.slice(14), 'rejected', { by: 'owner', note: 'discarded from the menu' }); logLine('evolve_owner', { rejected: id.slice(14) }); } catch (e) { panelNote(String(e.message), true); } menu(); }
   else if (/^evolve:(enable|disable|rollback|remove):/.test(id) && registry) {

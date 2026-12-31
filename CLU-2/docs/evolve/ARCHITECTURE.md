@@ -91,7 +91,7 @@ A proposal that touches these files is refused before it's written.
 | 2 | Gap detection, planning | Done (this round, below) |
 | 3 | Skill generation, isolated verification (Linux boundary; Windows refused until its launcher exists) | Done for Linux (this round, below); the Windows launcher is round 3b |
 | 4 | Registry, versions, rollback | Done (this round, below) |
-| 5 | Self-improvement analysis, core patch proposals | Not started |
+| 5 | Self-improvement analysis, core patch proposals | Done (this round, below) |
 | 6 | Learning, performance evaluation | Not started |
 | 7 | Interface, Windows packaging | Not started |
 
@@ -221,3 +221,69 @@ hashed) is part of round 4.
 - The panel view of skills, versions and history (round 7); only the tray menu's approvals exist.
 - Isolated dependency installs after approval.
 - The Windows sandbox (round 3b): until it exists, evolved skills are neither tested nor offered on Windows.
+
+## Round 5: self-improvement (`evolve-improve.mjs`)
+
+### Finding weaknesses
+
+The analysis uses only records CLU already keeps: no new telemetry, no model call.
+
+**Sources:** the tool record's per-tool counts, and the last 7 days of the sidecar log:
+- `request_stages`: time to the first words of a reply;
+- `prompt_parts`: prompt size;
+- `stalled` and `provider_gave_up`;
+- `fact_check`: failed web lookups;
+- the user's "Wrong" feedback;
+- `tool_stop`: requests ended by the tool guard.
+
+**What counts as a weakness** (below these thresholds nothing is claimed):
+
+| Weakness | Threshold |
+| -------- | --------- |
+| A tool that fails often | 5 or more runs, 30% failed |
+| Slow first words | 5 or more conversation replies, p95 over 20 s |
+| Very large prompts | half of 5 or more tool requests over 8,000 estimated tokens |
+| Stalls | 3 or more |
+| Failing lookups | 30% of 5 or more |
+| Repeated corrections | 3 or more |
+| Repeated guard stops | 3 or more |
+
+**What happens to a weakness:**
+- It is recorded once as an observed attempt with its evidence (source `analysis:<id>`), and not again while that attempt is open.
+- **When it runs:** quietly every 6 hours while CLU is idle (not while paused, or while a companion is on), and when asked in exact words: "What are your weaknesses?", "Show me your weak spots", "Analyse yourself". These are answered from the records with no model call.
+
+### Changes to CLU itself
+
+| Step | How |
+| ---- | --- |
+| **When** | Level 4 only, for a plan of kind core-modification. It needs the owner's source checkout: settings `evolveSourceDir` or the `CLU_EVOLVE_SOURCE` variable. The installed app has none, so by default nothing can be changed |
+| **Where** | A detached git worktree in the temp folder, made from the checkout's current commit. The owner's working tree and branch are never touched; the worktree is removed afterwards |
+| **What the model may write** | One unified diff, only to the plan's files, inside the sidecar's sources |
+| **Refused** | The protected core (safety, the evolution engine itself, store, data paths, providers, secrets, tool guard and record, backup, persona and identity, patches, the Tauri app, CI, packages); files elsewhere; non-source files; removing or changing existing test lines (adding tests is allowed); a diff that doesn't apply, or a file that doesn't parse afterwards |
+| **Tests** | The tests that import a changed module, plus `safety.test.mjs`, run on the worktree before and after the patch |
+| **The boundary for those tests** | Its own user, network and mount namespaces: no network (`ENETUNREACH`); `/home` and `/root` hidden (a tmpfs over them); the dependencies mounted read-only; an environment of only `PATH` and an empty `HOME`; a CPU limit; a time limit |
+| **Repairs** | A test that passed before and fails after refuses the patch; the failure goes back to the model for one repair |
+| **A proposal** | A patch that passes becomes a proposal: `Data/evolution/proposals/<attempt>/patch.diff` and `report.json` with the before and after results |
+| **Apply, owner only** | From the tray menu, "Apply Change to CLU…": the patch is committed on a new branch `clu-evolve/<attempt>` of the checkout. The current branch, the files and the running app are unchanged. Building and installing from that branch stays the owner's step, with the normal build and its tests |
+| **Rollback, owner only** | "Roll Back Change to CLU…" deletes the branch. "Discard That Change" rejects a proposal |
+
+**Windows and macOS:** no mount namespace, so changes to CLU are not tested and not proposed there.
+
+### Tests
+
+Run with a scratch git repository and a scripted model (`test/evolve-improve.test.mjs`):
+
+- **Analysis:** finds a failing tool, slow first words, big prompts and failing lookups, each with its evidence; too little evidence claims nothing; each is recorded once.
+- **Diff checks:** protected files (safety and the evolution engine itself), files elsewhere and removed test lines are refused.
+- **Boundary:** the test runs see no home folder, have no network, and only `HOME` and `PATH` in their environment.
+- **Repair:** a patch that breaks a passing test is refused with that test named; the repair passes and becomes a proposal; the checkout is untouched and the worktree removed.
+- **Protected core:** a patch to it is refused.
+- **Level and source:** below level 4, or with no source checkout, nothing is attempted.
+- **Apply and roll back:** only the owner applies, on a new branch (the current branch unchanged); rollback deletes the branch.
+
+**In the real sidecar:** "What are your weaknesses?", with 8 slow replies seeded in the log, was answered in 13 ms from the records, with no model call: "Ordinary replies are slow to start: first words: median 42 s, p95 44 s…". The weakness was recorded as an observed core attempt. "What are your weaknesses in chess openings" went to the model as usual.
+
+### Not done in round 5
+
+- A real model writing patches to CLU (untested).
+- The panel's review screen for a diff (round 7). For now, the diff is a file in the proposals folder, and Apply is in the tray menu.

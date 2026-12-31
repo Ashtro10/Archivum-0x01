@@ -18,6 +18,7 @@ const FIRST = [
   'voicemodel.test.mjs',
   'actions.test.mjs',
   'cutoff.test.mjs',
+  'molecules.test.mjs',
   'agentstream.test.mjs',
   'claudecode.test.mjs',
   'providers.test.mjs',

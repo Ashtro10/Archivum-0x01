@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const ok = (m) => console.log(`  ok ${m}`);
 const asked = [];
@@ -27,7 +28,7 @@ await new Promise((r) => server.listen(0, '127.0.0.1', r));
 const port = server.address().port;
 const data = fs.mkdtempSync(path.join(os.tmpdir(), 'clu-cutoff-')), D = path.join(data, 'CLU 2', 'Data'); fs.mkdirSync(D, { recursive: true });
 fs.writeFileSync(path.join(D, 'settings.json'), JSON.stringify({ onboarded: true, setupVersion: 2, voice: false, sound: false, fccOff: true, provider: 'local', model: 'local/hm1/hm', routing: 'manual', localServers: [{ id: 'hm1', label: 'Ollama', baseUrl: `http://127.0.0.1:${port}/v1`, custom: true }] }));
-const child = spawn(process.execPath, ['sidekick.mjs'], { cwd: path.dirname(new URL(import.meta.url).pathname) + '/..', env: { ...process.env, HOME: data, USERPROFILE: data, ROAMIES_DATA_DIR: data, ROAMIES_VERSION: 'test', CLU2_NO_PRIME: '1', CLU2_LOCAL_STALL_MS: '3000', CLU2_STALL_MS: '3000' } });
+const child = spawn(process.execPath, ['sidekick.mjs'], { cwd: fileURLToPath(new URL('..', import.meta.url)), env: { ...process.env, HOME: data, USERPROFILE: data, ROAMIES_DATA_DIR: data, ROAMIES_VERSION: 'test', CLU2_NO_PRIME: '1', CLU2_LOCAL_STALL_MS: '3000', CLU2_STALL_MS: '3000' } });
 const send = (o) => child.stdin.write(`${JSON.stringify(o)}\n`);
 let buf = '', pending = ''; const ui = [];
 child.stdout.on('data', (c) => { buf += c; let i; while ((i = buf.indexOf('\n')) >= 0) { const l = buf.slice(0, i); buf = buf.slice(i + 1); let m; try { m = JSON.parse(l); } catch { continue; }

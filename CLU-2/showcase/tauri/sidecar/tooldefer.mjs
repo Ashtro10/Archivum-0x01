@@ -12,7 +12,9 @@
 import { z } from 'zod';
 
 /** Words that mean a drawing is wanted (the request, or one of the last few turns). */
-export const DRAW_WORDS = /\b(draw|drawing|drew|diagram|chart|graph|plot|map|timeline|table|sketch|visuali[sz]e|illustrat\w*|flow ?chart|mind ?map|picture|show (me )?(how|what|where)|explain (it )?visually)\b/i;
+// CLU: also molecules and structures, 3D models and motion, and planning lists (the tutorial's demos), so a local model
+// is offered the full draw tool for them instead of its short form.
+export const DRAW_WORDS = /\b(draw|drawing|drew|diagram|chart|graph|plot|map|timeline|table|sketch|visuali[sz]e|illustrat\w*|flow ?chart|mind ?map|picture|show (me )?(how|what|where)|explain (it )?visually|molecul\w*|chemical structure|structure of|3d|3-d|model of|orbit\w*|revolv\w*|animat\w*|task list|to-?do( list)?|checklist|weekly plan|plan (my|the|this) week)\b/i;
 
 /** The tools that wait to be asked for, in the order they go last, each with the words that ask for it. */
 export const DEFERRED = [

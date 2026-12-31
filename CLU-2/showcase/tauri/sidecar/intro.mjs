@@ -106,7 +106,8 @@ export function showcaseBeats(name, me = 'Roamie') {
     { say: 'And little 3D models, like Saturn and a moon.', marks: [{ kind: 'model', title: 'saturn', parts: [
       { shape: 'sphere', size: [1, 1, 1], tone: 'amber', label: 'Saturn' },
       { shape: 'torus', size: [2.1, 0.5, 2.1], rot: [24, 0, 10], tone: 'white', label: 'rings' },
-      { shape: 'sphere', at: [1.5, 0.5, 0], size: [0.22, 0.22, 0.22], tone: 'sky', label: 'Titan' }] }] },
+      // CLU: Titan goes round Saturn (the tutorial showed it standing still).
+      { shape: 'sphere', at: [1.5, 0.5, 0], size: [0.22, 0.22, 0.22], tone: 'sky', label: 'Titan', motion: { do: 'orbit', around: [0, 0, 0], axis: 'y', secs: 8 } }] }] },
     { say: "I'll plan things with you and keep you on track.", marks: [{ kind: 'list', title: 'this week', items: ['Finish the slides by Thursday', 'Call the dentist', 'Gym on Monday and Wednesday'] }] },
     { say: `[bright] That's a taste. Ask ${me} for any of it, any time.`, marks: [{ kind: 'emote', name: 'hype' }] },
   ];

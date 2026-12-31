@@ -5,6 +5,7 @@
 import { z } from 'zod';
 import { checkUrl } from './safety.mjs';
 import { COUNTRIES } from './countries.mjs';
+import { smilesFor } from './molecules.mjs';
 
 export const LIMITS = { beats: 12, marks: 40, points: 200, parts3d: 40, atoms: 120, photoBytes: 800_000, iconBytes: 64_000,
   nodes: 16, links: 24, columns: 6, rows: 12, bars: 12, labels: 8, pins: 12, shade: 40, routes: 8, steps: 10, tex: 300, vertices: 16, questions: 6, cardsShown: 8 };
@@ -126,6 +127,9 @@ function tidyMark(m) {
   // An empty field (text: "") is one left out, not a mistake to send back.
   if (Object.values(m).includes('')) m = Object.fromEntries(Object.entries(m).filter(([, v]) => v !== ''));
   m = fixShapes(m);
+  // CLU: a molecule named, as people say it ("caffeine"): its known structure, which also replaces a structure the model
+  // wrote for a compound that's known (a small model often gets the atoms or bonds wrong). Unknown names still need smiles.
+  if (m.kind === 'molecule') { const known = smilesFor(m.name ?? m.label ?? m.title); if (known) m = { ...m, smiles: known, label: m.label ?? m.name ?? m.title }; }
   if (m.kind === 'button' && !m.text && typeof m.label === 'string') return { ...m, text: m.label };
   if (m.kind === 'card' && !m.text && !m.heading && typeof m.title === 'string') return { ...m, heading: m.title };
   return m;

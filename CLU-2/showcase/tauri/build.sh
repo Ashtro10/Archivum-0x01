@@ -28,7 +28,8 @@ case "$TRIPLE" in
     mkdir -p src-tauri/vcruntime
     sys32="$(cygpath -u "${SYSTEMROOT:-C:\\Windows}")/System32"
     for dll in msvcp140.dll msvcp140_1.dll vcruntime140.dll vcruntime140_1.dll; do cp "$sys32/$dll" src-tauri/vcruntime/; done
-    for h in voice hands; do
+    # CLU Project Evolve (round 3b): the sandbox for generated code (sandbox-win: AppContainer and Job Object).
+    for h in voice hands sandbox; do
       cargo build --release --locked --manifest-path "src-tauri/$h-win/Cargo.toml" --target "$TRIPLE"
       cp "src-tauri/$h-win/target/$TRIPLE/release/roamies-$h.exe" "src-tauri/binaries/roamies-$h-$TRIPLE.exe"
     done ;;

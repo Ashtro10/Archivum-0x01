@@ -90,7 +90,23 @@ jobs:
             CLU-2/showcase/tauri/src-tauri -> target
             CLU-2/showcase/tauri/src-tauri/voice-win -> target
             CLU-2/showcase/tauri/src-tauri/hands-win -> target
+            CLU-2/showcase/tauri/src-tauri/sandbox-win -> target
           key: clu2-x86_64-pc-windows-msvc
+
+      # CLU Project Evolve (round 3b): the Windows sandbox, verified on Windows. The launcher is built, then the escape
+      # probes run through it: first the AppContainer and Job Object alone (no Node permission flags), then both layers
+      # (files, network, child processes, workers, code from strings, environment, time, CPU, memory, the broker), and
+      # the forge and registry tests with real sandboxed runs. Generated code runs on Windows only if this passes.
+      - name: Windows sandbox (real boundary)
+        working-directory: CLU-2/showcase/tauri/sidecar
+        run: |
+          cargo build --release --locked --manifest-path ../src-tauri/sandbox-win/Cargo.toml --target x86_64-pc-windows-msvc
+          export ROAMIES_SANDBOX="$(cygpath -w "$PWD/../src-tauri/sandbox-win/target/x86_64-pc-windows-msvc/release/roamies-sandbox.exe")"
+          "$ROAMIES_SANDBOX" check
+          node test/evolve-sandbox.test.mjs
+          node test/evolve-forge.test.mjs
+          node test/evolve-registry.test.mjs
+          node -e "const m = await import('./evolve-sandbox.mjs'); const b = m.boundary(); console.log(b); if (b.kind !== 'win-appcontainer') process.exit(1);" --input-type=module
 
       - name: Install the Tauri CLI
         run: cargo install tauri-cli --version "^2" --locked
@@ -173,8 +189,11 @@ jobs:
           Result 'install' ((-not $p.ExitCode) -and $app) "exit $($p.ExitCode), app at $($app.FullName)"
           if (-not $app) { exit 1 }
           $dir = $app.DirectoryName
-          $missing = @('roamies-node.exe', 'roamies-voice.exe', 'roamies-hands.exe', 'sidecar/sidekick.mjs', 'sidecar/supertonic-worker.mjs', 'sidecar/node_modules/onnxruntime-node/bin/napi-v6/win32/x64/onnxruntime_binding.node', 'msvcp140.dll', 'vcruntime140.dll', 'onnxruntime.dll', 'fcc/python/python.exe') | Where-Object { -not (Test-Path (Join-Path $dir $_)) }
+          $missing = @('roamies-node.exe', 'roamies-voice.exe', 'roamies-hands.exe', 'roamies-sandbox.exe', 'sidecar/sidekick.mjs', 'sidecar/supertonic-worker.mjs', 'sidecar/node_modules/onnxruntime-node/bin/napi-v6/win32/x64/onnxruntime_binding.node', 'msvcp140.dll', 'vcruntime140.dll', 'onnxruntime.dll', 'fcc/python/python.exe') | Where-Object { -not (Test-Path (Join-Path $dir $_)) }
           Result 'installed-files' (-not $missing) "missing: $($missing -join ', ')"
+          # Project Evolve's sandbox (round 3b), as installed: it can set up an AppContainer and a job on this machine.
+          $sbx = & (Join-Path $dir 'roamies-sandbox.exe') check
+          Result 'installed-sandbox-check' ([bool]("$sbx" -match '"ok":true')) "$sbx"
           $lnk = @(Get-ChildItem (Join-Path $env:APPDATA 'Microsoft/Windows/Start Menu/Programs') -Recurse -Filter '*.lnk' -ErrorAction SilentlyContinue | Where-Object { $_.Name -like 'CLU*' })
           Result 'start-menu-shortcut' ($lnk.Count -gt 0) "$($lnk.FullName -join ', ')"
           $uninst = Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall', 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall' -ErrorAction SilentlyContinue | ForEach-Object { Get-ItemProperty $_.PSPath } | Where-Object { $_.DisplayName -eq 'CLU' } | Select-Object -First 1

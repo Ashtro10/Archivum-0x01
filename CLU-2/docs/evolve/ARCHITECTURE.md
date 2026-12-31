@@ -385,3 +385,39 @@ Every button sends one of the owner's `evolve:*` actions to the sidecar, the sam
 - The Windows sandbox (round 3b): on Windows, Project Evolve plans, analyses and learns but builds and runs nothing.
 - A real model writing skills or patches: untested.
 - A live run of the ISS skill: this container's network refuses that host.
+
+## Round 3b: the Windows sandbox (`src-tauri/sandbox-win`, `roamies-sandbox.exe`)
+
+A small native launcher, bundled with the app beside the voice and hands helpers. The app passes its path to the sidecar as `ROAMIES_SANDBOX`. It runs one Node process, CLU's harness with the candidate skill.
+
+**What contains the code:**
+
+| Layer | What it does |
+| ----- | ------------ |
+| **AppContainer** | No capabilities: no internet, no local network, no loopback. None of the user's files (profile, Documents, temp, CLU's data and keys) unless granted to the container. One container per candidate (`CLU.Evolve.<hash of its folder>`), granted read on the candidate's folder and write on its `data` folder only. Node itself is granted read and execute for app containers (ALL APPLICATION PACKAGES), as Windows grants its own programs |
+| **Job Object** | One process; child processes also blocked by the child-process policy. A memory cap (heap + 384 MB) and a CPU-time cap. Killed when the launcher ends (`KILL_ON_JOB_CLOSE`), so stopping CLU, cancelling or a crash kills it. No clipboard, desktop, global atoms or system settings |
+| **Environment and handles** | An environment of `SystemRoot` only; only the launcher's stdin, stdout and stderr are passed in (an explicit handle list) |
+| **Wall limit** | The launcher ends the job after its wall limit (exit 124); CLU's own timer fires first |
+| **Node's permission model** | The same flags as on Linux, as a second layer inside |
+
+**How CLU decides:** `boundary()` on Windows runs `roamies-sandbox check` (it makes a container and a job). If the helper is missing or the check fails, generated code is refused, as before, and the reason is shown in the panel.
+
+**How it's verified:** a "Windows sandbox (real boundary)" step on GitHub's Windows runner:
+1. Builds the launcher.
+2. Runs the escape probes through it with Node's permission flags off, so only Windows stands in the way:
+   - a file beside the candidate, the home folder, Documents;
+   - writing beside the candidate and to temp;
+   - a child process (`cmd.exe`);
+   - the environment;
+   - the internet and the loopback.
+3. Runs the same probes as on Linux with both layers, plus the time, CPU and memory limits and the broker.
+4. Runs the forge and registry tests with real sandboxed runs.
+5. Asserts that `boundary()` reports `win-appcontainer`.
+
+The installed-app check also requires `roamies-sandbox.exe` to be installed and its `check` to pass.
+
+**Checked here:**
+- `cargo check --target x86_64-pc-windows-msvc` type-checks the launcher against the real Windows API bindings.
+- The Linux tests are unchanged and pass.
+
+The Windows results are whatever that CI step reports; nothing about Windows isolation is claimed from this container.

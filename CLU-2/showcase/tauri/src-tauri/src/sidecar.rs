@@ -55,6 +55,8 @@ pub(crate) fn spawn_sidecar(app: &AppHandle) {
     cmd.arg(&script)
         .env("ROAMIES_VERSION", app.package_info().version.to_string())
         .env("ROAMIES_HANDS", helper_binary("roamies-hands").map(|p| p.to_string_lossy().into_owned()).unwrap_or_default())
+        // CLU Project Evolve (round 3b): the Windows sandbox for generated code (evolve-sandbox.mjs); absent elsewhere.
+        .env("ROAMIES_SANDBOX", helper_binary("roamies-sandbox").map(|p| p.to_string_lossy().into_owned()).unwrap_or_default())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(stderr);

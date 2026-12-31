@@ -6,8 +6,11 @@
 // permission model (--permission: files readable only in the candidate's folder, writable only in its data folder, no
 // child processes, no worker threads, no native add-ons), a heap cap, an empty environment (no keys, no paths, no
 // proxy), the candidate's folder as working directory, and a wall-clock limit after which the whole process group is
-// killed. Windows: an AppContainer and Job Object launcher is planned (round 3b) and isn't built: until it is verified
-// on Windows, generated code is refused there. Other platforms: refused.
+// killed. Windows (round 3b): roamies-sandbox.exe (src-tauri/sandbox-win), an AppContainer with no capabilities (no
+// network, none of the user's files; the candidate's folder readable, its data folder writable) inside a Job Object
+// (one process, memory and CPU-time caps, killed with the launcher, no clipboard or desktop), an environment of
+// SystemRoot only, and the same Node permission flags inside. Found through ROAMIES_SANDBOX (the app sets it); without
+// it, or if its check fails, generated code is refused there. Other platforms: refused.
 //
 // The network, when a skill needs it, never comes from inside: the code asks CLU over its stdin/stdout ("fetch"), and
 // CLU's broker (passed in) fetches only from the hosts the user granted, through CLU's own URL checks.
@@ -34,7 +37,16 @@ export function boundary({ platform = process.platform, refresh = false } = {}) 
       if (ns.status !== 0 || !/ENETUNREACH|ECONNREFUSED|EADDRNOTAVAIL|ENETDOWN/.test(net)) out = { kind: 'none', reason: `a separate network namespace isn't available here (${net || ns.error?.code || `exit ${ns.status}`})` };
       else out = { kind: 'linux-ns', reason: 'network namespace, resource limits and Node permissions', tools: { unshare, prlimit } };
     }
-  } else if (platform === 'win32') out = { kind: 'none', reason: "the Windows sandbox (AppContainer and Job Object) isn't built and verified yet, so generated code doesn't run on Windows" };
+  } else if (platform === 'win32') {
+    const helper = process.env.ROAMIES_SANDBOX || '';
+    if (!helper || !fs.existsSync(helper)) out = { kind: 'none', reason: "the Windows sandbox helper (roamies-sandbox.exe) isn't installed, so generated code doesn't run here" };
+    else {
+      const c = spawnSync(helper, ['check'], { timeout: 15_000, encoding: 'utf8', windowsHide: true });
+      let j = null; try { j = JSON.parse(String(c.stdout).trim()); } catch {}
+      out = j?.ok ? { kind: 'win-appcontainer', reason: 'AppContainer, Job Object and Node permissions', tools: { helper } }
+        : { kind: 'none', reason: `the Windows sandbox couldn't be set up here (${String(j?.error ?? c.error?.code ?? `exit ${c.status}`).slice(0, 160)})` };
+    }
+  }
   else out = { kind: 'none', reason: `no sandbox for ${platform}` };
   if (platform === process.platform) cached = out;
   return out;
@@ -52,14 +64,19 @@ export function runSandboxed({ dir, entry, input = null, broker = null, limits =
   const { ms = 20_000, cpuS = 10, heapMB = 96 } = limits;
   const abs = path.resolve(dir), data = path.join(abs, 'data');
   fs.mkdirSync(data, { recursive: true }); // must exist before start for Node's permission model to grant it
-  const args = ['-rn', b.tools.prlimit, `--cpu=${cpuS}`, `--as=${4 * 2 ** 30}`, process.execPath, `--max-old-space-size=${heapMB}`, '--permission',
-    `--allow-fs-read=${abs}`, `--allow-fs-write=${data}`, '--disallow-code-generation-from-strings', path.join(abs, entry)];
+  const nodeArgs = [`--max-old-space-size=${heapMB}`, '--permission', `--allow-fs-read=${abs}`, `--allow-fs-write=${data}`, '--disallow-code-generation-from-strings', path.join(abs, entry)];
+  const win = b.kind === 'win-appcontainer';
+  // Windows: the launcher's own wall limit sits a little past CLU's timer, so CLU's says what happened first.
+  const cmd = win ? b.tools.helper : b.tools.unshare;
+  const args = win ? ['run', '--dir', abs, '--write', data, '--wall-ms', String(ms + 2000), '--cpu-ms', String(cpuS * 1000), '--mem-mb', String(heapMB + 384), '--', process.execPath, ...nodeArgs]
+    : ['-rn', b.tools.prlimit, `--cpu=${cpuS}`, `--as=${4 * 2 ** 30}`, process.execPath, ...nodeArgs];
   const t0 = Date.now();
   return new Promise((resolve) => {
-    const child = spawn(b.tools.unshare, args, { cwd: abs, env: {}, stdio: ['pipe', 'pipe', 'pipe'], detached: true });
+    const child = spawn(cmd, args, { cwd: abs, env: win ? { SystemRoot: process.env.SystemRoot ?? 'C:\\Windows' } : {}, stdio: ['pipe', 'pipe', 'pipe'], detached: !win, windowsHide: true });
     const logs = [], fetches = [];
     let buf = '', err = '', done = null, timedOut = false, settled = false;
-    const kill = () => { try { process.kill(-child.pid, 'SIGKILL'); } catch { try { child.kill('SIGKILL'); } catch {} } };
+    // Linux: the whole process group. Windows: the launcher (its job is closed with it, which kills the process).
+    const kill = () => { if (win) { try { child.kill(); } catch {} return; } try { process.kill(-child.pid, 'SIGKILL'); } catch { try { child.kill('SIGKILL'); } catch {} } };
     const timer = setTimeout(() => { timedOut = true; kill(); }, ms);
     const onAbort = () => kill();
     signal?.addEventListener('abort', onAbort, { once: true });

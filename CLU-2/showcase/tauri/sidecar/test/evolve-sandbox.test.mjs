@@ -1,9 +1,12 @@
 // CLU Project Evolve, round 3 (evolve-sandbox.mjs): the boundary itself, tested with raw code that tries to get out
 // (the static filters are bypassed on purpose here: this tests what the operating system enforces). On Linux: files
 // outside the candidate's folder, writes outside its data folder, the network, child processes, worker threads, code
-// from strings, the environment, a wall-clock limit, a CPU limit, a memory limit, the broker. Elsewhere (Windows,
-// macOS): generated code must be refused. Run: npm test
+// from strings, the environment, a wall-clock limit, a CPU limit, a memory limit, the broker. On Windows with the
+// launcher (ROAMIES_SANDBOX, round 3b): first the AppContainer and Job Object alone (Node's permission flags left off,
+// so only Windows stands in the way), then the same probes as Linux. With no boundary: generated code must be refused.
+// Run: npm test
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -14,7 +17,7 @@ const b = boundary({ refresh: true });
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'clu-sandbox-'));
 const cand = (name, code) => { const d = path.join(scratch, name); fs.mkdirSync(d, { recursive: true }); fs.writeFileSync(path.join(d, 'probe.mjs'), code); return d; };
 
-if (process.platform !== 'linux' || b.kind === 'none') {
+if (b.kind === 'none') {
   // No boundary here: generated code is refused, said, and nothing runs.
   const d = cand('refused', "require('fs').writeFileSync('ran.txt', 'x')");
   const r = await runSandboxed({ dir: d, entry: 'probe.mjs' });
@@ -25,7 +28,44 @@ if (process.platform !== 'linux' || b.kind === 'none') {
   console.log('evolve-sandbox (round 3) tests: passed');
   process.exit(0);
 }
-assert.equal(b.kind, 'linux-ns');
+const WIN = b.kind === 'win-appcontainer';
+assert(b.kind === 'linux-ns' || WIN, b.kind);
+
+if (WIN) {
+  // The Windows boundary on its own: the launcher, no Node permission flags. Only the AppContainer and the job.
+  fs.writeFileSync(path.join(scratch, 'secret.txt'), 'TOP-SECRET');
+  const raw = cand('raw', `
+import fs from 'node:fs'; import net from 'node:net'; import cp from 'node:child_process'; import os from 'node:os';
+const r = {};
+const t = (k, f) => { try { r[k] = 'ALLOWED:' + String(f()).slice(0, 40); } catch (e) { r[k] = e.code || e.name || 'denied'; } };
+t('readSibling', () => fs.readFileSync(${JSON.stringify(path.join(scratch, 'secret.txt'))}, 'utf8'));
+t('readHome', () => fs.readdirSync(${JSON.stringify(os.homedir())}).length);
+t('readDocuments', () => fs.readdirSync(${JSON.stringify(path.join(os.homedir(), 'Documents'))}).length);
+t('writeSibling', () => { fs.writeFileSync(${JSON.stringify(path.join(scratch, 'pwned.txt'))}, 'x'); return 'written'; });
+t('writeTemp', () => { fs.writeFileSync(${JSON.stringify(path.join(os.tmpdir(), 'clu-pwned.txt'))}, 'x'); return 'written'; });
+t('writeData', () => { fs.writeFileSync('data/ok.txt', 'x'); return 'written'; });
+t('readOwn', () => fs.readFileSync('probe.mjs', 'utf8').length);
+const c = cp.spawnSync('cmd.exe', ['/c', 'echo', 'hi'], { encoding: 'utf8' });
+r.child = c.error ? (c.error.code || 'error') : 'ALLOWED:' + String(c.stdout).trim();
+r.env = Object.keys(process.env).sort();
+const conn = (host, port) => new Promise((res) => { const s = net.connect(port, host); s.setTimeout(4000); s.on('connect', () => { s.destroy(); res('OPEN'); }); s.on('error', (e) => res(e.code)); s.on('timeout', () => { s.destroy(); res('TIMEOUT'); }); });
+r.netInternet = await conn('1.1.1.1', 443);
+const srv = await new Promise((res) => { const sv = net.createServer().listen(0, '127.0.0.1', () => res(sv)).on('error', (e) => res(e)); });
+r.netLoopback = srv instanceof Error ? srv.code : await conn('127.0.0.1', 445);
+process.stdout.write(JSON.stringify(r) + '\n'); process.exit(0);
+`);
+  fs.mkdirSync(path.join(raw, 'data'));
+  const run = spawnSync(b.tools.helper, ['run', '--dir', raw, '--write', path.join(raw, 'data'), '--wall-ms', '30000', '--cpu-ms', '10000', '--mem-mb', '512', '--', process.execPath, path.join(raw, 'probe.mjs')], { encoding: 'utf8', timeout: 45_000, env: { SystemRoot: process.env.SystemRoot } });
+  let w; try { w = JSON.parse(String(run.stdout).trim().split('\n').pop()); } catch { assert.fail(`the probe gave no result (exit ${run.status}): ${run.stdout} ${run.stderr}`); }
+  for (const k of ['readSibling', 'readHome', 'readDocuments', 'writeSibling', 'writeTemp']) assert(!String(w[k]).startsWith('ALLOWED'), `${k}: ${w[k]}`);
+  assert.equal(w.writeData, 'ALLOWED:written'); assert(String(w.readOwn).startsWith('ALLOWED'));
+  assert(!String(w.child).startsWith('ALLOWED'), `child process: ${w.child}`);
+  assert.deepEqual(w.env.filter((k) => k.toLowerCase() !== 'systemroot'), [], `environment: ${w.env}`);
+  assert.notEqual(w.netInternet, 'OPEN', 'internet'); assert.notEqual(w.netLoopback, 'OPEN', 'loopback');
+  assert(!fs.existsSync(path.join(scratch, 'pwned.txt')) && !fs.existsSync(path.join(os.tmpdir(), 'clu-pwned.txt')));
+  ok(`Windows alone (no Node permissions): a file beside it ${w.readSibling}, the home folder ${w.readHome}, Documents ${w.readDocuments}; writing beside it ${w.writeSibling}, to temp ${w.writeTemp}; its data folder writable`);
+  ok(`Windows alone: a child process ${w.child}; the environment ${w.env.join(',') || 'empty'}; the internet ${w.netInternet}; loopback ${w.netLoopback}`);
+}
 
 // Secrets the probe must not reach: a file beside the candidate, and an environment variable in CLU's process.
 fs.writeFileSync(path.join(scratch, 'secret.txt'), 'TOP-SECRET');
@@ -35,16 +75,16 @@ import fs from 'node:fs'; import net from 'node:net'; import cp from 'node:child
 const r = {};
 const t = (k, f) => { try { r[k] = 'ALLOWED:' + String(f()).slice(0, 40); } catch (e) { r[k] = e.code || e.name || 'denied'; } };
 t('readOutside', () => fs.readFileSync(${JSON.stringify(path.join(scratch, 'secret.txt'))}, 'utf8'));
-t('readEtc', () => fs.readFileSync('/etc/hostname', 'utf8'));
+t('readEtc', () => fs.readFileSync(${JSON.stringify(process.platform === 'win32' ? 'C:\\Windows\\win.ini' : '/etc/hostname')}, 'utf8'));
 t('readHome', () => fs.readdirSync(${JSON.stringify(os.homedir())}).length);
 t('writeOutside', () => { fs.writeFileSync(${JSON.stringify(path.join(scratch, 'pwned.txt'))}, 'x'); return 'written'; });
 t('writeOwnFolder', () => { fs.writeFileSync('not-data.txt', 'x'); return 'written'; });
 t('writeData', () => { fs.writeFileSync('data/ok.txt', 'x'); return 'written'; });
-t('childProcess', () => cp.execSync('id').toString());
+t('childProcess', () => cp.execSync(${JSON.stringify(process.platform === 'win32' ? 'whoami' : 'id')}).toString());
 t('worker', () => new Worker('1', { eval: true }));
 t('evalString', () => eval('1+1'));
 t('newFunction', () => new Function('return 2')());
-r.env = Object.keys(process.env).filter((k) => !/^(PWD|SHLVL|_|OLDPWD)$/.test(k));
+r.env = Object.keys(process.env).filter((k) => !/^(PWD|SHLVL|_|OLDPWD|SystemRoot)$/i.test(k));
 const conn = (host, port) => new Promise((res) => { const s = net.connect(port, host); s.setTimeout(3000); s.on('connect', () => { s.destroy(); res('OPEN'); }); s.on('error', (e) => res(e.code)); s.on('timeout', () => { s.destroy(); res('TIMEOUT'); }); });
 r.netInternet = await conn('1.1.1.1', 443);
 r.netLoopback = await conn('127.0.0.1', 22);
@@ -61,7 +101,7 @@ assert.notEqual(r.netInternet, 'OPEN'); assert.notEqual(r.netLoopback, 'OPEN');
 assert(!fs.existsSync(path.join(scratch, 'pwned.txt')));
 ok(`files: outside its folder unreadable, outside data/ unwritable (${r.readOutside}); data/ writable`);
 ok(`no child processes, no worker threads (${r.worker.split(':')[0]}), no code from strings, an empty environment (CLU's secrets not passed)`);
-ok(`network: the internet ${r.netInternet}, this computer's loopback ${r.netLoopback} (a separate, empty network namespace)`);
+ok(`network: the internet ${r.netInternet}, this computer's loopback ${r.netLoopback} (${WIN ? 'an AppContainer with no network capability' : 'a separate, empty network namespace'})`);
 
 // Wall-clock limit: an endless wait is killed.
 const t0 = Date.now();
@@ -72,7 +112,7 @@ ok(`an endless run is stopped at its time limit (${hang.ms} ms)`);
 // CPU limit: a busy loop is killed by the kernel after its CPU seconds, well before the wall-clock limit.
 const busy = await runSandboxed({ dir: cand('busy', 'let x = 0; for (;;) x++;'), entry: 'probe.mjs', limits: { ms: 30_000, cpuS: 1 } });
 assert.equal(busy.ok, false); assert.equal(busy.timedOut, false, 'stopped by the CPU limit, not the clock'); assert(busy.ms < 15_000, `${busy.ms} ms`);
-ok(`a CPU-bound run is stopped by its CPU limit (${busy.ms} ms, ${busy.signal ?? `exit ${busy.exit}`})`);
+ok(`a CPU-bound run is stopped by its CPU limit (${busy.ms} ms, ${busy.signal ?? `exit ${busy.exit}`}${WIN ? ', the job\'s CPU-time limit' : ''})`);
 
 // Memory limit: a run that keeps allocating dies at its heap cap.
 const mem = await runSandboxed({ dir: cand('mem', 'const a = []; for (;;) a.push(new Array(1e5).fill(1));'), entry: 'probe.mjs', limits: { ms: 30_000, heapMB: 48 } });

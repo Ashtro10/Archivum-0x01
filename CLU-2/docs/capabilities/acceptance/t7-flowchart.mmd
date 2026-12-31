@@ -1,0 +1,17 @@
+---
+title: CLU Request Flow
+---
+flowchart TD
+  a["Receive Request"]
+  b["Analyze Request"]
+  c["Identify Agent"]
+  d["Delegate Task"]
+  e["Monitor Progress"]
+  f["Resolve Issue"]
+  g["Close Request"]
+  a -->|"analyze"| b
+  b -->|"identify"| c
+  c -->|"delegate"| d
+  d -->|"monitor"| e
+  e -->|"resolve"| f
+  f -->|"close"| g

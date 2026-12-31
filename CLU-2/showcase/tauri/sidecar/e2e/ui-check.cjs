@@ -184,6 +184,26 @@ const ok = (m) => console.log(`  ok ${m}`);
     await m.click('[data-k="tools:verify"]'); await m.waitForTimeout(400);
     assert.match(await m.innerText('#ab-panel'), /All 6 records are intact\./);
     ok('tools: usage, last result, always-on, switch, Off filter; activity: switch recorded, who/kind filters, search, check');
+    // Abilities → Evolution (Project Evolve): the owner's controls, what waits for an OK, the abilities CLU made.
+    await m.click('#tab-evolution'); await m.waitForTimeout(300);
+    let evText = await m.innerText('#ab-panel');
+    assert.match(evText, /can plan and learn, but not build or run new abilities: the Windows sandbox/, 'says honestly that nothing runs on Windows yet');
+    assert.match(evText, /New ability “iss_position”[^]*Network: only api\.wheretheiss\.at[^]*✗ v1 sandboxed tests[^]*✓ v2 sandboxed tests/);
+    assert.match(evText, /dice_roll v2[^]*degraded · worse than v1/);
+    assert.equal(await m.getAttribute('[data-k="evlevel:3"]', 'aria-checked'), 'true');
+    await m.click('[data-k="evlevel:4"]'); await m.waitForTimeout(250);
+    assert.equal(await m.getAttribute('[data-k="evlevel:4"]', 'aria-checked'), 'true', 'the level is the owner\'s choice');
+    await m.click('[data-k="evolve:approve:ev1"]'); await m.waitForTimeout(300);
+    assert.match(await m.innerText('#ab-panel'), /iss_position v1/, 'switched on: listed as an ability');
+    await m.click('summary'); await m.waitForTimeout(150);
+    assert.match(await m.innerText('#ab-panel'), /\+const KEEP = 8;/, 'the change can be read before applying it');
+    await m.click('[data-k="evolve:apply:ev2"]'); await m.waitForTimeout(150);
+    assert.match(await m.innerText('[data-k="evolve:apply:ev2"]'), /Apply on a new branch/, 'applying asks to confirm');
+    await m.click('[data-k="evolve:apply:ev2"]'); await m.waitForTimeout(300);
+    assert.match(await m.innerText('#ab-panel'), /Applied: Ordinary replies are slow to start[^]*clu-evolve\/ev2/);
+    await m.click('[data-k="evolve:rollback:dice_roll"]'); await m.waitForTimeout(150); await m.click('[data-k="evolve:rollback:dice_roll"]'); await m.waitForTimeout(300);
+    assert.match(await m.innerText('#ab-panel'), /dice_roll v1/, 'rolled back to v1');
+    ok('evolution: the sandbox state said plainly; an ability waiting with its network and tests; switch on; the change readable, applied only after confirming, on a branch; a worse version rolled back; the level set');
     // Personality (the original CLU's General & personality settings) and the voice extras on Speaking.
     await m.click('#nav-personality'); await m.waitForTimeout(400);
     

@@ -240,6 +240,14 @@ jobs:
           $run = Launch
           $sidecar = WaitFor { LogHas ' start ' } 90
           Result 'first-launch-sidecar-starts' ($sidecar -and -not $run.HasExited)
+          # Project Evolve in the installed app: its folder is created at start (the journal file appears with its first
+          # event; if there is one, every line must be valid JSON). That generated code is refused on Windows is checked
+          # by test/evolve-sandbox.test.mjs in the unit tests above.
+          $evo = Join-Path $data 'CLU 2/Data/evolution'
+          $evoOk = WaitFor { Test-Path (Join-Path $evo 'skills') } 30
+          $jf = Join-Path $evo 'journal.jsonl'
+          $bad = if (Test-Path $jf) { @(Get-Content $jf | Where-Object { $_ } | Where-Object { try { $_ | ConvertFrom-Json | Out-Null; $false } catch { $true } }).Count } else { 0 }
+          Result 'evolution-store-created' ($evoOk -and $bad -eq 0) "folder at $evo; bad journal lines: $bad"
           $fccUp = WaitFor { Health } 90
           Result 'fcc-proxy-starts-with-app' $fccUp "127.0.0.1:8082/health"
           $listen = @(Get-NetTCPConnection -LocalPort 8082 -State Listen -ErrorAction SilentlyContinue)

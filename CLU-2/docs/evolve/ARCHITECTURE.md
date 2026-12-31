@@ -93,7 +93,7 @@ A proposal that touches these files is refused before it's written.
 | 4 | Registry, versions, rollback | Done (this round, below) |
 | 5 | Self-improvement analysis, core patch proposals | Done (this round, below) |
 | 6 | Learning, performance evaluation | Done (this round, below) |
-| 7 | Interface, Windows packaging | Not started |
+| 7 | Interface, Windows packaging | Done (this round, below) |
 
 ## Round 2: gap detection and planning (`evolve-gap.mjs`)
 
@@ -339,3 +339,49 @@ Everything here is worked out from Project Evolve's own records: the attempts wi
 - Whether the lessons make a real model write better code is not measured: that needs a real model and repeated builds.
 - No automatic rollback: a regression is a recommendation.
 - No panel view yet (round 7).
+
+## Round 7: the interface and Windows packaging
+
+**The panel: Abilities > Evolution.** This is a new tab beside Skills, Connections, Routines, Tools and Activity; nothing else in the panel changed.
+
+| Part | What it shows or does |
+| ---- | --------------------- |
+| How far CLU may go | The autonomy level: 1 Observe, 2 Experiment, 3 Activate, 4 Change CLU |
+| Paused | Stops anything under way and starts nothing new |
+| Sandbox status | On Windows: "I can plan and learn, but not build or run new abilities", with the reason |
+| Waiting for you | New abilities that passed their tests, with their network hosts and test results (Switch on / Discard). Proposed changes to CLU, with the diff readable in place and Apply asking for confirmation ("Apply on a new branch") / Discard. Applied changes, with Roll back (delete the branch) |
+| Abilities I made | Each with its version, runs, health, a regression note, why it was switched off, and its network. Turn on or off, Roll back (with confirmation), Remove (with confirmation) |
+| Recent work | Each attempt's state, kind, repairs and last test results |
+| Footer | The engine summary (round 6) and whether the evolution journal checks out |
+
+Every button sends one of the owner's `evolve:*` actions to the sidecar, the same handlers as the tray menu. The model can't send them.
+
+**The tray menu (rounds 4 to 6):** offers Switch On, Discard, Apply, Roll Back and Pause while one of them applies.
+
+**Chat (exact wording, no model call):** "What are your weaknesses?" and "What have you learned?". "Develop the capability to…" starts the background work.
+
+**Packaging:**
+- The Evolve modules are bundled into the shipped sidecar (`bundle.sh`, esbuild), with no new dependencies or files.
+- Checked here: the bundled sidecar starts and sends the Evolution panel state, the same as the source.
+- Windows CI runs the unit tests, including `evolve-sandbox.test.mjs`, which asserts that generated code is refused on Windows.
+- The installed-app check now also confirms the Evolve store is created by the installed app (`evolution-store-created`).
+- The installer is published as `clu-dev` only after every check passes.
+
+**What works where:**
+
+| | Linux | Windows (the installer) | macOS |
+| --- | --- | --- | --- |
+| Gap detection, planning, research, history, pause, levels | Yes | Yes | Yes |
+| Weakness analysis, lessons, engine metrics, skill review | Yes | Yes | Yes |
+| Building and testing new abilities (sandbox) | Yes | **No:** refused until the AppContainer and Job Object launcher exists (round 3b) | No |
+| Running evolved abilities | Yes | **No** (same reason) | No |
+| Proposing changes to CLU | Yes, with a source checkout | **No:** no mount namespace | No |
+
+**Tested:**
+- The UI check opens the Evolution tab with sample data: the Windows sandbox message, an ability waiting with its network and tests, Switch on, the diff readable, Apply only after confirming, on a branch, a regressed version rolled back, the level set.
+- Full `npm test` and the UI check pass.
+
+**Not done:**
+- The Windows sandbox (round 3b): on Windows, Project Evolve plans, analyses and learns but builds and runs nothing.
+- A real model writing skills or patches: untested.
+- A live run of the ISS skill: this container's network refuses that host.

@@ -464,11 +464,11 @@
   }
   // ---------------------------------------------------------------- Abilities
   // What I can do beyond talking, a tab each: skills I know, apps I'm connected to, and what I do on my own.
-  const ABILITY_TABS = [['skills', 'Skills'], ['connections', 'Connections'], ['routines', 'Routines'], ['tools', 'Tools'], ['activity', 'Activity']];
+  const ABILITY_TABS = [['skills', 'Skills'], ['connections', 'Connections'], ['routines', 'Routines'], ['tools', 'Tools'], ['activity', 'Activity'], ['evolution', 'Evolution']];
   function abilitiesPage() {
     const t = pageTab('abilities', ABILITY_TABS);
     const head = el('div', { className: 'mhead' }, tabRow('Abilities', 'ab-panel', ABILITY_TABS, t, (id) => { ui.tabs.abilities = id; }));
-    const { body, foot: end } = t === 'connections' ? connectionsTab() : t === 'routines' ? routinesTab() : t === 'tools' ? toolsTab() : t === 'activity' ? activityTab() : skillList();
+    const { body, foot: end } = t === 'connections' ? connectionsTab() : t === 'routines' ? routinesTab() : t === 'tools' ? toolsTab() : t === 'activity' ? activityTab() : t === 'evolution' ? evolutionTab() : skillList();
     return [head, tabPanel('ab-panel', t, ...body), end];
   }
   // CLU: every tool I have (the original's Agents > Tools): what it does, who uses it, how it has gone, and a switch.
@@ -518,6 +518,55 @@
       el('div', { className: 'group paged' }, box),
       v ? el('p', { className: v.ok ? 'usage wrap' : 'late wrap', role: 'status', textContent: `${v.message} (checked ${stamp(v.at)})` }) : null],
     foot: foot(link('Check the record', () => act('tools:verify'), { k: 'tools:verify', aria: 'Check the activity record has not been changed' }), nav) };
+  }
+  // CLU Project Evolve: what I'm developing for myself, what waits for your OK, the abilities I made and how they do.
+  // Every button is one of the owner's evolve:* actions; the sidecar refuses anything else from the model.
+  const EV_LEVELS = [['1', 'Observe'], ['2', 'Experiment'], ['3', 'Activate'], ['4', 'Change CLU']];
+  const EV_STATUS = { observed: 'Noticed', planned: 'Planned', generating: 'Writing', testing: 'Testing', repairing: 'Repairing', verified: 'Passed its tests', proposed: 'Waiting for review', activated: 'Switched on', disabled: 'Off', applied: 'Applied', 'rolled-back': 'Rolled back', rejected: 'Discarded', failed: 'Failed', cancelled: 'Cancelled', interrupted: 'Interrupted' };
+  function evolutionTab() {
+    const e = state.evolution;
+    if (!e) return { body: [el('p', { className: 'empty', textContent: 'Evolution isn\'t available.' })], foot: null };
+    const testLine = (a) => a.tests.map((x) => `${x.ok ? '✓' : '✗'} ${x.name}${x.detail ? `: ${x.detail}` : ''}`).join(' · ');
+    const waiting = [
+      ...e.waiting.map((a) => el('li', { className: 'item mem' },
+        el('span', { className: 'text', dir: 'auto' }, `New ability “${a.plan?.name ?? a.goal}”`, el('small', { textContent: a.plan?.solution || a.goal }),
+          el('small', { textContent: a.plan?.network?.length ? `Network: only ${a.plan.network.join(', ')}` : 'No network' }), el('small', { textContent: testLine(a) })),
+        el('span', { className: 'row-btns' }, link('Switch on', () => act(`evolve:approve:${a.id}`), { k: `evolve:approve:${a.id}`, aria: `Switch on ${a.plan?.name ?? a.goal}` }),
+          armed('Discard', 'Confirm', `evolve:reject:${a.id}`, `evolve:reject:${a.id}`, `Discard ${a.plan?.name ?? a.goal}`)))),
+      ...e.proposals.map((a) => el('li', { className: 'item mem' },
+        el('span', { className: 'text', dir: 'auto' }, `Change to CLU: ${a.goal}`, el('small', { textContent: `Files: ${a.plan?.files?.join(', ') || '—'}` }), el('small', { textContent: testLine(a) }),
+          el('details', {}, el('summary', { textContent: 'Show the change' }), el('pre', { className: 'wrap', textContent: a.diff || '(the diff file is missing)' }))),
+        el('span', { className: 'row-btns' }, armed('Apply', 'Apply on a new branch', `evolve:apply:${a.id}`, `evolve:apply:${a.id}`, `Apply the change: ${a.goal}`),
+          armed('Discard', 'Confirm', `evolve:reject:${a.id}`, `evolve:reject:${a.id}`, `Discard the change: ${a.goal}`)))),
+      ...e.applied.map((a) => el('li', { className: 'item mem' },
+        el('span', { className: 'text', dir: 'auto' }, `Applied: ${a.goal}`, el('small', { textContent: `On the branch ${a.branch}` })),
+        el('span', { className: 'row-btns' }, armed('Roll back', 'Delete the branch', `evolve:revert:${a.id}`, `evolve:revert:${a.id}`, `Roll back: ${a.goal}`)))),
+    ];
+    const skills = e.skills.map((x) => el('li', { className: `item mem${x.enabled ? '' : ' off'}` },
+      el('span', { className: 'text', dir: 'auto', title: x.description }, `${x.name} ${x.version}`, el('small', { textContent: x.description }),
+        el('small', { className: x.verdict === 'failing' || x.regression || x.stoppedBy ? 'late' : '', textContent: [
+          x.runs ? `${x.runs} run${x.runs === 1 ? '' : 's'}${x.failed ? `, ${x.failed} failed` : ''}` : 'Not used yet', x.verdict && x.verdict !== 'not enough runs' ? x.verdict : '',
+          x.regression ? `worse than ${x.regression.from}` : '', x.stoppedBy === 'failures' ? 'switched off after repeated failures' : x.stoppedBy === 'integrity' ? 'switched off: its files changed' : '',
+          x.network?.length ? `network: ${x.network.join(', ')}` : 'no network'].filter(Boolean).join(' · ') })),
+      el('span', { className: 'row-btns' },
+        link(x.enabled ? 'Turn off' : 'Turn on', () => act(`evolve:${x.enabled ? 'disable' : 'enable'}:${x.name}`), { k: `evolve:sw:${x.name}`, aria: `${x.enabled ? 'Turn off' : 'Turn on'} ${x.name}` }),
+        x.versions.indexOf(x.version) > 0 ? armed('Roll back', 'Confirm', `evolve:rollback:${x.name}`, `evolve:rollback:${x.name}`, `Roll back ${x.name}`) : null,
+        armed('Remove', 'Confirm', `evolve:remove:${x.name}`, `evolve:remove:${x.name}`, `Remove ${x.name}`))));
+    const recent = e.recent.map((a) => el('li', { className: 'item mem' },
+      el('span', { className: 'text', dir: 'auto' }, a.goal, el('small', { className: a.status === 'failed' ? 'late' : '', textContent: `${EV_STATUS[a.status] ?? a.status} · ${a.kind}${a.repairs ? ` · ${a.repairs} repair${a.repairs === 1 ? '' : 's'}` : ''} · ${stamp(a.at)}` }),
+        a.tests.length ? el('small', { textContent: testLine(a) }) : null)));
+    const list = (items, empty) => (items.length ? el('ul', { className: 'list' }, ...items) : el('p', { className: 'empty', textContent: empty }));
+    return { body: [
+      el('p', { className: 'why wrap', textContent: 'When I meet something I can\'t do, I can plan, build and test a new ability for myself. Nothing is switched on, and nothing about me changes, without your OK.' }),
+      picks('How far I may go', EV_LEVELS, String(e.level), (v) => act(`evolve:level:${v}`), 'evlevel'),
+      toggle('Paused', e.working ? `Working on: ${e.working}` : 'Pausing stops anything under way and starts nothing new.', !!e.paused, () => act(e.paused ? 'evolve:resume' : 'evolve:pause'), 'evpause'),
+      el('p', { className: e.sandbox.ok ? 'usage wrap' : 'late wrap', role: 'status', textContent: e.sandbox.ok ? 'New abilities are tested and run in a sandbox on this computer.' : `On this computer I can plan and learn, but not build or run new abilities: ${e.sandbox.reason}.` }),
+      group('Waiting for you', null, null, list(waiting, 'Nothing is waiting for your OK.')),
+      group('Abilities I made', null, null, list(skills, 'None yet. Ask me to develop one: “Develop the capability to…”.')),
+      group('Recent work', null, null, list(recent, 'Nothing yet.')),
+      el('p', { className: 'usage wrap', textContent: e.summary }),
+      el('p', { className: e.journal?.ok ? 'usage wrap' : 'late wrap', textContent: e.journal?.ok ? 'The evolution journal is intact.' : `The evolution journal doesn't check out: ${e.journal?.message ?? ''}` })],
+    foot: foot(el('p', { className: 'usage', textContent: `${e.skills.length} abilit${e.skills.length === 1 ? 'y' : 'ies'} I made · level ${e.level}` })) };
   }
   // How-tos I learned (by asking me to remember how, or on my own after a long task that worked). View opens the file;
   // Remove, like the other Abilities tabs (Forget is for what I remember about them).
@@ -1873,6 +1922,14 @@
       commitments: [{ id: 'c1', text: 'Send the launch email', when: 'Fri 7 Nov, 10:00', overdue: false }, { id: 'c2', text: 'Book the dentist', when: 'Mon 3 Nov, 09:00', overdue: true }],
       jobs: [{ id: 'j1a2b3c', title: 'Tech news', paused: false, next: 'Thu 6 Nov, 08:00', repeat: 'weekdays', last: 'Last: Summed up 6 stories on AI chips and a Mac update', bad: false },
         { id: 'j4d5e6f', title: 'Tidy Downloads', paused: true, next: 'Paused', repeat: 'Fri', last: "Didn't run: Allow File Edits & Commands is off", bad: true }],
+      evolution: { level: 3, paused: false, working: null, sandbox: { ok: false, reason: "the Windows sandbox (AppContainer and Job Object) isn't built and verified yet, so generated code doesn't run on Windows" },
+        waiting: [{ id: 'ev1', kind: 'tool', goal: 'Monitor the International Space Station', status: 'verified', at: at - 6e5, repairs: 1, tests: [{ name: 'v1 sandboxed tests', ok: false, detail: 'Test "service down" failed' }, { name: 'v2 sandboxed tests', ok: true, detail: '3/3 passed' }], plan: { name: 'iss_position', network: ['api.wheretheiss.at'], files: [], solution: 'Fetch the current position from a JSON API and return latitude, longitude and altitude.' } }],
+        proposals: [{ id: 'ev2', kind: 'core', goal: 'Ordinary replies are slow to start', status: 'proposed', at: at - 3e6, repairs: 0, tests: [{ name: 'patch 1', ok: true, detail: '4/4 tests pass' }], plan: { name: null, network: [], files: ['convo.mjs'], solution: '' }, diff: 'diff --git a/CLU-2/showcase/tauri/sidecar/convo.mjs b/CLU-2/showcase/tauri/sidecar/convo.mjs\n@@ -10,3 +10,3 @@\n-const KEEP = 12;\n+const KEEP = 8;' }],
+        applied: [],
+        skills: [{ name: 'dice_roll', version: 'v2', versions: ['v1', 'v2'], enabled: true, network: [], stoppedBy: null, description: 'Roll dice for games.', runs: 9, failed: 4, lastError: null, verdict: 'degraded', regression: { from: 'v1', to: 'v2', before: 1, after: 0.55 } }],
+        recent: [{ id: 'ev3', kind: 'tool', goal: 'Tell me tide times', status: 'failed', at: at - 9e6, repairs: 3, tests: [{ name: 'v4 static checks', ok: false, detail: 'skill.mjs imports a module' }], plan: null }],
+        summary: "I've worked on 3 improvements: 3 planned, 2 built, 1 passed their tests (50%; first try 0%), 1 switched on, 0 rolled back.",
+        journal: { ok: true, message: 'intact' } },
       tools: { recording: true, verify: null, list: [
         { name: 'read_file', desc: 'Read a text file.', on: true, always: false, by: ['Builder, Writer', 'Scout, Reviewer', 'Tidier'], runs: 14, failed: 1, refused: 0, lastAt: at - 9e5, lastOk: true, lastText: 'Read notes.md', lastMs: 40 },
         { name: 'web_search', desc: 'Search the web.', on: true, always: false, by: ['Builder, Writer', 'Scout, Reviewer', 'Tidier'], runs: 6, failed: 0, refused: 0, lastAt: at - 36e5, lastOk: true, lastText: 'Searched the web', lastMs: 2100 },
@@ -2032,6 +2089,19 @@
       }
       if (id.startsWith('fact:pin:')) { const [, , fid, on] = id.split(':'); const x = s.facts.find((y) => y.id === fid); if (x) x.pinned = on === '1'; setTimeout(() => window.__panel({ kind: 'state', state: s }), 60); }
       if (id.startsWith('fact:open:')) { const fid = id.slice(10); s.memoryOpen = { id: fid, revisions: (s.memoryRevisions?.[fid] ?? (fid === 'f1' ? [{ at: at - 8e6, reason: 'memory pass', text: 'Likes short answers', title: '', categoryLabel: 'Core fact', pinned: false }] : [])) }; setTimeout(() => window.__panel({ kind: 'state', state: s }), 60); }
+      if (id.startsWith('evolve:')) {
+        const ev = s.evolution, [, what, arg] = id.split(':');
+        if (what === 'level') ev.level = Number(arg);
+        if (what === 'pause' || what === 'resume') ev.paused = what === 'pause';
+        if (what === 'approve') { const a = ev.waiting.find((x) => x.id === arg); ev.waiting = ev.waiting.filter((x) => x.id !== arg); if (a) ev.skills.push({ name: a.plan.name, version: 'v1', versions: ['v1'], enabled: true, network: a.plan.network, stoppedBy: null, description: a.goal, runs: 0, failed: 0, verdict: null, regression: null }); }
+        if (what === 'reject') { ev.waiting = ev.waiting.filter((x) => x.id !== arg); ev.proposals = ev.proposals.filter((x) => x.id !== arg); }
+        if (what === 'apply') { const a = ev.proposals.find((x) => x.id === arg); ev.proposals = ev.proposals.filter((x) => x.id !== arg); if (a) ev.applied.push({ ...a, status: 'applied', branch: `clu-evolve/${a.id}` }); }
+        if (what === 'revert') ev.applied = ev.applied.filter((x) => x.id !== arg);
+        if (what === 'enable' || what === 'disable') { const x = ev.skills.find((y) => y.name === arg); if (x) x.enabled = what === 'enable'; }
+        if (what === 'rollback') { const x = ev.skills.find((y) => y.name === arg); if (x) { x.version = x.versions[x.versions.indexOf(x.version) - 1]; x.regression = null; x.verdict = null; } }
+        if (what === 'remove') ev.skills = ev.skills.filter((y) => y.name !== arg);
+        setTimeout(() => window.__panel({ kind: 'state', state: s }), 60);
+      }
       if (id.startsWith('tool:on:') || id.startsWith('tool:off:')) { const on = id.startsWith('tool:on:'), n = id.slice(on ? 8 : 9), x = s.tools.list.find((y) => y.name === n); if (x && !x.always) { x.on = on; s.tools.activity.unshift({ seq: s.tools.activity.length + 1, ts: Date.now(), actor: 'owner', kind: 'permission.tool-switch', subject: n, text: on ? 'switched on' : 'switched off' }); } setTimeout(() => window.__panel({ kind: 'state', state: s }), 60); }
       if (id.startsWith('suggest:')) { const [, k, sid] = id.split(':'); s.suggest.items = k === 'clear' ? [] : s.suggest.items.filter((x) => x.id !== sid); s.suggest.count = s.suggest.items.length; if (k === 'yes') s.facts = [{ id: `f${Date.now()}`, text: 'Is training for a half marathon in March', when: '', whenLabel: '', categoryLabel: 'Core fact' }, ...s.facts]; setTimeout(() => window.__panel({ kind: 'state', state: s }), 60); }
       if (id.startsWith('formation:')) { s.suggest.formation = id.slice(10); setTimeout(() => window.__panel({ kind: 'state', state: s }), 60); }

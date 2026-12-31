@@ -2432,6 +2432,27 @@ function evolutionReview() {
   if (opened.length || evals.some((e) => e.regression)) menu();
   return evals;
 }
+// Round 7: the panel's Abilities > Evolution tab (read-only state; every change goes through the owner's evolve:* actions).
+function evolutionState() {
+  if (!evolution) return null;
+  const atts = evolution.list(), b = evolveBoundary();
+  const diffOf = (a) => { try { return readFileSync(path.join(a.generated.dir, 'patch.diff'), 'utf8').slice(0, 8000); } catch { return ''; } };
+  const brief = (a) => ({ id: a.id, kind: a.kind, goal: a.goal, status: a.status, at: a.updatedAt, source: a.source, repairs: a.repairs ?? 0,
+    tests: (a.tests ?? []).slice(-3).map((t) => ({ name: t.name, ok: t.ok, detail: String(t.detail ?? '').slice(0, 160) })),
+    plan: a.plan ? { name: a.plan.name ?? null, network: a.plan.permissions?.network ?? [], files: a.plan.files ?? [], solution: String(a.plan.solution ?? '').slice(0, 300) } : null });
+  const evals = new Map(skillEvals().map((e) => [e.name, e]));
+  return {
+    level: evolution.level(), paused: evolution.paused(), working: evolveJob ? String(evolveJob.task).slice(0, 120) : null,
+    sandbox: b.kind === 'none' ? { ok: false, reason: b.reason } : { ok: true, kind: b.kind },
+    waiting: atts.filter((a) => a.status === 'verified').slice(0, 5).map(brief),
+    proposals: atts.filter((a) => a.status === 'proposed').slice(0, 3).map((a) => ({ ...brief(a), diff: diffOf(a) })),
+    applied: atts.filter((a) => a.status === 'applied').slice(0, 3).map((a) => ({ ...brief(a), branch: a.deployment?.branch ?? '' })),
+    skills: (registry?.list() ?? []).map((x) => ({ name: x.name, version: x.active, versions: x.versions, enabled: x.enabled, network: x.network, stoppedBy: x.stoppedBy, description: x.description, runs: x.stats?.runs ?? 0, failed: x.stats?.failed ?? 0, lastError: x.stats?.lastError ?? null, verdict: evals.get(x.name)?.verdict ?? null, regression: evals.get(x.name)?.regression ?? null })),
+    recent: atts.slice(-12).reverse().map(brief),
+    summary: evolveReport({ metrics: engineMetrics(atts), evals: [...evals.values()], ls: evolveLessons(atts) }),
+    journal: evolution.verify(),
+  };
+}
 function learnTurn(text) {
   if (!intro && !String(text).startsWith('(')) activity.asked(text);
   const t0 = Date.now(), atts = evolution.list();
@@ -3635,6 +3656,7 @@ function panelState() {
     loggingIn,
     recent: activity.recent, recentActivity: config.recentActivity !== false,
     tools: toolsState(),
+    evolution: evolutionState(),
     usage: today.requests ? today : null,
     usageHistory: usage.history(14),
     usageTotals: { week: usage.total(7), month: usage.total(30) },

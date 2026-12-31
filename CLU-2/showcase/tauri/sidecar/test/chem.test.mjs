@@ -29,7 +29,7 @@ ok('the standard 2D depiction is saved as an SVG');
 // As installed: chem.mjs bundled, RDKit's two files beside it, no node_modules on the way up.
 const here = path.dirname(fileURLToPath(import.meta.url)), side = path.join(here, '..');
 const inst = fs.mkdtempSync(path.join(os.tmpdir(), 'clu-chem-inst-'));
-execFileSync(path.join(side, 'node_modules/.bin/esbuild'), [path.join(side, 'chem.mjs'), '--bundle', '--platform=node', '--format=esm', `--outfile=${path.join(inst, 'chem.mjs')}`, '--log-level=error']);
+(await import('esbuild')).buildSync({ entryPoints: [path.join(side, 'chem.mjs')], bundle: true, platform: 'node', format: 'esm', outfile: path.join(inst, 'chem.mjs'), logLevel: 'error' }); // the same bundler as bundle.sh, through its API (works on Windows too)
 for (const x of ['RDKit_minimal.js', 'RDKit_minimal.wasm']) fs.copyFileSync(path.join(side, 'node_modules/@rdkit/rdkit/dist', x), path.join(inst, x));
 const out = execFileSync(process.execPath, ['--input-type=module', '-e', `const c = await import(${JSON.stringify(path.join(inst, 'chem.mjs'))}); const r = await c.checkSmiles('CN1C=NC2=C1C(=O)N(C)C(=O)N2C'); console.log(r && r.formula);`], { cwd: inst, encoding: 'utf8' }).trim();
 assert.equal(out, 'C8H10N4O2');

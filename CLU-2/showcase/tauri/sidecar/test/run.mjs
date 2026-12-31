@@ -23,6 +23,7 @@ const FIRST = [
   'phase9.test.mjs',
   'capabilities.test.mjs',
   'recovery.test.mjs',
+  'tasklists.test.mjs',
   'agentstream.test.mjs',
   'claudecode.test.mjs',
   'providers.test.mjs',

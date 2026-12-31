@@ -463,7 +463,11 @@ export function createLists() {
   const live = (part) => { const l = all.get(part); return l && !l.closed ? l : null; };
   const drop = (part) => { const l = all.get(part); if (!l) return; if (pending(l)) l.closed = true; else all.delete(part); };
   return {
-    set(part, m) { const items = (m.items ?? []).map(String); all.set(part, { title: String(m.title || 'list'), items, done: items.map(() => false), base: [], log: [] }); },
+    set(part, m) { const items = (m.items ?? []).map(String), done = items.map((_, k) => m.done?.[k] === true); all.set(part, { title: String(m.title || 'list'), items, done, base: [...done], log: [] }); },
+    /** CLU Stage 6: the part showing the list with this title (a saved task list), or null. */
+    byTitle(title) { const t = String(title).trim().toLowerCase(); for (const [part, l] of all) if (!l.closed && l.title.trim().toLowerCase() === t) return part; return null; },
+    /** CLU Stage 6: the list changed by CLU (its saved task list): the card follows, with nothing told as the user's change. */
+    replace(part, items, done) { const l = live(part); if (!l) return false; l.items = items.map(String); l.done = items.map((_, k) => !!done?.[k]); l.base = [...l.done]; l.log = []; return true; },
     get: (part) => { const l = live(part); return l ? { title: l.title, items: [...l.items], done: [...l.done] } : null; },
     /** Closed or cleared: what they changed before that is still told once. */
     drop,

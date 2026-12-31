@@ -815,6 +815,9 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, foc
     },
     // What they changed on lists since the last message, once (null if nothing).
     listNote: () => lists.note(),
+    // CLU Stage 6: a saved task list shown on a card, found by its title, and changed by CLU (not the user).
+    listByTitle: (title) => lists.byTitle(title),
+    listReplace: (part, items, done) => { const ok = lists.replace(String(part), items, done), p = parts.get(String(part)); if (ok && p) p.desc = lists.desc(String(part)); return ok; },
     // A request ended: if it drew nothing, the marks from before it are done with.
     endRequest: () => { if (ink.turn !== turn && parts.screenCount) clearScreenInk(); },
     // Stop. Cancelling a request that drew: all of its drawing goes, diagrams and cards too, and the overlay stops

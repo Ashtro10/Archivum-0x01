@@ -841,7 +841,7 @@
     // A checklist: a click on a ring ticks an item off (or back), on its words edits it, and "+ Add" adds one. The
     // sidecar asks for the words and hears every change (list_card), and sends the new items back (listItems).
     async list(m) {
-      const TITLE = `800 20px ${DISPLAY}`, S = { items: m.items.map(String), done: m.items.map(() => false), born: [], ver: m.items.map(() => 0), down: 0 };
+      const TITLE = `800 20px ${DISPLAY}`, S = { items: m.items.map(String), done: m.items.map((_, k) => m.done?.[k] === true), born: [], ver: m.items.map(() => 0), down: 0 };
       const ticked = new Map(), ink = new Map();
       // The whole title and every point in full: 280 wide, wider while a point runs past three lines or it's too tall.
       const lay = (w) => {
@@ -896,12 +896,15 @@
         touch(1.5);
       };
       // The sidecar's items after an add or an edit: new ones are written in, changed ones get fresh ink.
-      lists.set(m.part, (items) => {
+      lists.set(m.part, (items, done) => {
         if (!c.alive) { lists.delete(m.part); return; }
+        // CLU Stage 6: a saved task list changed by CLU sends its ticks too.
+        if (Array.isArray(done)) items.forEach((_, i) => { const d = done[i] === true; if (i < S.items.length && d !== !!S.done[i]) { if (d) ticked.set(i, now()); else ticked.delete(i); } });
         items.forEach((it, i) => {
           if (i >= S.items.length) { S.born[i] = now(); S.done[i] = false; S.ver[i] = 0; sfx('pip'); } else if (it !== S.items[i]) S.ver[i]++;
         });
         S.items = items.slice(); S.done.length = items.length;
+        if (Array.isArray(done)) for (let i = 0; i < items.length; i++) S.done[i] = done[i] === true;
         L = lay(L.w);
         c.__ol = {}; c.__at = {};
         c.grow(L.h);
@@ -2412,6 +2415,6 @@
     toLocal: (r) => locRect(r),
     sidebarChanged: () => touch(0.5),
     // A drawn list's items after the user added or edited one (the sidecar sends them back).
-    listItems(part, items) { if (Array.isArray(items)) lists.get(part)?.(items.map(String)); },
+    listItems(part, items, done) { if (Array.isArray(items)) lists.get(part)?.(items.map(String), Array.isArray(done) ? done : undefined); },
   };
 })();

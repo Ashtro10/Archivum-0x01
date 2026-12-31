@@ -58,6 +58,7 @@ import { handoffNote } from './quote.mjs';
 import { DELEGATE_MODES, SUBAGENTS, activeCrew, crewText, delegateNote, findSubagent } from './subagents.mjs';
 import { createTeams } from './team.mjs';
 import { capabilityTool, createCapabilities } from './capabilities.mjs';
+import { cardOf, createTaskLists, defaultFile as taskListFile, taskListTool } from './tasklists.mjs';
 import { JOB_KINDS, findModelByName, findModelMention, hybridOn, isChitchat, jobKinds, kindOfTool, parseSpec, pickHeavy, userDefault } from './route.mjs';
 import { becauseOf, createLimits, firstFree, isQuota, limitFrom, platformOf, untilWords } from './limits.mjs';
 import { SLOTS, isSetting, resolveEffort } from './effort.mjs';
@@ -1112,6 +1113,20 @@ const capabilities = createCapabilities({
   },
 });
 tools.push(capabilityTool(capabilities));
+// CLU Stage 6: task lists that are saved (Data/tasklists.json) and come back after a restart; shown as a card, which
+// follows CLU's changes, and whose ticks, adds and edits are saved to the list of the same title (onListCard).
+const taskLists = createTaskLists({ file: taskListFile(STORE_DIR) });
+tools.push(taskListTool({
+  store: taskLists,
+  show: async (l, ctx) => {
+    const card = cardOf(l), part = ink.listByTitle(card.title);
+    if (part) { ink.listReplace(part, card.items, card.done); ui({ kind: 'agent', e: { type: 'list_items', part, items: card.items, done: card.done } }); return true; }
+    const draw = tools.find((t) => t.name === 'draw');
+    if (!draw || ctx?.signal?.aborted) return false;
+    await draw.execute({ beats: [{ say: `Here's ${card.title}.`, marks: [card] }] }, ctx);
+    return true;
+  },
+}));
 // Connections (mcp.mjs): apps and services through their MCP servers, added only by asking the Roamie. Connected the
 // first time one is needed (or a moment after launch, when some are saved).
 const mcp = createMcp({ secrets, log: (kind, data) => logLine(kind, data) });
@@ -1641,8 +1656,8 @@ const takeQuizNote = () => { const q = quizDone; quizDone = null; return q && Da
 let listAsking = false;
 async function onListCard(part, m) {
   const op = String(m.op ?? '');
-  if (op === 'tick') { if (ink.listCard(part, { op, i: m.i, done: m.done === true })) logLine('list_card', { part, op }); return; }
   const l = ink.list(part);
+  if (op === 'tick') { if (ink.listCard(part, { op, i: m.i, done: m.done === true })) { logLine('list_card', { part, op }); saveCard(l?.title, { op: m.done === true ? 'tick' : 'untick', item: m.i + 1 }); } return; }
   if (!l || (op !== 'add' && op !== 'edit') || listAsking) return;
   const i = op === 'edit' && Number.isInteger(m.i) && m.i >= 0 && m.i < l.items.length ? m.i : -1;
   if (op === 'edit' && i < 0) return;
@@ -1654,6 +1669,14 @@ async function onListCard(part, m) {
   if (!items) return;
   ui({ kind: 'agent', e: { type: 'list_items', part, items } });
   logLine('list_card', { part, op });
+  saveCard(l.title, op === 'add' ? { op, text: items[items.length - 1] } : { op, item: i + 1, text: items[i] });
+}
+// CLU Stage 6: a change on a saved list's card is saved to that list (only when one has exactly that title).
+function saveCard(title, change) {
+  if (!title) return;
+  const l = taskLists.find(title);
+  if (!l || l.title.trim().toLowerCase() !== String(title).trim().toLowerCase()) return;
+  try { taskLists.change(l.title, change); logLine('task_list_card', { op: change.op }); } catch (e) { logLine('task_list_card_failed', { why: String(e.message).slice(0, 120) }); }
 }
 // Every way a request is cancelled is logged with what did it, so a reply that never came can be traced.
 function interruptQuietly(by) { if (busy) { quiet = true; logLine('stopped', { by }); controller?.abort(); holdWake(false); } }

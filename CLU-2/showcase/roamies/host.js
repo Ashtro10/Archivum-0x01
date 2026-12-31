@@ -396,7 +396,7 @@
       case 'ink_clear': Roamie.ink?.clear(e); break;
       case 'ink_stale': Roamie.ink?.stale(); break;
       // A drawn list's items after the user added or edited one on the card.
-      case 'list_items': Roamie.ink?.listItems?.(e.part, e.items); break;
+      case 'list_items': Roamie.ink?.listItems?.(e.part, e.items, e.done); break;
       case 'tool_target': {
         // The real window being captured, in global screen points → this overlay's coordinates.
         const job = current?.id === e.id ? current : jobs.find((j) => j.id === e.id);

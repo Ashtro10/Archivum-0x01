@@ -28,6 +28,9 @@ export const DEFERRED = [
   // CLU: teams of specialists (team.mjs): only offered in full when a request talks about agents or the family.
   { name: 'send_team', words: /\b(team|agents?|scout|builder|writer|reviewer|tidier|specialists?|delegat\w*|in the background|hand (it|this) off)\b/i, what: 'Split a job into steps for specialist agents (Scout, Builder, Writer, Reviewer, Tidier) that build on each other.' },
   { name: 'team_status', words: /\b(team|agents?|scout|builder|writer|reviewer|tidier|how is it going|progress)\b/i, what: 'How a team job of specialist agents is going.' },
+  // CLU Stage 6 and 2: saved task lists, and the capability registry.
+  { name: 'task_list', words: /\b(task ?lists?|tasks?|to-?dos?|checklists?|lists?|tick|untick|cross (it )?off|mark .{0,40}\b(done|complete|finished)|weekly plan|errands?)\b/i, what: "The user's saved task lists: create, add, edit, tick, remove, show." },
+  { name: 'capabilities', words: /\b(capabilit\w*|abilit\w*|can you|are you able|do you know how|what can you|tools?|possible for you|develop|evolve)\b/i, what: 'Look up what CLU can do for a request, and whether it is ready.' },
 ];
 
 const textOf = (c) => (typeof c === 'string' ? c : Array.isArray(c) ? c.filter((x) => x?.type === 'text').map((x) => x.text).join(' ') : '');

@@ -586,3 +586,16 @@ assert.match(agentSystem('maker', { dir: '/x', returns: 'answer' }), /report is 
 }
 
 console.log('agents tests: passed');
+
+// CLU: an agent quiet past the stall limit while the model server on this computer works gets more time (at most
+// AGENT_EXTRA.maxMs); idle, it's stopped as stuck. (A real Qwen3 4B was still reading a Scout's first prompt.)
+{
+  const { AGENT_EXTRA } = await import('../agents.mjs');
+  const src = (await import('node:fs')).readFileSync(new URL('../agents.mjs', import.meta.url), 'utf8');
+  assert.equal(AGENT_EXTRA.maxMs, 15 * 60_000);
+  assert.match(src, /if \(b === true\) \{ p\.extra = \(p\.extra \?\? 0\) \+ AGENT_EXTRA\.stepMs; p\.event = now\(\) - LIMITS\.stuckMs \+ AGENT_EXTRA\.stepMs;/);
+  assert.match(src, /else stop\(a\.id, \{ state: 'failed', reason: 'Got stuck \(nothing happened for 3 minutes\)' \}\);/);
+  assert.match(src, /if \(m\.t === 'tick'\) \{ p\.event = now\(\); p\.extra = 0; \}/);
+  assert.match((await import('node:fs')).readFileSync(new URL('../sidekick.mjs', import.meta.url), 'utf8'), /busy: \(\) => \(onThisComputer\(\) \? agentCpu\.busy\(\) : null\)/);
+  console.log('  ok an agent quiet while the local model works gets more time (15 minutes at most); idle, it is stopped as stuck; progress resets it');
+}

@@ -250,7 +250,11 @@ const exists = (p) => fs.promises.stat(p).then(() => true, () => false);
  * config: { model() → what to run on, creds(model) → { apiKey, accountId }, allowActions(), image() → this request's
  * snap or null, open(path), reveal(path) }, safety: { checkRead, checkWrite, checkOpen } from safety.mjs, home.
  */
-export function createAgents({ fork, ui, config, root, userName = 'The user', runner, safety, home = os.homedir(), log = () => {}, now = () => Date.now() }) {
+// CLU: busy() (optional): whether the model server on this computer is still using the processor; an agent on it that
+// has been quiet past stuckMs while it is gets another minute (EXTRA_MS in all at most). A real Qwen3 4B on a 4-core
+// CPU was still reading a Scout's first prompt when the 3-minute limit stopped it.
+export const AGENT_EXTRA = Object.freeze({ stepMs: 60_000, maxMs: 15 * 60_000 });
+export function createAgents({ fork, ui, config, root, userName = 'The user', runner, safety, home = os.homedir(), log = () => {}, now = () => Date.now(), busy = null }) {
   const dirOf = path.join(root, 'Agents'), launchAt = now();
   const agents = new Map(), procs = new Map();
   const running = () => [...agents.values()].filter((a) => a.state === 'working' || a.state === 'waiting');
@@ -397,14 +401,14 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
     if (!m || typeof m !== 'object') return;
     if (m.t === 'slot') { p.slots?.onMessage(m); return; }
     p.beat = now();
-    if (m.t === 'tick') p.event = now();
-    else if (m.t === 'tool') { p.event = now(); a.tool = GLYPH[m.name] ?? null; update(a); }
+    if (m.t === 'tick') { p.event = now(); p.extra = 0; }
+    else if (m.t === 'tool') { p.event = now(); p.extra = 0; a.tool = GLYPH[m.name] ?? null; update(a); }
     // CLU: each of its tool calls, ended, for usage and the activity record (Abilities > Tools, Activity).
-    else if (m.t === 'tool_done') { p.event = now(); config.onTool?.(a, { name: String(m.name ?? ''), ok: !!m.ok, ms: Number(m.ms) || 0, text: String(m.text ?? '') }); }
+    else if (m.t === 'tool_done') { p.event = now(); p.extra = 0; config.onTool?.(a, { name: String(m.name ?? ''), ok: !!m.ok, ms: Number(m.ms) || 0, text: String(m.text ?? '') }); }
     else if (m.t === 'turn') {
-      p.event = now(); a.turns++; a.tokens.in += m.usage?.in ?? 0; a.tokens.out += m.usage?.out ?? 0;
+      p.event = now(); p.extra = 0; a.turns++; a.tokens.in += m.usage?.in ?? 0; a.tokens.out += m.usage?.out ?? 0;
       if (a.turns > LIMITS.turns) stop(a.id, { state: 'failed', reason: `Used all its ${LIMITS.turns} turns` });
-    } else if (m.t === 'plan') { p.event = now(); a.step = one(m.text, 60); update(a); }
+    } else if (m.t === 'plan') { p.event = now(); p.extra = 0; a.step = one(m.text, 60); update(a); }
     else if (m.t === 'ask' && config.skipAllow?.() && !m.always) {
       // "Skip Allow prompts": the agent's yes/no is answered yes here, and nothing else changes (BLOCK verdicts never ask,
       // and a connection's tool that deletes, sends or pays (always) still asks).
@@ -418,7 +422,7 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
       Promise.resolve().then(() => config.creds(a.model)).then((c) => ({ apiKey: c?.accessToken ?? c?.apiKey, accountId: c?.accountId }), (e) => ({ error: String(e?.message ?? e) }))
         .then((value) => { if (p.child.connected) p.child.send({ t: 'reply', id: m.id, value }); });
     } else if (m.t === 'mcp') {
-      p.event = now();
+      p.event = now(); p.extra = 0;
       Promise.resolve().then(() => connection(m)).then((value) => ({ value }), (e) => ({ error: String(e?.message ?? e).slice(0, 500) }))
         .then((value) => { if (p.child.connected) p.child.send({ t: 'reply', id: m.id, value }); });
     } else if (m.t === 'hermes_run') {
@@ -448,7 +452,7 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
   }
   function resume(a) {
     a.ask = null; a.told = true;
-    if (a.state === 'waiting') { a.state = 'working'; a.workFrom = now(); const p = procs.get(a.id); if (p) p.event = now(); }
+    if (a.state === 'waiting') { a.state = 'working'; a.workFrom = now(); const p = procs.get(a.id); if (p) { p.event = now(); p.extra = 0; } }
     tell('update', a); saveState(a);
   }
 
@@ -504,7 +508,18 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
       if (!p || p.stopping) continue;
       if (pub(a).workMs > LIMITS.workMs) stop(a.id, { state: 'failed', reason: 'Took longer than 30 minutes' });
       else if (t - p.beat > LIMITS.beatMs) stop(a.id, { state: 'failed', reason: 'Froze (no heartbeat for a minute)' });
-      else if (a.state === 'working' && t - p.event > LIMITS.stuckMs) stop(a.id, { state: 'failed', reason: 'Got stuck (nothing happened for 3 minutes)' });
+      else if (a.state === 'working' && t - p.event > LIMITS.stuckMs) {
+        if (busy && (p.extra ?? 0) < AGENT_EXTRA.maxMs) {
+          if (p.checking) continue;
+          p.checking = true;
+          Promise.resolve().then(() => busy(a)).catch(() => null).then((b) => {
+            p.checking = false;
+            if (p.stopping || !procs.has(a.id)) return;
+            if (b === true) { p.extra = (p.extra ?? 0) + AGENT_EXTRA.stepMs; p.event = now() - LIMITS.stuckMs + AGENT_EXTRA.stepMs; log('agent_wait', { id: a.id, extraMs: p.extra, why: 'the model server is still using the processor' }); }
+            else stop(a.id, { state: 'failed', reason: 'Got stuck (nothing happened for 3 minutes)' });
+          });
+        } else stop(a.id, { state: 'failed', reason: `Got stuck (nothing happened for ${p.extra ? `${Math.round((LIMITS.stuckMs + p.extra) / 60_000)} minutes, though the model was working` : '3 minutes'})` });
+      }
     }
   }
   const watch = setInterval(check, 5000);

@@ -1080,7 +1080,10 @@ function hermesWarm() {
 }
 setTimeout(() => { try { hermesWarm(); } catch { /* Hermes not found */ } }, 8000);
 process.on('exit', () => warmPool?.close());
+// CLU: an agent on a model on this computer that's quiet while the model server works isn't stuck (agents.mjs busy).
+const agentCpu = cpuBusyCheck();
 const agents = createAgents({
+  busy: () => (onThisComputer() ? agentCpu.busy() : null),
   fork, ui, root: agentsRoot(), userName, runner: fileURLToPath(new URL('./agentrun.mjs', import.meta.url)),
   safety: { checkRead, checkWrite, checkOpen, checkLink }, log: (kind, data) => { logLine(kind, data); if (kind === 'agent_end') panel(); }, // a scheduled job's row shows how its run went
   config: {

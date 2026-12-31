@@ -58,6 +58,8 @@ import { handoffNote } from './quote.mjs';
 import { DELEGATE_MODES, SUBAGENTS, activeCrew, crewText, delegateNote, findSubagent } from './subagents.mjs';
 import { createTeams } from './team.mjs';
 import { capabilityTool, createCapabilities } from './capabilities.mjs';
+import { saveScene } from './scene3d.mjs';
+import { pixelArtTool } from './pixelart.mjs';
 import { cardOf, createTaskLists, defaultFile as taskListFile, taskListTool } from './tasklists.mjs';
 import { JOB_KINDS, findModelByName, findModelMention, hybridOn, isChitchat, jobKinds, kindOfTool, parseSpec, pickHeavy, userDefault } from './route.mjs';
 import { becauseOf, createLimits, firstFree, isQuota, limitFrom, platformOf, untilWords } from './limits.mjs';
@@ -940,6 +942,7 @@ const userName = (() => {
 let turnVoice = null;
 let onToolStop = null; // set for the request under way: the tool guard (toolguard.mjs) ended it
 const { tools, hands, whereNow, frontNow: frontData, frontBounds, ink, nextTurn, forgetSeen } = createTools({
+  saveScene: ({ title, parts }) => saveScene({ dir: path.join(STORE_DIR, 'scenes'), title, parts }), // CLU Stage 5
   onToolStop: (reason) => onToolStop?.(reason),
   focus: HANDS_OK ? { start: (m, t) => startFocus(m, t), stop: () => stopFocus() } : null,
   firedReminders: () => firedReminders,
@@ -1113,6 +1116,16 @@ const capabilities = createCapabilities({
   },
 });
 tools.push(capabilityTool(capabilities));
+// CLU Stage 5: pixel art, a real PNG made on this computer (Data/images), shown on a photo card.
+tools.push(pixelArtTool({
+  dir: path.join(STORE_DIR, 'images'),
+  show: async (file, title) => {
+    const draw = tools.find((t) => t.name === 'draw');
+    if (!draw) return false;
+    await draw.execute({ beats: [{ say: `Here's ${String(title).slice(0, 60)}.`, marks: [{ kind: 'photo', title: String(title).slice(0, 60), localSrc: `data:image/png;base64,${readFileSync(file).toString('base64')}`, text: String(title).slice(0, 60) }] }] });
+    return true;
+  },
+}));
 // CLU Stage 6: task lists that are saved (Data/tasklists.json) and come back after a restart; shown as a card, which
 // follows CLU's changes, and whose ticks, adds and edits are saved to the list of the same title (onListCard).
 const taskLists = createTaskLists({ file: taskListFile(STORE_DIR) });

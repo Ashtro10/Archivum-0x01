@@ -112,13 +112,15 @@
     let lastT = -1, out = { gw, gh, lv, labels: [] };
     gl.enable(gl.DEPTH_TEST); gl.viewport(0, 0, gw * SS, gh * SS);
     return {
-      frame(t) {
+      // cam (CLU Stage 5, the scene viewer): { yaw, pitch, dist } set by the mouse; without it, the slow turn as before.
+      frame(t, cam) {
         // A slow turn, redrawn about 30 times a second.
-        if (lastT >= 0 && Math.abs(t - lastT) < 1 / 30) return out;
+        if (!cam && lastT >= 0 && Math.abs(t - lastT) < 1 / 30) return out;
         lastT = t;
-        const view = mul(T(0, 0, -3.4), mul(RX(0.38), RY(t * 0.45 + 0.6))), proj = persp(0.62, gw / gh, 0.1, 20), vp = mul(proj, view);
+        const dist = cam ? Math.max(1.6, Math.min(9, cam.dist ?? 3.4)) : 3.4;
+        const view = mul(T(0, 0, -dist), mul(RX(cam ? cam.pitch : 0.38), RY(cam ? cam.yaw : t * 0.45 + 0.6))), proj = persp(0.62, gw / gh, 0.1, 30), vp = mul(proj, view);
         gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-        gl.uniform3fv(loc.eye, [0, 0, 3.4]);
+        gl.uniform3fv(loc.eye, [0, 0, dist]);
         const now = items.map((it) => moved(it, t));
         for (const [n, it] of items.entries()) {
           const model = mul(view, mul(fit, now[n].local));

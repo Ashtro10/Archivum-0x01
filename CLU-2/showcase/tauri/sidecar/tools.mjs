@@ -311,7 +311,7 @@ export function searchCap(tool, turnNow, max = SEARCHES_PER_REQUEST) {
   } };
 }
 
-export function createTools({ allowActions, ui, ask, openUrl, onCommitments, focus = null, firedReminders = () => [], showList, fmtWhen, commitmentsText, userName, onPlan = () => {}, speak = () => false, onHandoff = () => {}, watchClicks = () => {}, onInkGone = () => {}, askShell = async () => ({ ok: false, error: 'Roamies isn\'t running.' }), workdir = HOME, own = null, sideSearch = async () => null, pointScale = () => 'pixels', shotMax = () => 1568, onResearchTiming = () => {}, skipAllow = () => false, jobs = null, skills = null, saveAvatarPin = () => {}, editBackupDir = null, onToolStop = () => {} }) {
+export function createTools({ allowActions, ui, ask, openUrl, onCommitments, focus = null, firedReminders = () => [], showList, fmtWhen, commitmentsText, userName, onPlan = () => {}, speak = () => false, onHandoff = () => {}, watchClicks = () => {}, onInkGone = () => {}, askShell = async () => ({ ok: false, error: 'Roamies isn\'t running.' }), workdir = HOME, own = null, sideSearch = async () => null, pointScale = () => 'pixels', shotMax = () => 1568, onResearchTiming = () => {}, skipAllow = () => false, jobs = null, skills = null, saveAvatarPin = () => {}, editBackupDir = null, onToolStop = () => {}, saveScene = null }) {
   const webFetch = createWebFetchTool(undefined, { guardUrl: guardFetch });
   // Relative paths (and run_command) start in workdir: ~/Roamies for the chat, its own folder for an agent.
   const at = (p) => { const s = String(p ?? ''); return /^~(?=$|\/|\\)/.test(s) || path.isAbsolute(s) || /^[a-z]:[\\/]/i.test(s) ? s : path.join(workdir, s); };
@@ -682,7 +682,9 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, foc
     }
     // Pictures and favicons are fetched all at once (each is a network round trip).
     await Promise.all(marks.map(async (m) => {
-      if (m.kind === 'photo') {
+      // CLU Stage 5: a picture CLU made itself (pixel art) is shown from its own PNG, with nothing fetched.
+      if (m.kind === 'photo' && typeof m.localSrc === 'string' && /^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(m.localSrc)) { m.src = m.localSrc; delete m.localSrc; m.credit = 'CLU'; }
+      else if (m.kind === 'photo') {
         try { Object.assign(m, await photos.get(m)); } catch (e) { m.missing = true; notes.push(`No photo for ${m.query ?? 'that link'} (${e.message}); drew its frame and caption only.`); }
       } else if (m.kind === 'sources' || m.sources?.length) {
         m.sources = await Promise.all(m.sources.map(async (x) => ({ ...x, icon: checkDrawAction({ kind: 'favicon', url: x.url }).level === BLOCK ? null : await faviconFor(x.url).catch(() => null) })));
@@ -793,6 +795,11 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, foc
     const spoken = said.filter(Boolean);
     const heard = spoken.length ? `Already said out loud as it drew: ${spoken.map((s) => `"${s}"`).join(' ')} Don't repeat or rephrase any of that in your reply: add nothing, or one short sentence they haven't heard yet (a question, or what comes after).` : '';
     // A quiz is answered on screen: without this, models asked the user to report their score.
+    // CLU Stage 5: each 3D model drawn is also saved as a scene file that opens in a browser (turn, zoom, its motion).
+    if (saveScene) for (const b of beats) for (const m of b.marks) if (m.kind === 'model' && Array.isArray(m.parts) && m.parts.length) {
+      try { const f = saveScene({ title: m.title || 'model', parts: m.parts }); notes.push(`Saved the 3D scene as ${f}: it opens in a browser, where it can be turned and zoomed (open it with the open tool if they want it).`); }
+      catch (e) { notes.push(`The 3D scene was drawn but not saved as a file: ${e.message}`); }
+    }
     if (beats.some((b) => b.marks.some((m) => m.kind === 'quiz'))) notes.push(`${userName} answers the quiz by clicking and sees right or wrong on the card; how they did reaches you with their next message, so don't ask for their answers or score.`);
     return [drawn.length ? `Drew ${list}.` : edits.length ? 'Edited the drawing.' : 'Done.', ...notes, edits.length || drawn.length ? `On screen now: ${parts.describe() || 'nothing'}.` : '', heard].filter(Boolean).join(' ');
   }

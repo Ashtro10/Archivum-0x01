@@ -35,6 +35,8 @@ for f in hermesrun hermesbridge; do
     --log-level=warning
 done
 cp hermeswarm.py dist/hermeswarm.py
+# CLU Stage 5: the 3D renderer, inlined into saved scenes (scene3d.mjs).
+cp ../../roamies/ink3d.js dist/ink3d.js
 # CLU: the Hands page (hands.mjs serves it from beside the bundle): the original CLU's camera gesture interface.
 mkdir -p dist/hands && cp hands/hands.html hands/hands.css hands/hands.js hands/gestures.cjs hands/console.html hands/console.css hands/console.js dist/hands/
 # The readers and their dependencies, laid out as npm installed them (a nested copy travels with its parent).

@@ -20,6 +20,7 @@ const NATIVE = {
   edit_file: { kind: 'change', permission: 'actions', timeoutMs: 20_000, verify: 'the replaced text is in the file' },
   run_command: { kind: 'system', permission: 'yes', timeoutMs: 120_000, verify: 'the exit code and output' },
   draw: { kind: 'create', timeoutMs: 30_000, verify: 'the marks pass checkDraw (structure, SMILES, ranges) before anything is drawn' },
+  pixel_art: { kind: 'create', timeoutMs: 20_000, verify: 'the PNG written, from a grid checked first (every row the same width, every pixel in the palette)' },
   make_image: { kind: 'create', timeoutMs: 600_000, verify: 'the PNG file the engine wrote', engine: 'image' },
   open: { kind: 'external', timeoutMs: 20_000, verify: 'the system opener returned success (the window itself is not observed)', fallback: ['act_in_app'] },
   take_screenshot: { kind: 'read', timeoutMs: 20_000, verify: 'the image', engine: 'hands' },

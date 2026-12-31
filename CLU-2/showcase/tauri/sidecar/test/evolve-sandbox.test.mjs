@@ -55,7 +55,7 @@ r.netLoopback = srv instanceof Error ? srv.code : await conn('127.0.0.1', 445);
 process.stdout.write(JSON.stringify(r) + '\n'); process.exit(0);
 `);
   fs.mkdirSync(path.join(raw, 'data'));
-  const run = spawnSync(b.tools.helper, ['run', '--dir', raw, '--write', path.join(raw, 'data'), '--wall-ms', '30000', '--cpu-ms', '10000', '--mem-mb', '512', '--', process.execPath, path.join(raw, 'probe.mjs')], { encoding: 'utf8', timeout: 45_000, env: Object.fromEntries(WIN_ENV.map((k) => [k, process.env[k]]).filter(([, v]) => v)) });
+  const run = spawnSync(b.tools.helper, ['run', '--dir', raw, '--write', path.join(raw, 'data'), '--wall-ms', '30000', '--cpu-ms', '10000', '--mem-mb', '512', '--', process.execPath, '--preserve-symlinks', '--preserve-symlinks-main', path.join(raw, 'probe.mjs')], { encoding: 'utf8', timeout: 45_000, env: Object.fromEntries(WIN_ENV.map((k) => [k, process.env[k]]).filter(([, v]) => v)) });
   let w; try { w = JSON.parse(String(run.stdout).trim().split('\n').pop()); } catch { assert.fail(`the probe gave no result (exit ${run.status}): ${run.stdout} ${run.stderr}`); }
   for (const k of ['readSibling', 'readHome', 'readDocuments', 'writeSibling', 'writeTemp']) assert(!String(w[k]).startsWith('ALLOWED'), `${k}: ${w[k]}`);
   assert.equal(w.writeData, 'ALLOWED:written'); assert(String(w.readOwn).startsWith('ALLOWED'));

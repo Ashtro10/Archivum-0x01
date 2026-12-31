@@ -68,7 +68,9 @@ export function runSandboxed({ dir, entry, input = null, broker = null, limits =
   const { ms = 20_000, cpuS = 10, heapMB = 96 } = limits;
   const abs = path.resolve(dir), data = path.join(abs, 'data');
   fs.mkdirSync(data, { recursive: true }); // must exist before start for Node's permission model to grant it
-  const nodeArgs = [`--max-old-space-size=${heapMB}`, '--permission', `--allow-fs-read=${abs}`, `--allow-fs-write=${data}`, '--disallow-code-generation-from-strings', path.join(abs, entry)];
+  // --preserve-symlinks(-main): Node doesn't resolve the real path of each folder from the drive's root (in a Windows
+  // app container, looking at C:\ itself is refused, which stopped Node before it ran anything).
+  const nodeArgs = [`--max-old-space-size=${heapMB}`, '--preserve-symlinks', '--preserve-symlinks-main', '--permission', `--allow-fs-read=${abs}`, `--allow-fs-write=${data}`, '--disallow-code-generation-from-strings', path.join(abs, entry)];
   const win = b.kind === 'win-appcontainer';
   // Windows: the launcher's own wall limit sits a little past CLU's timer, so CLU's says what happened first.
   const cmd = win ? b.tools.helper : b.tools.unshare;

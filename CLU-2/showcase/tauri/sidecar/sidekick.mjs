@@ -1526,7 +1526,7 @@ function makeAgent(cc) {
     baseUrl: credsBaseUrl,
     // CLU 2: a model on this computer or through Free Claude Code may reason for minutes before its first word; the
     // stream is watched so that counts as activity for the watchdog (agentstream.mjs; the reasoning itself is never kept).
-    ...(config.provider === 'local' ? { fetch: localTransport } : config.provider === GLM ? { fetch: hostedTransport } : {}),
+    ...(config.provider === 'local' ? { fetch: agentTransport } : config.provider === GLM ? { fetch: hostedTransport } : {}),
   });
 }
 let onModelActivity = null; // set for the request under way: reasoning seen in the model's stream
@@ -1583,6 +1583,10 @@ const hostedTransport = countedTransport((url, init) => plainTransport(url, init
 let credsBaseUrl;
 // CLU 2: the conversation agent's requests: thinking off (convo.mjs noThinkFetch), except through Free Claude Code,
 // which passes requests on to other services.
+// CLU Stage 8: thinking off (ROAMIES_THINKING=off) reaches the full agent too. It sent no reasoning level then, and
+// Qwen3 on Ollama reasons by default: 30 minutes of reasoning and no answer on a CPU (a real run). With a level set
+// ('low', the default) noThinkBody leaves the request as it is.
+const agentTransport = noThinkFetch((url, init) => localTransport(url, init), { on: () => CHAT_THINKING == null && serverFor(servers(), config.model)?.id !== FCC.id, log: (k, d) => logLine(k, d) });
 const chatTransport = noThinkFetch((url, init) => localTransport(url, init), { on: () => serverFor(servers(), config.model)?.id !== FCC.id, log: (k, d) => logLine(k, d) });
 
 // One run at a time: a new request waits for (or interrupts) the current one. Folding waits until none is left.

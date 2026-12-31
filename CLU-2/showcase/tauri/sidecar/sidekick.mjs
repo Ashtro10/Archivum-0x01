@@ -57,6 +57,7 @@ import { LITE_BUDGET, LITE_TOOLS, LITE_TURNS, liteSystem } from './lite.mjs';
 import { handoffNote } from './quote.mjs';
 import { DELEGATE_MODES, SUBAGENTS, activeCrew, crewText, delegateNote, findSubagent } from './subagents.mjs';
 import { createTeams } from './team.mjs';
+import { capabilityTool, createCapabilities } from './capabilities.mjs';
 import { JOB_KINDS, findModelByName, findModelMention, hybridOn, isChitchat, jobKinds, kindOfTool, parseSpec, pickHeavy, userDefault } from './route.mjs';
 import { becauseOf, createLimits, firstFree, isQuota, limitFrom, platformOf, untilWords } from './limits.mjs';
 import { SLOTS, isSetting, resolveEffort } from './effort.mjs';
@@ -1095,6 +1096,22 @@ tools.push(...agents.tools);
 // CLU: teams of specialists that build on each other's results (team.mjs), over the same agents.
 const teams = createTeams({ agents, log: (k, d) => logLine(k, d) });
 tools.push(...teams.tools);
+// CLU Stage 2: one registry over what CLU can do (capabilities.mjs): its tools, skills, connections, evolved skills,
+// the AI family and its engines, each with its health from the same check that offers it.
+const capabilities = createCapabilities({
+  tools: () => tools, skills: () => listSkills(), connections: () => mcp.status().map((c) => ({ name: c.name, enabled: c.enabled })),
+  evolved: () => (typeof registry !== 'undefined' && registry ? registry.list() : []), agents: () => crewNow(), isOn: (n) => toolRecord.isOn(n),
+  engines: () => {
+    const img = imageWhere(), b = evolveBoundary();
+    return {
+      image: { label: 'Image generation (stable-diffusion.cpp)', description: 'Pictures made on this computer', installed: !!img, detail: img ? 'ready' : 'not installed: no sd program and model in Data/imagegen', output: 'PNG', verify: 'the PNG file' },
+      voice: { label: 'Speech recognition (Parakeet)', description: 'Hearing speech: Ctrl+Alt', installed: !NEEDS_MODEL || voiceReady(), detail: !NEEDS_MODEL || voiceReady() ? 'ready' : `voice model ${voiceModel.status}`, output: 'text' },
+      hands: { label: 'Computer use', description: 'Screenshots, windows, UI Automation, clicks and typing in other apps', installed: HANDS_OK, detail: HANDS_OK ? 'ready' : 'the hands helper is not on this computer' },
+      sandbox: { label: 'Sandbox for generated code', description: "Where Project Evolve's code runs", installed: b.kind !== 'none', detail: b.kind === 'none' ? b.reason : b.kind },
+    };
+  },
+});
+tools.push(capabilityTool(capabilities));
 // Connections (mcp.mjs): apps and services through their MCP servers, added only by asking the Roamie. Connected the
 // first time one is needed (or a moment after launch, when some are saved).
 const mcp = createMcp({ secrets, log: (kind, data) => logLine(kind, data) });

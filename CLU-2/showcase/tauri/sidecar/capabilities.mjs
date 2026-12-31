@@ -1,0 +1,114 @@
+// CLU Stage 2: one registry of everything CLU can do, over what already exists: CLU's own tools (the tool set the
+// model is offered), skills, MCP connections, Project Evolve's skills, the AI family, and local engines (image, voice,
+// computer use, the sandbox). No second tool registry: entries are read from those sources when asked, and each one's
+// health comes from the same check CLU uses to offer it. The model can search it (the capabilities tool); Project
+// Evolve and the panel can list it.
+import { z } from 'zod';
+
+// What each of CLU's own tools needs and risks. kind: read (looks), create (makes something new for the user),
+// change (alters files, lists or settings), external (acts in another app or service), system (commands).
+// permission: none | actions (the "Allow File Edits & Commands" switch) | yes (asks each time) | owner (from the app only).
+const NATIVE = {
+  web_search: { kind: 'read', online: true, timeoutMs: 60_000, verify: 'source URLs and passages from the pages read', fallback: ['web_fetch'] },
+  web_fetch: { kind: 'read', online: true, timeoutMs: 60_000, verify: 'the page text', fallback: ['web_search'] },
+  read_file: { kind: 'read', timeoutMs: 20_000, verify: 'the file text', fallback: ['search_files', 'find_files'] },
+  list_files: { kind: 'read', timeoutMs: 20_000, verify: 'the listing' },
+  find_files: { kind: 'read', timeoutMs: 30_000, verify: 'paths that exist', fallback: ['search_files'] },
+  search_files: { kind: 'read', timeoutMs: 30_000, verify: 'matching lines with their paths', fallback: ['find_files'] },
+  search_documents: { kind: 'read', timeoutMs: 20_000, verify: 'passages with their document' },
+  write_file: { kind: 'change', permission: 'actions', timeoutMs: 20_000, verify: 'the file exists with the written size' },
+  edit_file: { kind: 'change', permission: 'actions', timeoutMs: 20_000, verify: 'the replaced text is in the file' },
+  run_command: { kind: 'system', permission: 'yes', timeoutMs: 120_000, verify: 'the exit code and output' },
+  draw: { kind: 'create', timeoutMs: 30_000, verify: 'the marks pass checkDraw (structure, SMILES, ranges) before anything is drawn' },
+  make_image: { kind: 'create', timeoutMs: 600_000, verify: 'the PNG file the engine wrote', engine: 'image' },
+  open: { kind: 'external', timeoutMs: 20_000, verify: 'the system opener returned success (the window itself is not observed)', fallback: ['act_in_app'] },
+  take_screenshot: { kind: 'read', timeoutMs: 20_000, verify: 'the image', engine: 'hands' },
+  read_window: { kind: 'read', timeoutMs: 20_000, verify: 'the window text from UI Automation', engine: 'hands' },
+  list_windows: { kind: 'read', timeoutMs: 10_000, verify: 'the window list', engine: 'hands' },
+  act_in_app: { kind: 'external', permission: 'yes', timeoutMs: 60_000, verify: 'the state read back after each step', engine: 'hands' },
+  window_control: { kind: 'external', timeoutMs: 10_000, verify: 'the window list after', engine: 'hands' },
+  pointer_drag: { kind: 'external', permission: 'yes', timeoutMs: 20_000, verify: 'a screenshot after', engine: 'hands' },
+  desktop_snapshot: { kind: 'read', timeoutMs: 20_000, verify: 'the snapshot', engine: 'hands' },
+  remember_commitment: { kind: 'change', timeoutMs: 5_000, verify: 'the saved commitment id' },
+  update_commitment: { kind: 'change', timeoutMs: 5_000, verify: 'the commitment after' },
+  list_commitments: { kind: 'read', timeoutMs: 5_000, verify: 'the saved list' },
+  task_list: { kind: 'change', timeoutMs: 5_000, verify: 'the saved list read back (Data/tasklists.json)' },
+  send_agent: { kind: 'create', permission: 'actions', timeoutMs: 30 * 60_000, verify: "the agent's report and files", agent: true },
+  send_team: { kind: 'create', permission: 'actions', timeoutMs: 60 * 60_000, verify: "each step's report and files", agent: true },
+  use_connection: { kind: 'external', permission: 'yes', online: true, timeoutMs: 120_000, verify: "the connection's answer" },
+  schedule_job: { kind: 'change', timeoutMs: 5_000, verify: 'the saved job' },
+};
+const DEFAULT_NATIVE = { kind: 'read', permission: 'none', online: false, timeoutMs: 30_000, verify: "the tool's own result" };
+
+/** A zod schema as JSON Schema (or null when it can't be expressed). */
+export function schemaOf(t) {
+  if (t?.rawInputSchema) return t.rawInputSchema;
+  try { return t?.parameters ? z.toJSONSchema(t.parameters, { unrepresentable: 'any' }) : null; } catch { return null; }
+}
+
+// Words, with plurals folded ("molecules" finds "molecule").
+const stem = (w) => (w.length > 3 && w.endsWith('s') && !w.endsWith('ss') ? (w.endsWith('ies') ? `${w.slice(0, -3)}y` : w.slice(0, -1)) : w);
+const words = (s) => (String(s ?? '').toLowerCase().match(/[a-z0-9]+/g) ?? []).map(stem);
+
+/**
+ * sources: tools() → CLU's tool objects (name, description, parameters); skills() → [{ slug, name, description }];
+ * connections() → [{ name, enabled, tools? }]; evolved() → registry.list(); agents() → [{ id, label, hint, type, via }];
+ * engines() → { image: { installed, detail }, voice: {…}, hands: {…}, sandbox: {…} }; isOn(name) → the tool's switch;
+ * platform. → { list(filter), get(id), find(query, k), health() }.
+ */
+export function createCapabilities({ tools = () => [], skills = () => [], connections = () => [], evolved = () => [], agents = () => [], engines = () => ({}), isOn = () => true, platform = process.platform }) {
+  function all() {
+    const eng = engines() ?? {};
+    const out = [];
+    const ok = (installed, detail) => ({ ok: !!installed, detail: detail ?? (installed ? 'ready' : 'not installed') });
+    for (const t of tools()) {
+      const m = { ...DEFAULT_NATIVE, ...(NATIVE[t.name] ?? {}) };
+      const e = m.engine ? eng[m.engine] : null;
+      out.push({
+        id: `tool:${t.name}`, name: t.name, source: 'native', description: String(t.description ?? '').slice(0, 400),
+        input: schemaOf(t), output: 'text (and images where the tool returns them)', execution: 'CLU tool, called by the model',
+        dependencies: m.engine ? [m.engine] : [], installed: e ? !!e.installed : true, platforms: m.engine === 'hands' ? ['win32', 'darwin', 'linux (Hyprland)'] : ['win32', 'darwin', 'linux'],
+        online: !!m.online, permission: m.permission ?? 'none', security: m.kind, timeoutMs: m.timeoutMs,
+        health: !isOn(t.name) ? { ok: false, detail: 'switched off (Abilities > Tools)' } : e ? ok(e.installed, e.detail) : { ok: true, detail: 'ready' },
+        verify: m.verify, fallback: m.fallback ?? [], agent: !!m.agent,
+      });
+    }
+    for (const s of skills()) out.push({ id: `skill:${s.slug}`, name: s.name, source: 'skill', description: String(s.description ?? '').slice(0, 400), input: null, output: 'instructions the model follows', execution: 'use_skill', dependencies: [], installed: true, platforms: ['any'], online: false, permission: 'none', security: 'read', timeoutMs: 5_000, health: { ok: true, detail: 'ready' }, verify: 'the steps it describes, each with its own tool', fallback: [] });
+    for (const c of connections()) out.push({ id: `mcp:${c.name}`, name: c.name, source: 'mcp', description: `MCP connection ${c.name}${c.tools?.length ? `: ${c.tools.slice(0, 8).join(', ')}` : ''}`, input: null, output: "the connection's answer", execution: 'use_connection', dependencies: [], installed: true, platforms: ['any'], online: true, permission: 'yes', security: 'external', timeoutMs: 120_000, health: c.enabled ? { ok: true, detail: 'connected' } : { ok: false, detail: 'switched off' }, verify: "the connection's answer", fallback: [] });
+    for (const s of evolved()) out.push({ id: `evolved:${s.name}`, name: s.name, source: 'evolved', description: String(s.description ?? '').slice(0, 400), input: null, output: 'JSON', execution: 'sandboxed run (evolve-registry.mjs)', dependencies: ['sandbox'], installed: true, platforms: ['win32', 'linux'], online: (s.network ?? []).length > 0, permission: (s.network ?? []).length ? 'owner' : 'none', security: (s.network ?? []).length ? 'external' : 'read', timeoutMs: 20_000, health: s.enabled ? (eng.sandbox?.installed === false ? { ok: false, detail: 'no sandbox on this computer' } : { ok: true, detail: `${s.active}${s.stats?.runs ? `, ${s.stats.runs} runs` : ''}` }) : { ok: false, detail: s.stoppedBy ? `switched off (${s.stoppedBy})` : 'switched off' }, verify: 'its sandboxed tests, and the SHA-256 lock before each run', fallback: [] });
+    for (const a of agents()) out.push({ id: `agent:${a.id}`, name: a.label, source: 'agent', description: a.hint, input: null, output: 'a report and files', execution: `send_agent (subagent "${a.id}") or a step of send_team`, dependencies: [], installed: true, platforms: ['any'], online: a.id === 'scout', permission: 'actions', security: a.type === 'maker' ? 'create' : a.type === 'organizer' ? 'change' : 'read', timeoutMs: 30 * 60_000, health: { ok: true, detail: a.via === 'chat' ? "on the chat's own model" : `on ${a.via}` }, verify: "the agent's report and files", fallback: [] });
+    for (const [k, e] of Object.entries(eng)) out.push({ id: `engine:${k}`, name: e.label ?? k, source: 'engine', description: e.description ?? k, input: null, output: e.output ?? '', execution: e.execution ?? 'used by tools', dependencies: [], installed: !!e.installed, platforms: e.platforms ?? [platform], online: !!e.online, permission: 'none', security: 'read', timeoutMs: e.timeoutMs ?? 0, health: ok(e.installed, e.detail), verify: e.verify ?? '', fallback: e.fallback ?? [] });
+    return out;
+  }
+  return {
+    list: ({ source = null, healthy = null } = {}) => all().filter((c) => (!source || c.source === source) && (healthy == null || c.health.ok === healthy)),
+    get: (id) => all().find((c) => c.id === id || c.name === id) ?? null,
+    /** The capabilities whose name or description share the most words with the query (IDF-weighted). */
+    find(query, k = 8) {
+      const list = all(), q = new Set(words(query).filter((w) => w.length > 2));
+      if (!q.size) return [];
+      const df = new Map();
+      for (const c of list) for (const w of new Set(words(`${c.name} ${c.description}`))) df.set(w, (df.get(w) ?? 0) + 1);
+      return list.map((c) => {
+        const nameW = new Set(words(c.name.replace(/_/g, ' '))), descW = new Set(words(c.description));
+        let s = 0; for (const w of q) { const idf = Math.log(1 + list.length / (df.get(w) ?? list.length)); if (nameW.has(w)) s += 2 * idf; else if (descW.has(w)) s += idf; }
+        return { c, s };
+      }).filter((x) => x.s > 0).sort((a, b) => b.s - a.s).slice(0, k).map((x) => x.c);
+    },
+    health: () => all().filter((c) => !c.health.ok).map((c) => ({ id: c.id, detail: c.health.detail })),
+  };
+}
+
+/** The model's tool over the registry: search what CLU can do, with whether each is ready and how to use it. */
+export function capabilityTool(caps) {
+  return {
+    name: 'capabilities', label: 'capabilities',
+    description: "Look up what CLU can do for a request (its tools, skills, connections, its own evolved abilities, specialist agents and engines), with whether each is ready, how to call it, what it needs and its fallback. Use it when unsure which tool fits, before saying something can't be done, and before developing a new ability (it may exist).",
+    parameters: z.object({ query: z.string().min(2).max(200).describe('What the request needs, in a few words'), source: z.enum(['native', 'skill', 'mcp', 'evolved', 'agent', 'engine']).optional() }),
+    execute: async ({ query, source }) => {
+      const hits = caps.find(query, 8).filter((c) => !source || c.source === source);
+      if (!hits.length) return `Nothing CLU has matches "${query}". It may need a new ability (Project Evolve), or another way to do it.`;
+      return hits.map((c) => `- ${c.name} [${c.source}] ${c.health.ok ? 'ready' : `NOT READY: ${c.health.detail}`}; how: ${c.execution}; needs ${c.permission === 'none' ? 'no permission' : c.permission === 'actions' ? '"Allow File Edits & Commands"' : c.permission === 'yes' ? 'a yes each time' : 'the owner'}${c.online ? ', the internet' : ''}; checked by: ${c.verify}${c.fallback.length ? `; if it fails: ${c.fallback.join(', ')}` : ''}. ${c.description.slice(0, 160)}`).join('\n');
+    },
+  };
+}

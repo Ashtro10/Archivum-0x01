@@ -30,8 +30,8 @@ if (!chromium) { console.log('  (skipped the browser check: Playwright is not on
 else {
   const args = ['--use-gl=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'];
   // Playwright's own browser, else the one installed for this computer (CHROME_PATH, or /opt/pw-browsers/chromium).
-  const browser = await chromium.launch({ args }).catch(() => chromium.launch({ args, executablePath: process.env.CHROME_PATH || '/opt/pw-browsers/chromium' }));
-  try {
+  const browser = await chromium.launch({ args }).catch(() => chromium.launch({ args, executablePath: process.env.CHROME_PATH || '/opt/pw-browsers/chromium' })).catch((e) => { console.log(`  (skipped the browser check: no browser for Playwright here: ${String(e.message).split('\n')[0].slice(0, 120)})`); return null; });
+  if (browser) try {
     const page = await browser.newPage({ viewport: { width: 1000, height: 760 } });
     const asked = []; page.on('request', (r) => { if (!r.url().startsWith('file:')) asked.push(r.url()); });
     const errors = []; page.on('pageerror', (e) => errors.push(String(e)));

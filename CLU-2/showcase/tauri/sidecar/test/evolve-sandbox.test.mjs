@@ -52,7 +52,7 @@ const conn = (host, port) => new Promise((res) => { const s = net.connect(port, 
 r.netInternet = await conn('1.1.1.1', 443);
 const srv = await new Promise((res) => { const sv = net.createServer().listen(0, '127.0.0.1', () => res(sv)).on('error', (e) => res(e)); });
 r.netLoopback = srv instanceof Error ? srv.code : await conn('127.0.0.1', 445);
-process.stdout.write(JSON.stringify(r) + '\n'); process.exit(0);
+process.stdout.write(JSON.stringify(r) + '\\n'); process.exit(0);
 `);
   fs.mkdirSync(path.join(raw, 'data'));
   const run = spawnSync(b.tools.helper, ['run', '--dir', raw, '--write', path.join(raw, 'data'), '--wall-ms', '30000', '--cpu-ms', '10000', '--mem-mb', '512', '--', process.execPath, '--preserve-symlinks', '--preserve-symlinks-main', path.join(raw, 'probe.mjs')], { encoding: 'utf8', timeout: 45_000, env: Object.fromEntries(WIN_ENV.map((k) => [k, process.env[k]]).filter(([, v]) => v)) });

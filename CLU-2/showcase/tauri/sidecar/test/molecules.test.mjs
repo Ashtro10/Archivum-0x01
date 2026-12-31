@@ -27,3 +27,13 @@ ok('a molecule can be named ("caffeine"): its known structure is drawn, a wrong 
 for (const q of ['show me the molecular structure of caffeine', 'make a 3D model of Saturn with Titan orbiting it', 'animate the moon going round the earth', 'make me a weekly plan', 'start a to-do list', 'a task list for this week']) assert.match(q, DRAW_WORDS, q);
 ok('molecules, 3D models, orbits, animation and planning lists offer the full draw tool to a local model');
 console.log('molecules tests: passed');
+
+// CLU Stage 8 (a real Qwen3 4B): a broken SMILES with the name in text, a label with no place beside it, and a wait.
+{
+  const { DrawArgs, checkDraw } = await import('../draw.mjs');
+  const a = DrawArgs.parse({ target: 'screen', beats: [{ say: 'Here is the molecular structure of caffeine.', wait: 'click', marks: [{ kind: 'molecule', smiles: 'C.C.C.NC(C.O)C.O', text: 'Caffeine' }, { kind: 'label', text: 'Structure of Caffeine' }] }] });
+  const m = a.beats[0].marks;
+  assert.equal(m.length, 1); assert.equal(m[0].smiles, 'CN1C=NC2=C1C(=O)N(C)C(=O)N2C'); assert.equal(m[0].title, 'Structure of Caffeine');
+  assert.equal(a.beats[0].wait, undefined); assert.deepEqual(checkDraw(a), []);
+  console.log('  ok the name in text puts the known structure in; a label with no place becomes the card\'s title; the drawing goes through');
+}

@@ -129,7 +129,8 @@ function tidyMark(m) {
   m = fixShapes(m);
   // CLU: a molecule named, as people say it ("caffeine"): its known structure, which also replaces a structure the model
   // wrote for a compound that's known (a small model often gets the atoms or bonds wrong). Unknown names still need smiles.
-  if (m.kind === 'molecule') { const known = smilesFor(m.name ?? m.label ?? m.title); if (known) m = { ...m, smiles: known, label: m.label ?? m.name ?? m.title }; }
+  // CLU Stage 8: the name may be in text too (a real Qwen3 4B wrote text: 'Caffeine' with a broken SMILES).
+  if (m.kind === 'molecule') { const nm = [m.name, m.label, m.title, m.text].find((v) => typeof v === 'string' && smilesFor(v)); const known = nm && smilesFor(nm); if (known) m = { ...m, smiles: known, label: m.label ?? nm }; }
   if (m.kind === 'button' && !m.text && typeof m.label === 'string') return { ...m, text: m.label };
   if (m.kind === 'card' && !m.text && !m.heading && typeof m.title === 'string') return { ...m, heading: m.title };
   return m;
@@ -148,6 +149,16 @@ function tidyBeat(b) {
   // CLU Stage 8: a wait (for a click or a hover) on a beat with nothing on screen to wait on (only cards: a timeline,
   // a graph) has nothing to wait for: it's left out instead of the drawing being refused. A real Qwen3 4B wrote a whole
   // Space Race timeline with wait 'click' and lost it to that check after 20 minutes of work on a CPU.
+  // A screen label with no place, beside a card, is the card's title (a real Qwen3 4B put "Structure of Caffeine" as a
+  // label with no place next to its molecule): it becomes the card's title instead of the drawing being refused.
+  if (Array.isArray(out.marks) && out.marks.some((m) => isObj(m) && CARDS.includes(m.kind))) {
+    const card = out.marks.find((m) => isObj(m) && CARDS.includes(m.kind));
+    out.marks = out.marks.filter((m) => {
+      if (!isObj(m) || m.kind !== 'label' || hasAt(m.at) || typeof m.text !== 'string') return true;
+      if (!card.title) card.title = m.text.slice(0, 60);
+      return false;
+    });
+  }
   if (out.wait && Array.isArray(out.marks) && out.marks.length && out.marks.every((m) => isObj(m) && CARDS.includes(m.kind))) delete out.wait;
   return out;
 }

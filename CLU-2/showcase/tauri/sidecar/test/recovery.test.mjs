@@ -14,7 +14,9 @@ assert.equal(classifyFailure('Blocked for safety: C:\\Windows'), 'permission');
 assert.equal(classifyFailure('The user said no.'), 'permission');
 assert.equal(classifyFailure('ENOENT: no such file'), 'dependency');
 assert.equal(classifyFailure('The image engine is not installed'), 'dependency');
-assert.equal(classifyFailure('That format is not supported'), 'unsupported');
+assert.equal(classifyFailure("Screen capture isn't available on this desktop"), 'unsupported');
+// An input error that says "not supported" isn't a missing capability (a real model's SMILES with ".").
+assert.equal(classifyFailure('Can\'t read SMILES "C.C" at 2: "." is not supported.'), 'other');
 ok('failures are classified from the real error');
 
 let calls = 0, fail = [];
@@ -45,7 +47,8 @@ ok('a permission refusal says not to work around it, and the existing guard stil
 assert.match(advice('read_file', new Error('ENOENT')), /^\[dependency: .*instead try search_files or find_files/);
 assert.match(advice('draw', new Error('bad')), /^\[other: a failure; or the capabilities tool/);
 ok('the advice names the alternatives the registry lists');
-assert.equal(withoutAdvice("Couldn't open https://www.youtube.com.\n[other: a failure; instead try act_in_app; or the capabilities tool, for another way]"), "Couldn't open https://www.youtube.com.");
+assert.equal(withoutAdvice(`Couldn't open https://www.youtube.com.\n${advice('open', new Error("Couldn't open"))}`), "Couldn't open https://www.youtube.com.");
+assert.match(advice('draw', new Error('bad')), /A note for you only: never repeat it to the user\.\]$/);
 assert.equal(withoutAdvice('Plain error.'), 'Plain error.');
 assert.match(fs.readFileSync(new URL('../sidekick.mjs', import.meta.url), 'utf8'), /why = withoutAdvice\(e\?\.message/);
 ok('the note for the model never reaches the user: the fast path shows the error without it (found with the real sidecar)');

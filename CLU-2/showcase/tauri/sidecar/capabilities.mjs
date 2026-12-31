@@ -52,7 +52,7 @@ export function classifyFailure(err) {
   if (/^Blocked for safety|said no|not allowed|permission|denied|EACCES|EPERM|Allow File Edits/i.test(m)) return 'permission';
   if (/timed? ?out|ETIMEDOUT|ECONNRESET|ECONNREFUSED|EAI_AGAIN|socket hang up|network|fetch failed|\b(429|500|502|503|504)\b|too many requests|temporarily|try again|overloaded/i.test(m)) return 'transient';
   if (/not installed|ENOENT|not found|no such|missing|isn't on this computer|not available|no model|cannot find/i.test(m)) return 'dependency';
-  if (/not supported|unsupported|can't do|cannot do|only works|isn't possible/i.test(m)) return 'unsupported';
+  if (/\bunsupported\b|can't be done|cannot be done|only works on|isn't possible on|isn't available on/i.test(m)) return 'unsupported';
   return 'other';
 }
 

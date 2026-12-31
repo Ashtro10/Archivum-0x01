@@ -22,7 +22,7 @@ export const RETRY_MS = 1500;
 export function advice(name, err) {
   const kind = classifyFailure(err), alt = fallbacksOf(name);
   const what = { transient: 'a passing failure (network, timeout or a busy server)', dependency: 'something it needs is missing', permission: 'not allowed: do not try another way around it; tell the user', unsupported: "it can't be done this way", other: 'a failure' }[kind];
-  return `[${kind}: ${what}${kind !== 'permission' && alt.length ? `; instead try ${alt.join(' or ')}` : ''}${kind !== 'permission' ? '; or the capabilities tool, for another way' : ''}]`;
+  return `[${kind}: ${what}${kind !== 'permission' && alt.length ? `; instead try ${alt.join(' or ')}` : ''}${kind !== 'permission' ? '; or the capabilities tool, for another way' : ''}. A note for you only: never repeat it to the user.]`;
 }
 
 /** The words for the user: an error without the note added for the model. */

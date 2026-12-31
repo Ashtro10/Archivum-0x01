@@ -74,8 +74,8 @@ const SPECS = {
   flow: `{"title": "short title", "dir": "down", "nodes": [{"id": "a", "text": "step, under 60 characters", "shape": "box"}, ...], "links": [{"from": "a", "to": "b", "label": "optional"}, ...]}  (3 to 16 nodes; shape box, round (start or end) or diamond (a decision); every link's ends are node ids)`,
   model: `{"title": "short title", "parts": [{"shape": "sphere", "at": [x, y, z], "size": [x, y, z], "tone": "amber", "label": "...", "motion": {"do": "orbit", "around": [0, 0, 0], "axis": "y", "secs": 8}}, ...]}  (1 to 20 parts; shape sphere, box, cylinder, cone or torus; tone accent, teal, amber, coral, lilac, sky, lime, red or white; motion optional: spin, orbit (around a point), slide (to a point) or pulse). A planet is a sphere at [0, 0, 0]; its rings a flat torus there (size [2.2, 0.3, 2.2]); a moon a small sphere away from it (at [1.6, 0, 0], size [0.2, 0.2, 0.2]) with motion orbit around [0, 0, 0]. Only things that move get a motion.`,
   infographic: `{"title": "short title", "sections": [{"kind": "card", "title": "...", "text": "one key idea, under 80 characters", "items": ["short fact", ...]}, {"kind": "bars", "title": "...", "unit": "...", "bars": [{"label": "...", "value": 1.0}, ...]}, {"kind": "timeline", "title": "...", "events": [{"when": "1610", "text": "under 60 characters"}, ...]}]}  (2 to 4 sections; kind card, bars or timeline; real facts and numbers; "when" under 16 characters)`,
-  pixel: `{"title": "short title", "palette": {"k": "#000000", ".": "clear", "o": "#ff8800"}, "rows": ["................", ...]}  (16 rows of exactly 16 characters each; every character in rows is a key of palette; "clear" is see-through). Draw the subject's outline in a dark colour and fill it, centred, recognisable from its shape. For example, a heart, 8 wide:
-"........", ".kk..kk.", "krrkkrrk", "krrrrrrk", ".krrrrk.", "..krrk..", "...kk...", "........"`,
+  pixel: `{"title": "short title", "outline": "#1a1a1a", "shapes": [{"type": "circle", "x": 8, "y": 9, "r": 5, "color": "#ff9933"}, {"type": "triangle", "points": [[3, 6], [5, 1], [7, 5]], "color": "#ff9933"}, {"type": "triangle", "points": [[9, 5], [11, 1], [13, 6]], "color": "#ff9933"}, {"type": "rect", "x": 6, "y": 8, "w": 1, "h": 1, "color": "#000000"}, {"type": "rect", "x": 10, "y": 8, "w": 1, "h": 1, "color": "#000000"}, {"type": "line", "from": [9, 11], "to": [12, 11], "color": "#cc3366"}, {"type": "pixel", "x": 8, "y": 10, "color": "#ff6699"}, ...]}  (a 16 by 16 grid, x 0 to 15 left to right, y 0 to 15 top to bottom; shapes drawn in order, later ones on top; big shapes for the body first, then the details: eyes, nose, stripes; colours #rrggbb)`,
+
 };
 export const specKinds = Object.keys(SPECS);
 
@@ -100,13 +100,39 @@ export function jsonIn(text) {
   return null;
 }
 
+/**
+ * Pixel art from shapes on a 16×16 grid (a small model draws shapes far better than it counts characters: a real Qwen3
+ * 4B sent 16 rows of nothing, twice). Circles, rectangles, triangles, lines and single pixels are filled in order;
+ * then every empty pixel next to a filled one gets the outline colour. → { palette, rows } for the pixel_art tool.
+ */
+export function rasterize(j, N = 16) {
+  const shapes = Array.isArray(j?.shapes) ? j.shapes.slice(0, 60) : [];
+  if (!shapes.length) throw new Error('Give the shapes of the picture.');
+  const HEXC = /^#?([0-9a-f]{6}|[0-9a-f]{3})$/i, col = (c) => (typeof c === 'string' && HEXC.test(c) ? (c.startsWith('#') ? c : `#${c}`).toLowerCase() : null);
+  const g = Array.from({ length: N }, () => Array(N).fill(null)), put = (x, y, c) => { x = Math.round(x); y = Math.round(y); if (c && x >= 0 && y >= 0 && x < N && y < N) g[y][x] = c; };
+  const inTri = (px, py, [[ax, ay], [bx, by], [cx, cy]]) => { const d = (x1, y1, x2, y2, x3, y3) => (x1 - x3) * (y2 - y3) - (x2 - x3) * (y1 - y3); const d1 = d(px, py, ax, ay, bx, by), d2 = d(px, py, bx, by, cx, cy), d3 = d(px, py, cx, cy, ax, ay); return !((d1 < 0 || d2 < 0 || d3 < 0) && (d1 > 0 || d2 > 0 || d3 > 0)); };
+  for (const sh of shapes) {
+    const c = col(sh?.color ?? sh?.colour ?? sh?.fill); if (!c) continue;
+    const n = (v) => Number(v);
+    if (sh.type === 'circle' || sh.type === 'ellipse') { const r = n(sh.r ?? sh.radius ?? 1), rx = n(sh.rx ?? r), ry = n(sh.ry ?? r); for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) if (((x - n(sh.x)) / (rx + 0.5)) ** 2 + ((y - n(sh.y)) / (ry + 0.5)) ** 2 <= 1) put(x, y, c); }
+    else if (sh.type === 'rect' || sh.type === 'square') { for (let y = n(sh.y); y < n(sh.y) + Math.max(1, n(sh.h ?? sh.height ?? 1)); y++) for (let x = n(sh.x); x < n(sh.x) + Math.max(1, n(sh.w ?? sh.width ?? 1)); x++) put(x, y, c); }
+    else if (sh.type === 'triangle' && Array.isArray(sh.points) && sh.points.length === 3) { for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) if (inTri(x, y, sh.points.map((p) => p.map(Number)))) put(x, y, c); }
+    else if (sh.type === 'line') { const [x0, y0] = (sh.from ?? [sh.x1, sh.y1]).map(Number), [x1, y1] = (sh.to ?? [sh.x2, sh.y2]).map(Number), steps = Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0), 1); for (let k = 0; k <= steps; k++) put(x0 + ((x1 - x0) * k) / steps, y0 + ((y1 - y0) * k) / steps, c); }
+    else if (sh.type === 'pixel' || sh.type === 'dot') put(n(sh.x), n(sh.y), c);
+  }
+  const out = col(j.outline);
+  if (out) { const filled = g.map((r) => r.map(Boolean)); for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) if (!filled[y][x] && [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dy]) => filled[y + dy]?.[x + dx])) g[y][x] = out; }
+  const keys = '#abcdefghijlmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789', palette = { '.': 'clear' }, byCol = new Map();
+  const rows = g.map((r) => r.map((c) => { if (!c) return '.'; if (!byCol.has(c)) { const k = keys[byCol.size] ?? '?'; byCol.set(c, k); palette[k] = c; } return byCol.get(c); }).join(''));
+  return { palette, rows };
+}
 /** A date shortened to fit (16 characters): "4.5 billion years ago" → "4.5 bn yrs ago". */
 export const shortWhen = (w) => String(w ?? '').replace(/\bbillion\b/gi, 'bn').replace(/\bmillion\b/gi, 'm').replace(/\bthousand\b/gi, 'k').replace(/\byears?\b/gi, 'yrs').replace(/\bcentury\b/gi, 'c.').replace(/\s+/g, ' ').trim().slice(0, 16);
 /** A spec → the draw marks (or, for pixel art, the pixel_art tool's arguments). */
 export function marksFrom(kind, j) {
   if (!j || typeof j !== 'object') throw new Error('The answer had no JSON object.');
   const title = String(j.title ?? '').slice(0, 60) || undefined;
-  if (kind === 'pixel') return { pixel: { title: title ?? 'pixel art', palette: j.palette, rows: j.rows } };
+  if (kind === 'pixel') return { pixel: j.rows && j.palette ? { title: title ?? 'pixel art', palette: j.palette, rows: j.rows } : { title: title ?? 'pixel art', ...rasterize(j) } };
   if (kind === 'timeline') return { marks: [{ kind: 'timeline', title, events: (j.events ?? []).slice(0, 10).map((e) => ({ when: shortWhen(e.when), text: String(e.text ?? '').slice(0, 60) })) }] };
   if (kind === 'graph') return { marks: [{ kind: 'graph', title, x_label: j.x_label && String(j.x_label).slice(0, 24), y_label: j.y_label && String(j.y_label).slice(0, 24), x_range: j.x_range, y_range: j.y_range, plots: (j.plots ?? []).slice(0, 4).map((p) => ({ label: p.label && String(p.label).slice(0, 30), points: p.points })) }] };
   if (kind === 'bars') return { marks: [{ kind: 'bars', title, unit: j.unit && String(j.unit).slice(0, 20), bars: (j.bars ?? []).slice(0, 12).map((b) => ({ label: String(b.label ?? '').slice(0, 30), value: Number(b.value) })) }] };

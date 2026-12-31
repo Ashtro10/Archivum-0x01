@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { DrawArgs, checkDraw, parseSmiles } from '../draw.mjs';
 import { smilesFor } from '../molecules.mjs';
-import { shortWhen, compoundAsked, compoundMarks, fillRanges, jsonIn, listChangeAsked, listChangeSystem, listCreateAsked, listShowAsked, marksFrom, specKinds, specSystem, visualAsked } from '../visual.mjs';
+import { rasterize, shortWhen, compoundAsked, compoundMarks, fillRanges, jsonIn, listChangeAsked, listChangeSystem, listCreateAsked, listShowAsked, marksFrom, specKinds, specSystem, visualAsked } from '../visual.mjs';
 
 const ok = (m) => console.log(`  ok ${m}`);
 const kinds = (qs) => qs.map((q) => visualAsked(q)?.kind ?? null);
@@ -34,9 +34,9 @@ const n = (s) => { const { atoms } = parseSmiles(s); const f = {}; for (const a 
 assert.deepEqual(n(smilesFor(visualAsked('Draw the molecular structure of caffeine.').name)), { C: 8, N: 4, O: 2, H: 10 });
 ok('caffeine by name is C8H10N4O2 (no model call)');
 
-for (const k of specKinds) assert(specSystem(k).length < 900, `${k}: ${specSystem(k).length}`);
+for (const k of specKinds) assert(specSystem(k).length < 1000, `${k}: ${specSystem(k).length}`);
 const side = fs.readFileSync(new URL('../sidekick.mjs', import.meta.url), 'utf8');
-ok(`each kind's prompt is under 900 characters (about 220 tokens), against ~13,000 tokens for the full agent`);
+ok(`each kind's prompt is under 1,000 characters (about 250 tokens), against ~13,000 tokens for the full agent`);
 
 assert.deepEqual(jsonIn('Sure! ```json\n{"a": {"b": "x}y"}, "c": [1]}\n``` done'), { a: { b: 'x}y' }, c: [1] });
 assert.equal(jsonIn('no json'), null); assert.equal(jsonIn('{"broken": '), null);
@@ -71,4 +71,13 @@ const ig = marksFrom('infographic', { title: 'The Solar System', sections: [{ ki
 assert.equal(ig.beats.length, 3); assert.deepEqual(checkDraw(DrawArgs.parse({ beats: ig.beats.map((m) => ({ say: '', marks: [m] })) })), []);
 assert.equal(shortWhen('4.5 billion years ago'), '4.5 bn yrs ago'); assert.throws(() => marksFrom('infographic', { sections: [{ kind: 'card', text: 'x' }] }), /2 to 4 sections/);
 ok('an infographic is 2 to 4 sections (a fact card, bars, a timeline), a beat each, through the same checks; long dates are shortened, not refused (a real model\'s "4.5 billion years ago" failed the full agent)');
+{
+  const { checkGrid } = await import('../pixelart.mjs');
+  const r = rasterize({ outline: '#111111', shapes: [{ type: 'circle', x: 8, y: 9, r: 5, color: '#ff9933' }, { type: 'triangle', points: [[3, 6], [5, 1], [7, 5]], color: '#ff9933' }, { type: 'rect', x: 6, y: 8, w: 1, h: 1, color: '#000000' }, { type: 'line', from: [9, 11], to: [12, 11], color: '#cc3366' }, { type: 'pixel', x: 8, y: 10, color: 'zz' }] });
+  assert.equal(r.rows.length, 16); assert(r.rows.every((x) => x.length === 16)); assert.doesNotThrow(() => checkGrid(r));
+  assert.equal(r.rows[9][8], r.rows[9][9], 'the circle is filled'); assert.notEqual(r.rows[8][6], r.rows[9][9], 'the eye is on top');
+  assert.equal(r.palette[r.rows[0][0]], 'clear'); assert(Object.values(r.palette).includes('#111111'), 'an outline round the shapes');
+  assert.throws(() => rasterize({ shapes: [] }), /Give the shapes/);
+  ok('pixel art from shapes (circle, triangle, rect, line, pixel) on a 16×16 grid, outlined, passes the grid check (a real model drew a cat this way; as character rows it sent blanks)');
+}
 console.log('visual fast path tests: passed');

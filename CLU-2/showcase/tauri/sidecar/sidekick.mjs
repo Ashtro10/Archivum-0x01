@@ -56,6 +56,7 @@ import { createSpeaker } from './speaker.mjs';
 import { LITE_BUDGET, LITE_TOOLS, LITE_TURNS, liteSystem } from './lite.mjs';
 import { handoffNote } from './quote.mjs';
 import { DELEGATE_MODES, SUBAGENTS, activeCrew, crewText, delegateNote, findSubagent } from './subagents.mjs';
+import { createTeams } from './team.mjs';
 import { JOB_KINDS, findModelByName, findModelMention, hybridOn, isChitchat, jobKinds, kindOfTool, parseSpec, pickHeavy, userDefault } from './route.mjs';
 import { becauseOf, createLimits, firstFree, isQuota, limitFrom, platformOf, untilWords } from './limits.mjs';
 import { SLOTS, isSetting, resolveEffort } from './effort.mjs';
@@ -816,7 +817,9 @@ let turnNamed = null; // the model they named this turn: a background agent star
 let retryInfo = null; // a request being retried on the next model after a limit: { sent, from, untilText, count }
 let retryNext = null;
 // The subagents that can be handed work now: the models picked for them, else hybrid's for their kind of job.
-const crewNow = () => (config.subagents ? activeCrew(config.crew, crewSpec, hybridActive() ? config.heavy : null) : []);
+// CLU: the family is always there on the chat's own model (the local model, for most); the models picked for them,
+// and hybrid models, apply while the subagents switch is on, as before.
+const crewNow = () => activeCrew(config.subagents ? config.crew : {}, crewSpec, config.subagents && hybridActive() ? config.heavy : null, { chatModel: true });
 const hybridActive = () => !!config.hybrid && hybridOn(config.heavy);
 const runnableSpec = (p, id) => canRun(p, id) || (p === 'local' && !!signedIn.get('local') && !!parseLocalModelId(id ?? ''));
 const crewSpec = (p, id) => runnableSpec(p, id) || canRunText(p, id);
@@ -1077,7 +1080,7 @@ const agents = createAgents({
       return { path: fileURLToPath(new URL('./hermesrun.mjs', import.meta.url)), env: { CLU_HERMES_BIN: bin, CLU_HERMES_WARM: hermesWarm() ? '1' : '0' } };
     },
     hermesWarm: { take: (job) => hermesWarm()?.take(job) ?? null },
-    model: agentModel, subagent: (name) => { const s = config.subagents ? findSubagent(name, crewNow()) : null; return s ? { id: s.id, label: s.label, type: s.type, role: s.role, spec: s.spec.spec, slot: s.slot } : null; }, userWords: () => turnWords, openUrl: (u) => openUrl(u), creds: (m) => credsFor(m.provider, m.model), toolsOff: () => toolRecord.off(), onTool: (a, r) => { toolRecord.ran(r.name, { ...r, actor: `agent:${a.subLabel || a.type}` }); panel(); }, allowActions: () => !!config.allowActions, skipAllow: () => !!config.allowActions && !!config.skipAllow, image: () => turnImage,
+    model: agentModel, subagent: (name) => { const s = findSubagent(name, crewNow()); return s ? { id: s.id, label: s.label, type: s.type, role: s.role, spec: s.spec?.spec ?? null, slot: s.slot } : null; }, userWords: () => turnWords, openUrl: (u) => openUrl(u), creds: (m) => credsFor(m.provider, m.model), toolsOff: () => toolRecord.off(), onTool: (a, r) => { toolRecord.ran(r.name, { ...r, actor: `agent:${a.subLabel || a.type}` }); panel(); }, allowActions: () => !!config.allowActions, skipAllow: () => !!config.allowActions && !!config.skipAllow, image: () => turnImage,
     open: (p) => (process.platform === 'win32' ? winOpen(p) : new Promise((r) => execFile(MAC ? 'open' : 'xdg-open', [p], () => r()))),
     reveal: async (p) => reveal(p),
     // Agents (and so scheduled jobs) use the same connections, with the same Always allow (#214).
@@ -1089,6 +1092,9 @@ const agents = createAgents({
   },
 });
 tools.push(...agents.tools);
+// CLU: teams of specialists that build on each other's results (team.mjs), over the same agents.
+const teams = createTeams({ agents, log: (k, d) => logLine(k, d) });
+tools.push(...teams.tools);
 // Connections (mcp.mjs): apps and services through their MCP servers, added only by asking the Roamie. Connected the
 // first time one is needed (or a moment after launch, when some are saved).
 const mcp = createMcp({ secrets, log: (kind, data) => logLine(kind, data) });

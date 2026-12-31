@@ -307,7 +307,8 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
     if (!AGENT_TYPES.includes(type)) throw new Error(`type must be one of ${AGENT_TYPES.join(', ')}.`);
     if (returns != null && !RETURNS.includes(returns)) throw new Error(`returns must be one of ${RETURNS.join(', ')}.`);
     if (!String(brief ?? '').trim()) throw new Error('The brief is empty: say everything the agent needs, it sees none of this conversation.');
-    const md = await config.model(sub ? { spec: sub.spec, slot: sub.slot } : modelName ? String(modelName) : undefined); // a model they named for it, else the usual
+    // CLU: a specialist on the chat's own model (no spec: subagents.mjs activeCrew) takes the agents' usual model.
+    const md = await config.model(sub?.spec ? { spec: sub.spec, slot: sub.slot } : modelName ? String(modelName) : undefined); // a model they named for it, else the usual
     // What they said this turn, verbatim (sidekick.mjs); a scheduled run belongs to no turn.
     const words = scheduled ? '' : String(config.userWords?.() ?? '').trim();
     const cap = md.provider === 'local' ? LIMITS.local : LIMITS.running, busy = running().length;
@@ -451,6 +452,7 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
     tell('update', a); saveState(a);
   }
 
+  const endHooks = [];
   async function finish(a, p, code, signal) {
     p.slots?.releaseAll();
     if (procs.get(a.id) !== p) return;
@@ -467,6 +469,8 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
     if (a.state === 'done' && a.deliverTo) await deliver(a);
     await record(a);
     tell(a.state === 'done' ? 'done' : a.state === 'failed' ? 'fail' : 'gone', a);
+    // CLU: whoever waits on an agent ending (teams, team.mjs) is told, after its record is written.
+    for (const fn of endHooks) { try { await fn(a); } catch (e) { log('agent_end_hook', { id: a.id, error: String(e?.message ?? e).slice(0, 160) }); } }
     log('agent_end', { id: a.id, state: a.state, reason: a.reason ?? null, turns: a.turns, in: a.tokens.in, out: a.tokens.out, ms: a.workMs });
   }
   // A copy of each file it made goes where they asked; nothing there is overwritten.
@@ -608,7 +612,7 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
   ];
 
   return {
-    tools, loaded, check, stop, answer, openFile, openFolder, dismiss, steer, report,
+    tools, loaded, check, stop, answer, openFile, openFolder, dismiss, steer, report, onEnd: (fn) => endHooks.push(fn),
     start, get: (id) => agents.get(String(id)), list: () => [...agents.values()],
     running: () => running().length,
     news: () => agentNews([...agents.values()], { launchAt }),

@@ -25,6 +25,9 @@ export const DEFERRED = [
   { name: 'save_skill', words: /\bskills?\b|\b(remember how|learn (how|this|to)|next time do)\b/i, what: 'Save a reusable skill: how to do something, for next time.' },
   { name: 'search_documents', words: /\b(documents?|docs?|pdfs?|my (files?|notes|report|papers?|contract|manual|warranty)|imported|the (report|contract|manual|warranty|paper))\b/i, what: 'Search the documents the user imported into CLU (their PDFs, Word files, notes) for passages.' },
   { name: 'draw', words: DRAW_WORDS, what: 'Draw on screen: diagrams, charts, maps, timelines, sketches, explanations with pictures.' },
+  // CLU: teams of specialists (team.mjs): only offered in full when a request talks about agents or the family.
+  { name: 'send_team', words: /\b(team|agents?|scout|builder|writer|reviewer|tidier|specialists?|delegat\w*|in the background|hand (it|this) off)\b/i, what: 'Split a job into steps for specialist agents (Scout, Builder, Writer, Reviewer, Tidier) that build on each other.' },
+  { name: 'team_status', words: /\b(team|agents?|scout|builder|writer|reviewer|tidier|how is it going|progress)\b/i, what: 'How a team job of specialist agents is going.' },
 ];
 
 const textOf = (c) => (typeof c === 'string' ? c : Array.isArray(c) ? c.filter((x) => x?.type === 'text').map((x) => x.text).join(' ') : '');

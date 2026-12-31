@@ -26,13 +26,17 @@ export const JOB_OF = { scout: 'web', builder: 'code', reviewer: 'code', tidier:
 /** The crew: specialists with a model of their own (crew = { id: 'provider:model' }), or else the one hybrid models set
  *  for their kind of job (heavy = { kind: 'provider:model' }, passed only while hybrid is on), that can run now.
  *  Each has spec (parsed), slot (the effort slot it thinks with) and via ('own' | 'hybrid'). */
-export function activeCrew(crew, canRun = () => true, heavy = null) {
+// CLU: chatModel true: a specialist with no model of its own (and none from hybrid models) works on the chat's own
+// model (via 'chat', spec null: the agents' usual model), so the family is there with only the local model set up.
+// Before, such a specialist wasn't on the crew at all, and with one local model nobody was.
+export function activeCrew(crew, canRun = () => true, heavy = null, { chatModel = false } = {}) {
   const out = [];
   for (const s of SUBAGENTS) {
     const own = parseSpec(crew?.[s.id]), kind = JOB_OF[s.id], mine = own && canRun(own.provider, own.model);
     const h = !mine && heavy && kind ? parseSpec(heavy[kind]) : null;
     if (mine) out.push({ ...s, spec: own, slot: `sub_${s.id}`, via: 'own' });
     else if (h && canRun(h.provider, h.model)) out.push({ ...s, spec: h, slot: kind, via: 'hybrid' });
+    else if (chatModel) out.push({ ...s, spec: null, slot: null, via: 'chat' });
   }
   return out;
 }
@@ -56,7 +60,7 @@ export function crewText(crew, nameOf = (spec) => spec, mode = 'ask') {
   const when = mode === 'auto'
     ? 'Proactive delegation is on: besides when they ask, hand work to a specialist on your own when it is long, hands-off or has separate parts (research, building, writing, reviewing, tidying), and not when it is a quick answer or needs the screen. This replaces the rule about asking first; the launch on screen is your reply, so say nothing more.'
     : 'Delegate only when they ask for an agent or for work in the background.';
-  return `Subagents (specialists you can hand work to: send_agent with subagent set to one of these; each runs on its own model, in the background, and you may start up to ${MAX_AT_ONCE} at once for separate parts of one request). ${when}\n${crew.map((s) => `- ${s.id}: ${s.hint} (${nameOf(s.spec)})`).join('\n')}`;
+  return `Subagents (specialists you can hand work to: send_agent with subagent set to one of these, each in the background; you may start up to ${MAX_AT_ONCE} at once for separate parts of one request). For work in stages, where one specialist needs another's results (research then writing, building then reviewing), use send_team: it runs the steps in order, passes each one the results and files of the steps it needs, runs independent steps at once, and can end with the Reviewer checking the work. ${when}\n${crew.map((s) => `- ${s.id}: ${s.hint} (${s.spec ? nameOf(s.spec) : 'on your own model'})`).join('\n')}`;
 }
 
 // Words that point at a specialist beyond the job kind (route.mjs jobKinds says web or code).

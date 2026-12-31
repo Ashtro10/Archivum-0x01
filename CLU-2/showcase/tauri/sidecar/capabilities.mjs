@@ -38,6 +38,23 @@ const NATIVE = {
   use_connection: { kind: 'external', permission: 'yes', online: true, timeoutMs: 120_000, verify: "the connection's answer" },
   schedule_job: { kind: 'change', timeoutMs: 5_000, verify: 'the saved job' },
 };
+/** A tool's fallbacks (other tools that can do the same job), for the guard's advice when it fails. */
+export const fallbacksOf = (name) => NATIVE[name]?.fallback ?? [];
+/** Whether a tool only looks (safe to try again after a passing failure). */
+export const readsOnly = (name) => (NATIVE[name]?.kind ?? 'read') === 'read' && !NATIVE[name]?.permission;
+
+// CLU Stage 3: what kind of failure an error is, from its message. transient: worth one more try (a timeout, a dropped
+// connection, too many requests, a server error); dependency: something CLU needs is missing (not installed, not
+// found, no model); permission: the user or a safety rule said no; unsupported: this can't be done this way.
+export function classifyFailure(err) {
+  const m = String(err?.message ?? err ?? '');
+  if (/^Blocked for safety|said no|not allowed|permission|denied|EACCES|EPERM|Allow File Edits/i.test(m)) return 'permission';
+  if (/timed? ?out|ETIMEDOUT|ECONNRESET|ECONNREFUSED|EAI_AGAIN|socket hang up|network|fetch failed|\b(429|500|502|503|504)\b|too many requests|temporarily|try again|overloaded/i.test(m)) return 'transient';
+  if (/not installed|ENOENT|not found|no such|missing|isn't on this computer|not available|no model|cannot find/i.test(m)) return 'dependency';
+  if (/not supported|unsupported|can't do|cannot do|only works|isn't possible/i.test(m)) return 'unsupported';
+  return 'other';
+}
+
 const DEFAULT_NATIVE = { kind: 'read', permission: 'none', online: false, timeoutMs: 30_000, verify: "the tool's own result" };
 
 /** A zod schema as JSON Schema (or null when it can't be expressed). */

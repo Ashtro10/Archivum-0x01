@@ -13,6 +13,18 @@
 // last for the whole request.
 // It only refuses; it never changes what a tool does when it runs.
 
+import { classifyFailure, fallbacksOf, readsOnly } from './capabilities.mjs';
+
+// CLU Stage 3: after a failure, what kind it was and what else could do the job, added to the error the model sees,
+// so it recovers instead of repeating itself or giving up. A tool that only looks is tried once more after a passing
+// failure (a timeout, a dropped connection, a server error); nothing that changes anything is ever tried again.
+export const RETRY_MS = 1500;
+export function advice(name, err) {
+  const kind = classifyFailure(err), alt = fallbacksOf(name);
+  const what = { transient: 'a passing failure (network, timeout or a busy server)', dependency: 'something it needs is missing', permission: 'not allowed: do not try another way around it; tell the user', unsupported: "it can't be done this way", other: 'a failure' }[kind];
+  return `[${kind}: ${what}${kind !== 'permission' && alt.length ? `; instead try ${alt.join(' or ')}` : ''}${kind !== 'permission' ? '; or the capabilities tool, for another way' : ''}]`;
+}
+
 export const GUARD_LIMITS = { perTarget: 3, perRequest: 5 };
 // Tools whose failures count toward stopping the request (file and command work, where loops did harm).
 const COUNTED = new Set(['read_file', 'list_files', 'search_files', 'find_files', 'write_file', 'edit_file', 'run_command']);
@@ -89,11 +101,20 @@ export function createToolGuard({ scope = () => 0, target = () => null, exists =
         const st = state();
         const info = check(tool.name, args, st);
         try {
-          const out = await run.call(tool, args, ctx);
+          let out;
+          try { out = await run.call(tool, args, ctx); }
+          catch (err) {
+            if (!readsOnly(tool.name) || classifyFailure(err) !== 'transient' || ctx?.signal?.aborted) throw err;
+            await new Promise((res) => setTimeout(res, RETRY_MS));
+            out = await run.call(tool, args, ctx); // once only
+          }
           if (PROGRESS.has(tool.name)) { st.failed.clear(); st.perTarget.clear(); st.counted = 0; st.last = ''; }
           return out;
         } catch (err) {
           failed(tool.name, args, err, info, st);
+          if (err instanceof Error && !/^\[(transient|dependency|permission|unsupported|other):/m.test(err.message) && !/^(This exact call|.* has already failed|edit_file on)/.test(err.message)) {
+            try { err.message = `${err.message}\n${advice(tool.name, err)}`; } catch {}
+          }
           throw err;
         }
       },

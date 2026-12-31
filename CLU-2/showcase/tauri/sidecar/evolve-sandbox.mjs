@@ -102,7 +102,7 @@ const waiting = new Map(); let n = 0, start = null;
 rl.on('line', (l) => { let m; try { m = JSON.parse(l); } catch { return; } if (m.type === 'start') start?.(m.input); else if (m.type === 'fetched') { const w = waiting.get(m.id); if (w) { waiting.delete(m.id); w(m); } } });
 const input = await new Promise((r) => { start = r; });
 const response = (m) => ({ ok: !!m.ok, status: m.status ?? 0, text: async () => { if (m.error) throw new Error(m.error); return m.body ?? ''; }, json: async () => { if (m.error) throw new Error(m.error); return JSON.parse(m.body ?? 'null'); } });
-const brokered = (url, init = {}) => new Promise((r) => { const id = ++n; waiting.set(id, (m) => r(response(m))); out({ type: 'fetch', id, url: String(url), method: init.method ?? 'GET' }); });
+const brokered = (url, init = {}) => new Promise((r, j) => { const id = ++n; waiting.set(id, (m) => (m.error ? j(new Error(m.error)) : r(response(m)))); out({ type: 'fetch', id, url: String(url), method: init.method ?? 'GET' }); });
 const mocked = (mock) => async (url) => {
   if (mock === 'down') throw new Error('network error: the service is down');
   const key = Object.keys(mock || {}).find((k) => String(url).startsWith(k));

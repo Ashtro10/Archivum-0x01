@@ -148,6 +148,11 @@ export function createEvolution({ dir, read, write, now = () => Date.now(), newI
       journal('attempt.move', { actor: by, subject: id, text: `${a.history.at(-1).from} → ${to}${note ? `: ${note}` : ''}` });
       return { ...a };
     },
+    /** A journal entry for events outside an attempt's states (the registry: integrity, disable, remove). */
+    note(kind, { actor = 'clu', subject = '', text = '' } = {}) {
+      if (!/^skill\.[a-z-]+$/.test(kind)) throw new Error(`Unknown journal entry ${kind}.`);
+      return journal(kind, { actor, subject, text });
+    },
     /** A test's result on an attempt (what was tested, passed or not, a short detail). */
     test(id, { name, ok, detail = '', ms = 0 }) {
       const a = need(id);

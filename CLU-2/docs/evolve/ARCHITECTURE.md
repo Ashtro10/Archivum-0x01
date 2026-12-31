@@ -90,7 +90,7 @@ A proposal that touches these files is refused before it's written.
 | 1 | Architecture, persistent history | Done (`eca707a`) |
 | 2 | Gap detection, planning | Done (this round, below) |
 | 3 | Skill generation, isolated verification (Linux boundary; Windows refused until its launcher exists) | Done for Linux (this round, below); the Windows launcher is round 3b |
-| 4 | Registry, versions, rollback | Not started |
+| 4 | Registry, versions, rollback | Done (this round, below) |
 | 5 | Self-improvement analysis, core patch proposals | Not started |
 | 6 | Learning, performance evaluation | Not started |
 | 7 | Interface, Windows packaging | Not started |
@@ -183,3 +183,41 @@ hashed) is part of round 4.
 - A real model writing the code: how well the local 4B model does is untested, and the original CLU measured small models writing little working code.
 - Live tests through the broker against the real service.
 - Activation, installation and hot registration (round 4).
+
+## Round 4: the registry (`evolve-registry.mjs`; `tooldefer.mjs` `extra()`)
+
+| Part | How it works |
+| ---- | ------------ |
+| **Installing** | A verified attempt's files are copied to a temporary folder, locked (SHA-256 of each file in `files.lock`) and renamed into `Data/evolution/skills/<name>/<version>/`, then recorded in `registry.json`. If the history refuses the activation, the install is undone (no files, no entry) |
+| **Who switches it on** | The owner, from the tray menu: "Switch On New Ability" or "Discard" appear while one is waiting. CLU on its own only at level 3, and only for a new skill with no network. Anything with network access, or replacing a version, needs the owner. A name used by one of CLU's own tools is refused: a built-in can't be shadowed |
+| **Hot registration** | Active skills join CLU's own tool set through its new `extra()` (no second registry, no restart). The agent is rebuilt when the set changes. They're offered only where a sandbox exists |
+| **Running** | Every call runs in the sandbox. Its network goes through CLU's broker, only to the hosts the owner granted, https only, through CLU's URL safety checks and the system proxy, with no redirects, 10 s and 200 KB |
+| **Integrity** | The lock is checked at load and before every run. A changed file switches the skill off and keeps it off until its files match again |
+| **Versions and rollback** | A new version keeps the old one; rollback returns to it, and its attempt is marked rolled back; removal deletes every version, and the journal keeps the record. Enable, disable, rollback and removal are owner-only (`evolve:enable`, `disable`, `rollback`, `remove`, from the app) |
+| **Telemetry and failure monitoring** | Runs, failures, the last error and the time; three failures in a row switch the skill off, recorded. Calls also go through CLU's usual tool record |
+| **Demonstration** | Once switched on, CLU runs the skill once and says the result |
+| **Reuse** | The registry survives a restart; active skills are tools in later conversations and are counted by the gap detector, so the same request becomes a duplicate |
+
+**Tested** (`test/evolve-registry.test.mjs`, real sandbox, a stand-in for the network):
+
+- **Approval:** a skill with network access needs the owner; CLU alone only at level 3 and only without network; a refused install leaves nothing behind; a built-in's name is refused.
+- **Installing:** atomic, locked, the attempt activated.
+- **Running:** as a CLU tool in the sandbox; another host is refused and never requested.
+- **Integrity:** a changed file switches the skill off; restored, the owner can switch it on again.
+- **Versions:** a new version needs the owner; rollback works.
+- **Failures:** three in a row switch the skill off, and it is no longer offered.
+- **Removal:** works.
+- **Restart:** the installed skills come back.
+
+**In the real sidecar with a stand-in model**, the ISS request at level 2:
+
+- Planned, built and tested, then waiting for the owner, with the menu item "Switch On New Ability "iss_position" (uses api.wheretheiss.at)".
+- After approving it from the menu: installed and activated.
+- The next request's tool list included `iss_position`.
+- **The first run:** its request reached the network through the broker and the system proxy. This container's network refuses `api.wheretheiss.at` (HTTP 403), so the run failed and said so. **A live ISS position has not been seen.**
+
+**Not done in round 4:**
+
+- The panel view of skills, versions and history (round 7); only the tray menu's approvals exist.
+- Isolated dependency installs after approval.
+- The Windows sandbox (round 3b): until it exists, evolved skills are neither tested nor offered on Windows.

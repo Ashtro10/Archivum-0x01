@@ -43,7 +43,9 @@ export const drewLately = (messages = [], n = 6) => usedLately(messages, DEFERRE
  * set({ words, messages, local }): fills the array for this request; returns { full: [...], short: [...] } names.
  * A call to a short tool loads the full one.
  */
-export function createToolSet(all, { guard = (fn) => fn, log = () => {}, deferred = DEFERRED, hidden = () => false } = {}) {
+// extra(): tools that come and go while CLU runs (Project Evolve's activated skills, evolve-registry.mjs), added on
+// each fill, after the fixed ones.
+export function createToolSet(all, { guard = (fn) => fn, log = () => {}, deferred = DEFERRED, hidden = () => false, extra = () => [] } = {}) {
   const defs = deferred.map((d) => ({ ...d, full: all.find((t) => t.name === d.name) })).filter((d) => d.full);
   const fullOf = new Set(defs.map((d) => d.full));
   const rest = all.filter((t) => !fullOf.has(t));
@@ -69,9 +71,11 @@ export function createToolSet(all, { guard = (fn) => fn, log = () => {}, deferre
     // CLU: hidden(name, words, messages): also told this request's words (the device tools are offered only when it's
     // about this computer).
     const hide = (n) => hidden(n, words, messages);
-    if (!local) { list.push(...all.filter((t) => !hide(t.name))); return; }
+    const more = () => { const names = new Set(list.map((t) => t.name)); for (const t of extra()) if (!names.has(t.name) && !hide(t.name)) list.push(t); };
+    if (!local) { list.push(...all.filter((t) => !hide(t.name))); more(); return; }
     list.push(...rest.filter((t) => !hide(t.name)));
     for (const d of defs) if (!hide(d.name)) list.push(want.has(d.name) ? d.full : shorts.get(d.name));
+    more();
   }
   fill();
   return {
@@ -85,5 +89,7 @@ export function createToolSet(all, { guard = (fn) => fn, log = () => {}, deferre
     },
     /** The tools a short form loaded during this request. */
     get loaded() { return [...loaded]; },
+    /** Rebuild the list now (the extra tools changed). */
+    refresh: () => fill(),
   };
 }

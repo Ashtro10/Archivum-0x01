@@ -46,7 +46,7 @@ import { cleanWakeName, wakeName } from './wakename.mjs';
 import { KEY_NAME as SYNC_KEY, MIN_PASSPHRASE, checkFolder, folderReady, merge as syncMerge, newDevice, prepareFolder, readRemotes, suggestFolders, tooMuchGone, writeOwn } from './sync.mjs';
 import { EMOTES, EchoFilter, ReplyStream } from './reply.mjs';
 import { downloadModel, isReady, modelDir, sizeLabel, totalBytes } from './voicemodel.mjs';
-import { copyText, createTools, expand, fitImage, formatWindows, imageBlock, oneYesNoAtATime, winOpen } from './tools.mjs';
+import { copyText, createTools, expand, fitImage, formatWindows, guardFetch, imageBlock, oneYesNoAtATime, winOpen } from './tools.mjs';
 import { describeMarks } from './marks.mjs';
 import { faviconFor } from './draw.mjs';
 import { QUESTIONS, openNote, answerTurn, wantsSkip, endsChat, splitTurn, plain, stripNote, tourBeats, goalFrom, showcaseBeats } from './intro.mjs';
@@ -76,6 +76,9 @@ import { createImageGen, find as findImageGen } from './imagegen.mjs';
 import { createEvolution } from './evolve.mjs';
 import { developAsked, duplicateOf, evolvePlan, inventory } from './evolve-gap.mjs';
 import { forge } from './evolve-forge.mjs';
+import { createRegistry } from './evolve-registry.mjs';
+import { EnvHttpProxyAgent, fetch as undiciFetch } from 'undici';
+import { boundary as evolveBoundary } from './evolve-sandbox.mjs';
 import { createRemarks, settingsOf as remarksOf } from './remarks.mjs';
 import { createProactive, settingsOf as proactiveOf } from './proactive.mjs';
 import { FORMATION, createSuggestions, formationOf } from './suggestions.mjs';
@@ -269,6 +272,35 @@ const COMPANIONS_PATH = path.join(STORE_DIR, 'companions.json');
 // the conversation uses it yet; it never reaches a prompt.
 const evolution = (() => { try { return createEvolution({ dir: path.join(DATA_DIR, 'evolution'), read: (f, d) => readJson(f, { backup: true }) ?? d, write: (f, x) => writeJson(f, x, { backup: true }) }); } catch (e) { console.error('evolve', e); return null; } })();
 void evolution;
+// Round 4 (evolve-registry.mjs): installed evolved skills, offered as tools (toolSet's extra()) while their sandbox
+// exists; their network only to the hosts the owner granted, through CLU's URL checks, no redirects, 10 s, 200 KB.
+let evolveAgent = null;
+const evolveDispatcher = () => (evolveAgent ??= new EnvHttpProxyAgent({ headersTimeout: 10_000, bodyTimeout: 10_000 }));
+const evolveFetch = async (url) => {
+  const why = await guardFetch(url); if (why) throw new Error(why);
+  // Through the system's proxy settings when there are any, as CLU's other requests (agentstream.mjs).
+  const r = await undiciFetch(url, { redirect: 'manual', signal: AbortSignal.timeout(10_000), dispatcher: evolveDispatcher(), headers: { 'user-agent': 'CLU-evolved-skill/1.0', accept: 'application/json, text/plain;q=0.8' } });
+  return { ok: r.ok, status: r.status, body: (await r.text()).slice(0, 200_000) };
+};
+const registry = evolution ? (() => { try { return createRegistry({ dir: path.join(DATA_DIR, 'evolution', 'skills'), registryFile: path.join(DATA_DIR, 'evolution', 'registry.json'), evolution,
+  builtins: () => tools.map((t) => t.name), read: (f, d) => readJson(f, { backup: true }) ?? d, write: (f, x) => writeJson(f, x, { backup: true }), fetcher: evolveFetch,
+  onChange: () => { try { toolSet?.refresh(); } catch {} } }); } catch (e) { console.error('evolve registry', e); return null; } })() : null;
+const evolvedToolCache = new Map(); // name@version → CLU's tool object
+function evolvedTools() {
+  if (!registry || evolveBoundary().kind === 'none') return []; // no sandbox here: evolved skills aren't offered
+  return registry.active().map((sk) => {
+    const key = `${sk.name}@${sk.active}`;
+    if (!evolvedToolCache.has(key)) {
+      const m = sk.versions.find((v) => v.version === sk.active)?.manifest ?? {};
+      const shape = Object.fromEntries(Object.entries(m.parameters ?? {}).slice(0, 12).map(([k, d]) => [k, z.any().optional().describe(String(d).slice(0, 160))]));
+      evolvedToolCache.set(key, { name: sk.name, label: sk.name.replace(/_/g, ' '),
+        description: `${String(m.description ?? '').slice(0, 300)} Returns: ${String(m.output ?? '').slice(0, 200)}. (An ability CLU developed itself; it runs in a sandbox${sk.network.length ? `, with network access only to ${sk.network.join(', ')}` : ''}.)`,
+        parameters: z.object(shape),
+        execute: async (args, ctx) => JSON.stringify(await registry.run(sk.name, args ?? {}, { signal: ctx?.signal })) });
+    }
+    return evolvedToolCache.get(key);
+  });
+}
 const companions = createCompanionStore({ read: () => readJson(COMPANIONS_PATH, { backup: true }), write: (d) => writeJson(COMPANIONS_PATH, d, { backup: true }) });
 // CLU 2: CLU's private talks with ISHA and MALVEX, word for word (companions.mjs createTranscripts): for the user to read
 // in the panel (Memory → Companions), never given to a model.
@@ -1114,6 +1146,7 @@ const toolSet = createToolSet(tools, {
     || (DEVICE_TOOLS.has(name) && !DEVICE_WORDS.test(words) && !DEVICE_TOOL_LIST.some((d) => usedLately(msgs, d))),
   guard: (fn) => function guarded(...args) { if (companionOn()) { logLine('companion_tool_refused', { tool: 'deferred', persona: persona() }); throw new Error(COMPANION_REFUSAL); } return fn.apply(this, args); },
   log: (k, d) => logLine(k, d),
+  extra: () => evolvedTools(),
 });
 
 // The step trail: plan_steps names the parts; a part marked "now" ticks off when the other tool calls of that
@@ -1389,7 +1422,7 @@ function thinkingFor(slot, provider, model) {
 }
 let agentInstructions = null; // the standing instructions the current agent was made with
 let agentTools = null; // which hidden-unless-useful tools were shown when it was made
-const toolsShown = () => `${documents.list().length ? 'documents' : ''}|${toolRecord.off().join(',')}`;
+const toolsShown = () => `${documents.list().length ? 'documents' : ''}|${toolRecord.off().join(',')}|${evolvedTools().map((t) => t.name).join(',')}`;
 function makeAgent(cc) {
   agentInstructions = standing(); agentTools = toolsShown();
   const m = getModel(config.model);
@@ -2346,6 +2379,26 @@ function evolveTurn(text) {
   logLine('evolve_asked', { started: !evolution.paused() && !evolveJob && !dup, duplicate: dup?.id ?? dup?.name ?? null });
   if (!evolution.paused() && !evolveJob && !dup) evolveInBackground(String(text)).catch((e) => console.error('evolve', e));
 }
+// Round 4: a verified skill is switched on straight away only at level 3 and only if it needs no network and replaces
+// nothing; otherwise it waits for the owner (the tray menu: Switch On / Discard). Switched on, it is shown working once.
+async function afterVerified(attemptId) {
+  const c = registry?.check(attemptId);
+  if (!c?.ok) { if (c) say(`I can't switch it on: ${c.reason}`); return; }
+  if (!c.needsOwner && evolution.level() >= 3) return switchOn(attemptId, 'clu');
+  say(`"${c.name}" is ready to switch on, and${c.reason ? ` it ${c.reason}, so` : ''} it needs your OK: Switch On in CLU's menu.`);
+  menu();
+}
+async function switchOn(attemptId, by) {
+  let done;
+  try { done = registry.install(attemptId, { by }); } catch (e) { say(`I couldn't switch it on: ${String(e.message).slice(0, 200)}`); return; }
+  logLine('evolve_install', { attempt: attemptId, name: done.name, version: done.version, by, previous: done.previous });
+  menu();
+  if (evolveBoundary().kind === 'none') { say(`"${done.name}" is installed, but generated code can't run safely on this computer yet.`); return; }
+  try {
+    const out = await registry.run(done.name, {});
+    say(`"${done.name}" is switched on. A first run: ${JSON.stringify(out).slice(0, 240)}`);
+  } catch (e) { say(`"${done.name}" is switched on, but its first run failed: ${String(e.message).slice(0, 200)}`); }
+}
 // What CLU can do now, for Evolve: its tools, skills and activated evolved abilities (names and descriptions).
 const evolveInventory = () => inventory({ tools: tools.map((t) => ({ name: t.name, description: t.description })), skills: listSkills(),
   evolved: evolution.list({ status: ['activated'] }).map((a) => ({ name: a.plan?.name ?? a.id, description: `${a.plan?.objective ?? a.goal}` })) });
@@ -2368,13 +2421,14 @@ async function evolveInBackground(task) {
       const f = await forge({ evolution, attemptId: r.attempt.id, model, dir: path.join(DATA_DIR, 'evolution', 'candidates'), signal: ctl.signal });
       logLine('evolve_forge', { outcome: f.outcome, attempt: r.attempt.id, version: f.version ?? null, repairs: f.attempt?.repairs ?? null, ms: Date.now() - t0 });
       const fm = {
-        verified: () => `Built and tested "${r.plan.name}": ${f.results.length} tests passed in the sandbox${f.attempt.repairs ? `, after ${f.attempt.repairs} repair${f.attempt.repairs === 1 ? '' : 's'}` : ''}. It isn't switched on yet: that step isn't built.`,
+        verified: () => `Built and tested "${r.plan.name}": ${f.results.length} tests passed in the sandbox${f.attempt.repairs ? `, after ${f.attempt.repairs} repair${f.attempt.repairs === 1 ? '' : 's'}` : ''}.`,
         failed: () => `I couldn't build "${r.plan.name}" so that it passes its tests (${f.version ?? 0} version${f.version === 1 ? '' : 's'} tried): ${String(f.problems?.[0] ?? '').slice(0, 160)}. I kept the attempts for a look.`,
         'needs-approval': () => `"${r.plan.name}" would need ${r.plan.dependencies.map((d) => d.name).join(', ')}. I won't install anything without your approval, so it's waiting.`,
         'no-boundary': () => `I can't test generated code safely on this computer yet (${f.problems[0]}), so "${r.plan.name}" stays a plan.`,
         cancelled: () => null,
       }[f.outcome]?.();
       if (fm) say(fm);
+      if (f.outcome === 'verified') await afterVerified(r.attempt.id);
       return;
     }
     const msg = {
@@ -3445,6 +3499,9 @@ function menu() {
     ...(SNAP_OK ? [{ id: 'snap', label: 'Ask About an Area…', accel: keys().snap }] : []),
     { id: 'stop', label: 'Stop', enabled: busy },
     { id: 'diagnostics', label: 'Save Diagnostics…', enabled: !diagnosing },
+    // Project Evolve: abilities waiting for the owner's OK, and pausing work under way (additions only while relevant).
+    ...(evolution ? evolution.list({ status: 'verified' }).slice(0, 3).flatMap((a) => [{ sep: true }, { id: `evolve:approve:${a.id}`, label: `Switch On New Ability "${a.plan?.name ?? a.id}"${a.plan?.permissions?.network?.length ? ` (uses ${a.plan.permissions.network.join(', ')})` : ''}` }, { id: `evolve:reject:${a.id}`, label: `Discard "${a.plan?.name ?? a.id}"` }]) : []),
+    ...(evolveJob ? [{ id: 'evolve:pause', label: 'Pause Evolution' }] : evolution?.paused() ? [{ id: 'evolve:resume', label: 'Resume Evolution' }] : []),
     ...(update.available ? [{ sep: true }, { id: 'install_update', label: update.page ? `Get CLU ${update.available}…` : update.installing ? `Installing ${update.available}…` : `Install Update ${update.available} and Restart`, enabled: !update.installing }] : []),
     { sep: true },
     { id: 'quit', label: 'Quit CLU' },
@@ -3710,6 +3767,14 @@ async function onMenu(id, via) {
   else if (id === 'stop') { endLive(via === 'esc' ? 'esc' : 'stop'); const cancelled = busy; if (busy) logLine('stopped', { by: via === 'esc' ? 'esc' : 'stop' }); endIntro(); controller?.abort(); speech.stop(); ink.stop(cancelled); holdWake(false); }
   // CLU Project Evolve: the owner's controls (from the app's menu or panel, never from the model): pause, resume, level.
   else if (id === 'evolve:pause' || id === 'evolve:resume') { if (evolution) { const c = evolution.setPaused(id === 'evolve:pause', { by: 'owner' }); if (id === 'evolve:pause') evolveJob?.ctl.abort(); logLine('evolve_owner', { [id.slice(7)]: true, cancelled: c.length }); } }
+  else if (id.startsWith('evolve:approve:') && registry) switchOn(id.slice(15), 'owner').catch((e) => console.error('evolve', e));
+  else if (id.startsWith('evolve:reject:') && evolution) { try { evolution.move(id.slice(14), 'rejected', { by: 'owner', note: 'discarded from the menu' }); logLine('evolve_owner', { rejected: id.slice(14) }); } catch (e) { panelNote(String(e.message), true); } menu(); }
+  else if (/^evolve:(enable|disable|rollback|remove):/.test(id) && registry) {
+    const [, act, name] = id.split(':');
+    try { if (act === 'rollback') registry.rollback(name, { by: 'owner' }); else if (act === 'remove') registry.remove(name, { by: 'owner' }); else registry.setEnabled(name, act === 'enable', { by: 'owner' }); logLine('evolve_owner', { [act]: name }); }
+    catch (e) { panelNote(String(e.message), true); }
+    menu();
+  }
   else if (/^evolve:level:[1-4]$/.test(id)) { if (evolution) { evolution.setLevel(Number(id.slice(13)), { by: 'owner' }); logLine('evolve_owner', { level: Number(id.slice(13)) }); } }
   else if (id === 'new') {
     endIntro();

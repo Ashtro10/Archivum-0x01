@@ -103,6 +103,15 @@ jobs:
           cargo build --release --locked --manifest-path ../src-tauri/sandbox-win/Cargo.toml --target x86_64-pc-windows-msvc
           export ROAMIES_SANDBOX="$(cygpath -w "$PWD/../src-tauri/sandbox-win/target/x86_64-pc-windows-msvc/release/roamies-sandbox.exe")"
           "$ROAMIES_SANDBOX" check
+          # Diagnosis: a trivial Node script under each launcher variant (exit code and output), so a failure can be traced.
+          node --input-type=module -e "
+            import { spawnSync } from 'node:child_process'; import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';
+            const d = fs.mkdtempSync(path.join(os.tmpdir(), 'clu-diag-')); fs.mkdirSync(path.join(d, 'data')); fs.writeFileSync(path.join(d, 'p.mjs'), 'process.stdout.write(\"alive\")');
+            const env = Object.fromEntries(['APPDATA', 'LOCALAPPDATA', 'SystemRoot', 'TEMP', 'TMP', 'USERPROFILE'].map((k) => [k, process.env[k]]).filter(([, v]) => v));
+            for (const v of [[], ['--ui', 'none'], ['--ui', 'all'], ['--console', 'hidden'], ['--no-job'], ['--ui', 'none', '--no-job'], ['--diagnose-no-container'], ['--diagnose-no-container', '--no-job']]) {
+              const r = spawnSync(process.env.ROAMIES_SANDBOX, ['run', '--dir', d, '--write', path.join(d, 'data'), '--wall-ms', '15000', '--cpu-ms', '5000', '--mem-mb', '512', ...v, '--', process.execPath, path.join(d, 'p.mjs')], { encoding: 'utf8', env, timeout: 30000 });
+              console.log('variant [' + (v.join(' ') || 'default') + ']: exit ' + r.status + ' (0x' + (r.status >>> 0).toString(16) + ') ' + JSON.stringify((r.stdout + r.stderr).trim().slice(0, 200)));
+            }"
           node test/evolve-sandbox.test.mjs
           node test/evolve-forge.test.mjs
           node test/evolve-registry.test.mjs

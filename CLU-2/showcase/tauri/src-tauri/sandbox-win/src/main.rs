@@ -66,10 +66,14 @@ mod win {
     // The only variables passed in (see the top of this file). Sorted, as Windows expects of an environment block.
     const ENV_KEEP: [&str; 6] = ["APPDATA", "LOCALAPPDATA", "SystemRoot", "TEMP", "TMP", "USERPROFILE"];
 
-    pub struct Opts { dir: PathBuf, write: PathBuf, wall_ms: u32, cpu_ms: u64, mem_mb: usize, program: PathBuf, args: Vec<String> }
+    // ui: "basic" (default: no clipboard, global atoms, system or display settings, no logging off), "all" (also no
+    // desktops or outside USER handles), "none". console: "none" (default: DETACHED_PROCESS, stdio pipes only) or
+    // "hidden" (a new console with no window). job: on (default) or off. The non-defaults exist for diagnosis on CI.
+    pub struct Opts { dir: PathBuf, write: PathBuf, wall_ms: u32, cpu_ms: u64, mem_mb: usize, program: PathBuf, args: Vec<String>, ui: String, console: String, job: bool, container: bool }
 
     pub fn parse(a: &[String]) -> Result<Opts, String> {
         let mut dir = None; let mut write = None; let (mut wall, mut cpu, mut mem) = (20_000u32, 10_000u64, 512usize);
+        let (mut ui, mut console, mut job, mut container) = ("basic".to_string(), "none".to_string(), true, true);
         let mut i = 0;
         while i < a.len() {
             let v = || a.get(i + 1).cloned().ok_or_else(|| format!("{} needs a value", a[i]));
@@ -79,6 +83,11 @@ mod win {
                 "--wall-ms" => { wall = v()?.parse().map_err(|_| "bad --wall-ms")?; i += 2; }
                 "--cpu-ms" => { cpu = v()?.parse().map_err(|_| "bad --cpu-ms")?; i += 2; }
                 "--mem-mb" => { mem = v()?.parse().map_err(|_| "bad --mem-mb")?; i += 2; }
+                "--ui" => { ui = v()?; if !["basic", "all", "none"].contains(&ui.as_str()) { return Err("bad --ui".into()); } i += 2; }
+                "--console" => { console = v()?; if !["none", "hidden"].contains(&console.as_str()) { return Err("bad --console".into()); } i += 2; }
+                "--no-job" => { job = false; i += 1; }
+                // Diagnosis only (CI's table): no AppContainer at all. CLU never passes it (evolve-sandbox.mjs).
+                "--diagnose-no-container" => { container = false; i += 1; }
                 "--" => { i += 1; break; }
                 x => return Err(format!("unknown option {x}")),
             }
@@ -89,7 +98,7 @@ mod win {
         let write = std::fs::canonicalize(write.ok_or("no --write")?).map_err(|e| format!("--write: {e}"))?;
         if !write.starts_with(&dir) { return Err("--write must be inside --dir".into()); }
         if !(1_000..=600_000).contains(&wall) || !(100..=600_000).contains(&cpu) || !(32..=4096).contains(&mem) { return Err("limits out of range".into()); }
-        Ok(Opts { dir, write, wall_ms: wall, cpu_ms: cpu, mem_mb: mem, program, args: rest[1..].to_vec() })
+        Ok(Opts { dir, write, wall_ms: wall, cpu_ms: cpu, mem_mb: mem, program, args: rest[1..].to_vec(), ui, console, job, container })
     }
 
     fn wide(s: &str) -> Vec<u16> { s.encode_utf16().chain(std::iter::once(0)).collect() }
@@ -185,9 +194,13 @@ mod win {
             lim.BasicLimitInformation.PerProcessUserTimeLimit = (o.cpu_ms as i64) * 10_000;
             lim.ProcessMemoryLimit = o.mem_mb * 1024 * 1024;
             SetInformationJobObject(job, JobObjectExtendedLimitInformation, &lim as *const _ as *const c_void, size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32).map_err(|e| format!("job limits: {e}"))?;
-            let ui = JOBOBJECT_BASIC_UI_RESTRICTIONS { UIRestrictionsClass: JOB_OBJECT_UILIMIT_DESKTOP | JOB_OBJECT_UILIMIT_DISPLAYSETTINGS | JOB_OBJECT_UILIMIT_EXITWINDOWS
-                | JOB_OBJECT_UILIMIT_GLOBALATOMS | JOB_OBJECT_UILIMIT_HANDLES | JOB_OBJECT_UILIMIT_READCLIPBOARD | JOB_OBJECT_UILIMIT_SYSTEMPARAMETERS | JOB_OBJECT_UILIMIT_WRITECLIPBOARD };
-            SetInformationJobObject(job, JobObjectBasicUIRestrictions, &ui as *const _ as *const c_void, size_of::<JOBOBJECT_BASIC_UI_RESTRICTIONS>() as u32).map_err(|e| format!("job UI limits: {e}"))?;
+            let basic = JOB_OBJECT_UILIMIT_DISPLAYSETTINGS | JOB_OBJECT_UILIMIT_EXITWINDOWS | JOB_OBJECT_UILIMIT_GLOBALATOMS | JOB_OBJECT_UILIMIT_READCLIPBOARD
+                | JOB_OBJECT_UILIMIT_SYSTEMPARAMETERS | JOB_OBJECT_UILIMIT_WRITECLIPBOARD;
+            let class = match o.ui.as_str() { "all" => basic | JOB_OBJECT_UILIMIT_DESKTOP | JOB_OBJECT_UILIMIT_HANDLES, "basic" => basic, _ => JOB_OBJECT_UILIMIT(0) };
+            if class.0 != 0 {
+                let ui = JOBOBJECT_BASIC_UI_RESTRICTIONS { UIRestrictionsClass: class };
+                SetInformationJobObject(job, JobObjectBasicUIRestrictions, &ui as *const _ as *const c_void, size_of::<JOBOBJECT_BASIC_UI_RESTRICTIONS>() as u32).map_err(|e| format!("job UI limits: {e}"))?;
+            }
 
             // Its only handles: this launcher's stdin, stdout and stderr.
             let std = [GetStdHandle(STD_INPUT_HANDLE), GetStdHandle(STD_OUTPUT_HANDLE), GetStdHandle(STD_ERROR_HANDLE)];
@@ -202,7 +215,7 @@ mod win {
             let mut buf = vec![0u8; size];
             let list = LPPROC_THREAD_ATTRIBUTE_LIST(buf.as_mut_ptr() as *mut c_void);
             InitializeProcThreadAttributeList(Some(list), 3, None, &mut size).map_err(|e| format!("attributes: {e}"))?;
-            UpdateProcThreadAttribute(list, 0, ATTR_SECURITY_CAPABILITIES, Some(&mut caps as *mut _ as *const c_void), size_of::<SECURITY_CAPABILITIES>(), None, None).map_err(|e| format!("container attribute: {e}"))?;
+            if o.container { UpdateProcThreadAttribute(list, 0, ATTR_SECURITY_CAPABILITIES, Some(&mut caps as *mut _ as *const c_void), size_of::<SECURITY_CAPABILITIES>(), None, None).map_err(|e| format!("container attribute: {e}"))?; }
             UpdateProcThreadAttribute(list, 0, ATTR_CHILD_PROCESS_POLICY, Some(&policy as *const _ as *const c_void), size_of::<u32>(), None, None).map_err(|e| format!("child policy: {e}"))?;
             if !handles.is_empty() { UpdateProcThreadAttribute(list, 0, ATTR_HANDLE_LIST, Some(handles.as_ptr() as *const c_void), handles.len() * size_of::<HANDLE>(), None, None).map_err(|e| format!("handle list: {e}"))?; }
 
@@ -221,12 +234,12 @@ mod win {
             let app = wide_path(&prog); let cwd = wide_path(&o.dir);
             let mut pi: PROCESS_INFORMATION = zeroed();
             let made = CreateProcessW(PCWSTR(app.as_ptr()), Some(PWSTR(cmd.as_mut_ptr())), None, None, !handles.is_empty(),
-                EXTENDED_STARTUPINFO_PRESENT | CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT | CREATE_NO_WINDOW,
+                EXTENDED_STARTUPINFO_PRESENT | CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT | if o.console == "hidden" { CREATE_NO_WINDOW } else { DETACHED_PROCESS },
                 Some(env.as_ptr() as *const c_void), PCWSTR(cwd.as_ptr()), &si.StartupInfo, &mut pi);
             DeleteProcThreadAttributeList(list);
             let _ = FreeSid(sid);
             made.map_err(|e| format!("starting it in the container: {e}"))?;
-            if let Err(e) = AssignProcessToJobObject(job, pi.hProcess) { let _ = TerminateProcess(pi.hProcess, 125); return Err(format!("job: {e}")); }
+            if o.job { if let Err(e) = AssignProcessToJobObject(job, pi.hProcess) { let _ = TerminateProcess(pi.hProcess, 125); return Err(format!("job: {e}")); } }
             ResumeThread(pi.hThread);
             let _ = CloseHandle(pi.hThread);
             let w = WaitForSingleObject(pi.hProcess, o.wall_ms);

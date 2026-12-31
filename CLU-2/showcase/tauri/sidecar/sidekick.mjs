@@ -2420,7 +2420,10 @@ async function switchOn(attemptId, by) {
   menu();
   if (evolveBoundary().kind === 'none') { say(`"${done.name}" is installed, but generated code can't run safely on this computer yet.`); return; }
   try {
-    const out = await registry.run(done.name, {});
+    // CLU: the first run uses the plan's first test input (with none, a real model's converter failed its demo on "invalid
+    // temperature value"), so what is shown is the ability doing what it was made for.
+    const sample = evolution.get(attemptId)?.plan?.tests?.find((t) => t.input && typeof t.input === 'object' && Object.keys(t.input).length)?.input ?? {};
+    const out = await registry.run(done.name, sample);
     say(`"${done.name}" is switched on. A first run: ${JSON.stringify(out).slice(0, 240)}`);
   } catch (e) { say(`"${done.name}" is switched on, but its first run failed: ${String(e.message).slice(0, 200)}`); }
 }
@@ -2509,7 +2512,16 @@ async function evolveInBackground(task) {
   const ctl = new AbortController(), job = evolveJob = { ctl, task }, t0 = Date.now();
   try {
     while (busy && !ctl.signal.aborted) await new Promise((r) => setTimeout(r, 500)); // after the reply: the chat first
-    const model = async ({ system, text }) => (await oneShot({ ...(await sideRoute()), system, text, signal: ctl.signal })).text;
+    // CLU: Evolve's calls are long (a plan, a skill and its tests): on a model on this computer they take minutes on the
+    // processor, as the chat's own replies may (LOCAL_STALL_MS); a real Qwen3 4B plan took 155 s on 4 cores.
+    // They want JSON or code back, not reasoning: thinking off on a model on this computer (convo.mjs noThinkFetch, as
+    // Conversation Mode; not through Free Claude Code). Measured on a real Qwen3 4B, 4 cores: the skill and its tests
+    // took over 600 s thinking, 144 s without.
+    const model = async ({ system, text }) => { const r = await sideRoute(); const quick = onThisComputer() && serverFor(servers(), config.model)?.id !== FCC.id;
+      // No thinking level of its own (chatThinking null): the side call would send the chat's ("low"), and noThinkFetch
+      // leaves a request that already says how to think alone. What was sent is logged (evolve_call).
+      const seen = (inner) => async (url, init = {}) => { try { const j = JSON.parse(init.body); logLine('evolve_call', { reasoning: j.reasoning_effort ?? null }); } catch { /* not JSON */ } return inner(url, init); };
+      return (await oneShot({ ...r, ...(quick ? { chatThinking: null, fetch: seen(noThinkFetch(r.fetch ?? plainTransport, { log: (k, d) => logLine(k, d) })) } : {}), system, text, signal: ctl.signal, timeoutMs: onThisComputer() ? LOCAL_STALL_MS : 300_000 })).text; };
     const search = tools.find((t) => t.name === 'web_search');
     const research = search ? async (q) => textOf(await search.execute({ query: q, max_results: 5 }, { signal: AbortSignal.any([ctl.signal, AbortSignal.timeout(30_000)]), toolCallId: `evolve-${Date.now()}` })) : null;
     const inv = evolveInventory();
@@ -2774,7 +2786,11 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     // CLU performance overhaul: reading (until the first token, again after each tool) and writing have their own limits
     // (budget.mjs): the reading limit follows the prompt's size and this model's measured reading speed.
     const local = onThisComputer(), model = config.model;
-    const estTokens = () => (lastInput?.session === session?.id && lastInput?.tokens ? lastInput.tokens : approxTokens(session?.messages ?? []) + 3000);
+    // CLU: the request's real size once it's sent (system prompt and tool definitions included, prompt_parts): the
+    // estimate before counted the conversation and a flat 3,000, so a 9,500-token request on a laptop's processor got a
+    // 140 s reading limit and "stopped answering" before its first word (measured with a real Qwen3 4B).
+    let sentTokens = 0;
+    const estTokens = () => Math.max(sentTokens, lastInput?.session === session?.id && lastInput?.tokens ? lastInput.tokens : approxTokens(session?.messages ?? []) + 3000);
     const override = local ? (process.env.CLU2_LOCAL_STALL_MS ? LOCAL_STALL_MS : 0) : (process.env.CLU2_STALL_MS ? STALL_MS : 0); // tests set them shorter
     let readMsNow = 0, fails = null; stallPhase = null; stallMs = 0; clearTimeout(loadingTimer); loadingTimer = null;
     // CLU round 3: a model on this computer can take a while to read before its first word: after 5 s the panel says
@@ -2804,7 +2820,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     // CLU 2: reasoning in the stream is the model working (the watchdog waits on); a keep-alive ping isn't.
     onModelActivity = () => { mark('firstReasoning'); watch?.event({ type: 'model_activity' }); };
     let calls = 0;
-    onModelCall = (init) => { calls++; mark('modelStart'); const p = promptParts(init?.body); if (p) logLine('prompt_parts', { turn, call: calls, mode: mode?.mode ?? null, ...p }); };
+    onModelCall = (init) => { calls++; mark('modelStart'); const p = promptParts(init?.body); if (p) { logLine('prompt_parts', { turn, call: calls, mode: mode?.mode ?? null, ...p }); if (p.estTokens > sentTokens) { sentTokens = p.estTokens; watch?.reread?.(); logLine('read_limit', { turn, tokens: sentTokens, ms: readMsNow }); } } };
     onModelHeaders = () => mark('headers');
     // CLU round 3: the provider budget (budget.mjs): failed responses from the model's server, counted as they happen.
     fails = providerBudget({ local });

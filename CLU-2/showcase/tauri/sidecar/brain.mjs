@@ -52,11 +52,18 @@ async function once({ system, text, provider, model, cc, credsFor, cwd, signal, 
  * Resolves { text, model }.
  */
 export async function oneShot(o) {
-  const signal = AbortSignal.any([AbortSignal.timeout(TIMEOUT_MS), ...(o.signal ? [o.signal] : [])]);
+  // CLU: o.timeoutMs for long one-off work (Project Evolve's plans and code: 2-3 minutes on a laptop's CPU), and a call
+  // the deadline cut off says so; it used to come back as a cut-off answer that wouldn't parse ("No plan.").
+  const ms = o.timeoutMs ?? TIMEOUT_MS, deadline = AbortSignal.timeout(ms);
+  const signal = AbortSignal.any([deadline, ...(o.signal ? [o.signal] : [])]);
   const first = summaryModelFor(o.provider, o.model);
+  const late = () => Object.assign(new Error(`the model took longer than ${Math.round(ms / 1000)} s`), { code: 'timeout' });
   try {
-    return { text: await (o.run ?? once)({ ...o, model: first, signal }), model: first };
+    const text = await (o.run ?? once)({ ...o, model: first, signal });
+    if (deadline.aborted) throw late();
+    return { text, model: first };
   } catch (e) {
+    if (deadline.aborted && !o.signal?.aborted) throw e?.code === 'timeout' ? e : late();
     if (first === o.model || signal.aborted) throw e;
     console.error(`[brain] ${first} failed (${String(e?.message ?? e).slice(0, 120)}); retrying on ${o.model}`);
     return { text: await (o.run ?? once)({ ...o, signal }), model: o.model };

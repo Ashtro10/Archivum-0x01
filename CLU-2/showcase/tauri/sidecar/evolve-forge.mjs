@@ -49,11 +49,19 @@ export function staticCheck(code, { hosts = [], file = 'skill.mjs', tmpDir } = {
 
 /** The two files from the model's answer: fenced blocks labelled skill.mjs and tests.mjs (or JSON {skill, tests}). */
 export function parseFiles(text) {
-  const s = String(text ?? '');
+  // CLU: a real Qwen3 4B labels each file with a block holding only its name, then writes the code in the next block:
+  // the name-only block is a label, not an empty file.
+  let s = String(text ?? '').replace(/```(?:js|javascript|mjs)?[ \t]*\n[ \t]*(?:\/\/\s*)?((?:skill|tests)\.mjs)[ \t]*\n```\s*\n(?=```)/gi, '$1\n');
   const block = (name) => new RegExp('```(?:js|javascript|mjs)?\\s*(?://\\s*)?' + name.replace('.', '\\.') + '\\s*\\n([\\s\\S]*?)```', 'i').exec(s)?.[1]
     ?? new RegExp(name.replace('.', '\\.') + '[^\\n]*\\n```(?:js|javascript|mjs)?\\s*\\n([\\s\\S]*?)```', 'i').exec(s)?.[1];
   let skill = block('skill.mjs'), tests = block('tests.mjs');
   if (!skill || !tests) { try { const j = JSON.parse(s.slice(s.indexOf('{'), s.lastIndexOf('}') + 1)); skill ??= j.skill; tests ??= j.tests; } catch {} }
+  // Unlabelled: the two code blocks told apart by what they are (a default async function; a default array of cases).
+  if (!skill?.trim() || !tests?.trim()) {
+    const blocks = [...s.matchAll(/```(?:js|javascript|mjs)?[ \t]*\n([\s\S]*?)```/gi)].map((m) => m[1]).filter((b) => b.trim().length > 20);
+    skill = skill?.trim() ? skill : blocks.find((b) => /export\s+default\s+(?:async\s+)?function/.test(b));
+    tests = tests?.trim() ? tests : blocks.find((b) => /export\s+default\s*\[/.test(b));
+  }
   return { skill: skill?.trim() ?? '', tests: tests?.trim() ?? '' };
 }
 
@@ -66,12 +74,41 @@ tests.mjs: \`export default [ { name, params, mock, failure, check({ value, erro
   return { system: lessons ? `${system}\n\n${String(lessons).slice(0, 600)}` : system, text };
 }
 
+/** The parameters a skill takes, from its passing tests (normal cases first): name → description, with an example. */
+export function paramsFrom(results, planned = {}) {
+  const out = {};
+  const ordered = [...(results ?? [])].filter((r) => r.passed).sort((a, b) => Number(!!a.failureCase) - Number(!!b.failureCase));
+  for (const r of ordered) for (const [k, v] of Object.entries(r.params ?? {})) {
+    if (k in out) continue;
+    const said = typeof planned?.[k] === 'string' && !/^what it is$/i.test(planned[k].trim()) ? planned[k].trim() : '';
+    const kind = v === null ? 'value' : typeof v === 'number' ? 'number' : typeof v === 'boolean' ? 'true or false' : v === 'a list' ? 'list' : v === 'object' ? 'object' : 'text';
+    out[k] = `${said ? `${said}; ` : ''}${kind}${['number', 'text', 'true or false'].includes(kind) ? `, e.g. ${JSON.stringify(v)}` : ''}`.slice(0, 160);
+  }
+  return out;
+}
+
 /** Whether a test run shows the objective met: every case passed, enough cases, a passing failure case. → [] or reasons. */
-export function judge(results, plan) {
+// CLU: what to do about JavaScript's commonest errors, said plainly for the repair (a real Qwen3 4B kept a const it then
+// changed through four versions while told the message and the line).
+const HINTS = [
+  [/Assignment to constant variable/i, 'a const can\'t be changed: declare it with let (let { x } = params), or copy it into a let variable first.'],
+  [/(\w+) is not defined/i, 'something is used that was never declared or imported (there are no imports): declare it in skill.mjs.'],
+  [/Cannot read propert(?:y|ies) of (?:undefined|null)/i, 'a value is undefined there: check params and each step\'s result before using a property of it.'],
+  [/is not a function/i, 'something called as a function isn\'t one: check its name and what it is.'],
+  [/is not iterable/i, 'a for…of or spread is over something that isn\'t a list: check it is an array first.'],
+  [/Unexpected token|JSON/i, 'the text being parsed isn\'t JSON: check the response before calling r.json().'],
+  [/took longer than \d+ ms/i, 'it never finished: a loop that doesn\'t end, or a promise never resolved.'],
+];
+const hintFor = (why) => HINTS.find(([re]) => re.test(String(why)))?.[1] ?? '';
+export function judge(results, plan, skill = '') {
   if (!Array.isArray(results)) return ['The tests gave no results.'];
   const out = [];
   const failedCases = results.filter((r) => !r.passed);
-  for (const r of failedCases) out.push(`Test "${r.name}" failed: ${r.why}`);
+  // CLU: the line an error came from, quoted (a real model repeated "Assignment to constant variable" four times when it
+  // was told only the message).
+  const lines = String(skill).split('\n');
+  const quote = (why) => String(why).replace(/\[at skill\.mjs line (\d+)\]/, (m, n) => (lines[n - 1] != null ? `[at skill.mjs line ${n}: \`${lines[n - 1].trim().slice(0, 160)}\`]` : m));
+  for (const r of failedCases) { const h = hintFor(r.why); out.push(`Test "${r.name}" failed: ${quote(r.why)}${h ? ` Fix: ${h}` : ''}`); }
   if (results.length < Math.max(3, plan.tests.length)) out.push(`Only ${results.length} test cases; the plan has ${plan.tests.length} (at least 3 needed).`);
   if (!results.some((r) => r.failureCase && r.passed)) out.push('No passing failure case (the service down or bad data must give a clear error, not a made-up result).');
   return out;
@@ -100,7 +137,9 @@ export async function forge({ evolution, attemptId, model, dir, repairs = 3, sig
       if (evolution.paused()) throw Object.assign(new Error('paused'), { cancelled: true });
       version++;
       const vdir = path.join(dir, attemptId, `v${version}`);
-      const files = parseFiles(await model(prompt));
+      const answer = await model(prompt);
+      const files = parseFiles(answer);
+      fs.mkdirSync(vdir, { recursive: true }); fs.writeFileSync(path.join(vdir, 'answer.txt'), String(answer).slice(0, 200_000)); // CLU: the model's own answer, for a look later
       if (signal?.aborted || evolution.paused()) throw Object.assign(new Error(signal?.aborted ? 'cancelled' : 'paused'), { cancelled: true });
       fs.mkdirSync(vdir, { recursive: true });
       fs.writeFileSync(path.join(vdir, 'skill.mjs'), files.skill || '// (no skill.mjs in the answer)\n');
@@ -117,11 +156,18 @@ export async function forge({ evolution, attemptId, model, dir, repairs = 3, sig
         const run = await runSandboxed({ dir: vdir, entry: 'harness.mjs', input: { mode: 'test' }, limits, signal });
         if (run.refused) { problems = [run.error]; break; }
         if (!run.ok) problems = [`The tests didn't run: ${run.error}`];
-        else { results = run.result; problems = judge(results, plan); }
+        else { results = run.result; problems = judge(results, plan, files.skill); }
         evolution.test(attemptId, { name: `v${version} sandboxed tests`, ok: !problems.length, detail: problems.length ? problems.slice(0, 3).join(' ') : `${results.length} cases passed`, ms: run.ms });
         fs.writeFileSync(path.join(vdir, 'report.json'), JSON.stringify({ version, problems, results, ms: run.ms, timedOut: run.timedOut, fetches: run.fetches }, null, 2));
       } else fs.writeFileSync(path.join(vdir, 'report.json'), JSON.stringify({ version, problems }, null, 2));
       if (!problems.length) {
+        // CLU: the tool's parameters are the ones its passing tests used (a real Qwen3 4B's plan said {"param": "what it
+        // is"} while its code read temperature and unit, so CLU's model called it wrongly). The plan's words describe them.
+        const used = paramsFrom(results, plan.parameters);
+        if (Object.keys(used).length) {
+          const mf = path.join(vdir, 'manifest.json');
+          fs.writeFileSync(mf, JSON.stringify({ ...JSON.parse(fs.readFileSync(mf, 'utf8')), parameters: used }, null, 2));
+        }
         a = evolution.move(attemptId, 'verified', { by, generated: { version, dir: vdir, tests: results.length }, ms: Date.now() - t0 });
         return { outcome: 'verified', attempt: a, version, dir: vdir, results };
       }

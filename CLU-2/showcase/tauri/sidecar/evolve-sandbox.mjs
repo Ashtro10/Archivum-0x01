@@ -135,6 +135,8 @@ const mocked = (mock) => async (url) => {
   const r = mock[key]; if (r === 'down') throw new Error('network error: the service is down');
   return response({ ok: (r.status ?? 200) < 400, status: r.status ?? 200, body: typeof r.body === 'string' ? r.body : JSON.stringify(r.body ?? null) });
 };
+// CLU: where in skill.mjs an error was thrown ("at skill.mjs line 30"), so a repair can be told the line, not only the message.
+const lineOf = (e) => { const m = /skill\\.mjs:(\\d+):\\d+/.exec(String(e && e.stack || '')); return m ? ' [at skill.mjs line ' + m[1] + ']' : ''; };
 const timeout = (p, ms, what) => Promise.race([p, new Promise((_, j) => setTimeout(() => j(new Error(what + ' took longer than ' + ms + ' ms')), ms))]);
 try {
   const skill = (await import('./skill.mjs')).default;
@@ -148,11 +150,17 @@ try {
     if (!Array.isArray(cases) || !cases.length) throw new Error('tests.mjs exports no test cases');
     const results = [];
     for (const c of cases) {
-      let value, error = null;
-      try { value = await timeout(Promise.resolve(skill(c.params ?? {}, clu(mocked(c.mock)))), 5000, 'the skill'); } catch (e) { error = String(e && e.message || e); }
+      // CLU: the check gets the error's own message; where it was thrown goes only into why (for the repair).
+      let value, error = null, at = '';
+      try { value = await timeout(Promise.resolve(skill(c.params ?? {}, clu(mocked(c.mock)))), 5000, 'the skill'); } catch (e) { error = String(e && e.message || e); at = lineOf(e); }
       let passed = false, why = '';
-      try { passed = !!(await c.check({ value, error })); if (!passed) why = error ? 'check failed (it threw: ' + error + ')' : 'check failed on ' + JSON.stringify(value)?.slice(0, 200); } catch (e) { why = 'the check threw: ' + String(e && e.message || e); }
-      results.push({ name: String(c.name || 'case').slice(0, 120), failureCase: !!c.failure, passed, why: why.slice(0, 300) });
+      // CLU: a check written as (value, error) instead of ({ value, error }) is read as written (a real Qwen3 4B wrote
+      // that, so every test of a correct skill failed). A test still passes only if its own check says so.
+      try { passed = !!(await c.check({ value, error })); if (!passed && c.check.length >= 1 && !/^\\s*(?:async\\s*)?\\(\\s*\\{/.test(String(c.check))) passed = !!(await c.check(value, error)); if (!passed) why = error ? 'check failed (it threw: ' + error + at + ')' : 'check failed on ' + JSON.stringify(value)?.slice(0, 200); } catch (e) { why = 'the check threw: ' + String(e && e.message || e); }
+      // CLU: the parameters it was called with (names and plain example values), so the tool's description matches the code.
+      const ex = (v) => (typeof v === 'string' ? v.slice(0, 40) : typeof v === 'number' || typeof v === 'boolean' ? v : Array.isArray(v) ? 'a list' : v === null ? null : typeof v);
+      const params = c.params && typeof c.params === 'object' && !Array.isArray(c.params) ? Object.fromEntries(Object.entries(c.params).slice(0, 12).map(([k, v]) => [String(k).slice(0, 40), ex(v)])) : {};
+      results.push({ name: String(c.name || 'case').slice(0, 120), failureCase: !!c.failure, passed, why: why.slice(0, 300), params });
     }
     out({ type: 'done', ok: true, result: results });
   }

@@ -144,6 +144,16 @@ const noBroker = await runSandboxed({ dir: asks, entry: 'probe.mjs' });
 assert.equal(noBroker.result.ok, false); assert.match(noBroker.result.error, /no network/);
 ok('the network only through CLU\'s broker (it decides); without one, every fetch is refused');
 
+// CLU Phase 8: checks written (value, error) as a real Qwen3 4B wrote them are read as written; a wrong check still fails.
+{
+  const { HARNESS } = await import('../evolve-sandbox.mjs');
+  const d = cand('checks', ''); fs.writeFileSync(path.join(d, 'harness.mjs'), HARNESS);
+  fs.writeFileSync(path.join(d, 'skill.mjs'), 'export default async function ({ t, unit }) { if (typeof t !== "number") throw new Error("bad"); return unit === "C" ? t * 9 / 5 + 32 : (t - 32) * 5 / 9; }');
+  fs.writeFileSync(path.join(d, 'tests.mjs'), 'export default [{ name: "pos", params: { t: 100, unit: "C" }, check: (value) => value === 212 }, { name: "obj", params: { t: 32, unit: "F" }, check: ({ value }) => value === 0 }, { name: "fail", params: { t: "x" }, failure: true, check: (value, error) => !!error && value === undefined }, { name: "wrong", params: { t: 0, unit: "C" }, check: (value) => value === 99 }];');
+  const r = await runSandboxed({ dir: d, entry: 'harness.mjs', input: { mode: 'test' } });
+  assert.deepEqual(r.result.map((x) => [x.name, x.passed]), [['pos', true], ['obj', true], ['fail', true], ['wrong', false]]);
+  ok('a check written (value, error) is read as written; ({ value }) as before; a wrong check still fails');
+}
 delete process.env.CLU_TEST_SECRET;
 fs.rmSync(scratch, { recursive: true, force: true });
 console.log('evolve-sandbox (round 3) tests: passed');

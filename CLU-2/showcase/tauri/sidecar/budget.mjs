@@ -67,6 +67,8 @@ export function phasedWatch({ readMs, gapMs, onStall, onFirst = () => {}, now = 
       arm();
     },
     stop() { done = true; clearTimeout(timer); },
+    /** CLU: the reading limit again, from readMs() now (the request's real size is known once it's sent). */
+    reread() { if (!done && phase === 'reading') arm(); },
   };
 }
 

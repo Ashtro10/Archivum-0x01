@@ -462,3 +462,24 @@ The Windows results are whatever that CI step reports; nothing about Windows iso
 Each was fixed in the commits after `8b5d11d`.
 
 Not run on a real laptop yet.
+
+## Phase 8: verified with a real local model
+
+The rounds above were tested with scripted model answers. Phase 8 ran Project Evolve in the real sidecar against **real Ollama 0.40.26 serving Qwen3 4B (Q4_K_M, 32k context) on 4 CPU cores** (no GPU). This is the same family as the owner's local model; the laptop has more cores, so it should be somewhat faster. Each run below asked, in the chat, "CLU, you don't currently know how to convert … Develop that capability." at autonomy level 3. Every failure was traced to a cause and fixed, not worked around. The sandbox and the approval rules were never relaxed.
+
+| Run | What happened | Cause | Fix |
+| --- | ------------- | ----- | --- |
+| 1 | "I couldn't make a plan I'd trust: No plan." | One-off model calls had a fixed 120 s limit; the plan took 155 s on this CPU | `oneShot` takes a time limit, and Evolve uses the local allowance (10 min). A call cut off by its deadline says "took longer than N s" instead of handing back a cut-off answer. A failed plan call records its real reason; an unparseable answer records its start and length |
+| 2–3 | Plan accepted; writing the code ran past 10 minutes | Qwen3 thinks by default: thousands of tokens of reasoning before the code | Thinking is off for Evolve's calls on a model on this computer (Conversation Mode's own `noThinkFetch`, sent with no inherited thinking level). Code writing went from over 600 s to about 60–90 s per version |
+| 4 | 4 versions "skill.mjs is empty" | The model writes each file's name in a code block of its own, then the code in the next block | `parseFiles` reads that layout, and tells unlabelled blocks apart by content. Each version now keeps the model's raw answer (`answer.txt`) |
+| 5–6 | The tests ran in the sandbox; "Assignment to constant variable" in all 4 versions | The repair feedback gave only the error message | The harness reports the line in `skill.mjs` and the repair quotes it; the commonest JavaScript errors also get a one-line fix hint |
+| 7 | Plan refused twice: no failure-case test | The check missed wordings like "out of range" or "negative" | Broader wording, and the refusal shows an example failure-case test |
+| 8 | Roman numerals: no version passed a single test (wrong algorithm as well as the const bug) | The limit of a 4B model with thinking off on that task | None: CLU correctly refused to switch on code that fails its tests |
+| T1 | Plan refused: "Reuse names things CLU doesn't have: JSON, Math" | Built-ins listed as reuse and as dependencies; the prompt's example host was copied | Built-ins are dropped from reuse and dependencies, placeholder hosts from network, and the prompt examples are empty lists |
+| T2 | Correct skill, every test "check failed on 212" | The model wrote its checks as `(value, error)`; the harness passes `({ value, error })` | The harness reads either form. A check still passes only if it says so; a wrong check still fails |
+| T3 | The failure case failed | My line-number change had altered the error message the check compares | The check gets the original message; the line goes only into the repair feedback |
+| T4 | **Built, 3 sandboxed tests passed, switched on (level 3, no network)**; the demo run failed | The demo ran with empty parameters | The demo uses the plan's first test input |
+| T4, reuse | In a fresh conversation the model **chose the new tool by itself**, but sent `{"param": "100 Celsius"}`; the request had also first stopped with "stopped answering for 2 minutes" | (a) The tool's parameter description came from the plan's placeholder, while the code read `temperature` and `unit`. (b) CLU's reading limit estimated the conversation plus a flat 3,000 tokens; the real request was 9,542 (the system prompt and 41 tool definitions), so it allowed 140 s | (a) The tool's parameters come from the ones its passing tests used. (b) The reading limit is set again from the request's real size once it is sent (`phasedWatch.reread`): 402 s for that request. **This is very likely a cause of the "Ollama timeout" on a laptop's processor** |
+| T5 | **Clean, start to finish in 2 min 14 s**: planned, written, 3 sandboxed tests passed, switched on, first run `{"converted": 77}` for 25 °C; parameters `temperature` (number, e.g. 25), `unit` (text, e.g. "Celsius") | | |
+
+**What a 4B model can and can't do here:** small, self-contained abilities (a unit converter) are built and verified within minutes. Harder ones (a full Roman numeral converter) failed every version. CLU refused them, kept every version for a look, and said why. No code that failed its own tests was ever switched on.

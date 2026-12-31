@@ -123,7 +123,8 @@ ok('a repeat is a duplicate; "already possible" opens nothing; an unacceptable p
   const side = fs.readFileSync(new URL('../sidekick.mjs', import.meta.url), 'utf8');
   assert.match(side, /evolution && !companionOn\(\) && persona\(\) === 'clu' && developAsked\(turnWords\)\) return evolveTurn\(text\)/);
   assert.match(side, /while \(busy && !ctl\.signal\.aborted\) await/, 'after the reply: the chat first');
-  assert.match(side, /oneShot\(\{ \.\.\.\(await sideRoute\(\)\), system, text, signal: ctl\.signal \}\)/, 'the existing side model call, cancellable');
+  assert.match(side, /oneShot\(\{ \.\.\.r, \.\.\.\(quick \? \{ chatThinking: null, fetch: seen\(noThinkFetch\(r\.fetch \?\? plainTransport/, 'the existing side model call, thinking off on a model on this computer');
+  assert.match(side, /signal: ctl\.signal, timeoutMs: onThisComputer\(\) \? LOCAL_STALL_MS : 300_000/, 'cancellable, with the local allowance');
   assert.match(side, /evolution\.setPaused\(id === 'evolve:pause', \{ by: 'owner' \}\)/); assert.match(side, /evolution\.setLevel\(Number\(id\.slice\(13\)\), \{ by: 'owner' \}\)/);
   assert(!/name: '(evolve|set_evolution|approve)/.test(side), 'no model tool for Evolve\'s controls');
   ok('wired: CLU only; reply first, work after on the side route (cancellable); pause and level from the app\'s menu only');
@@ -131,3 +132,21 @@ ok('a repeat is a duplicate; "already possible" opens nothing; an unacceptable p
 await flushWrites();
 fs.rmSync(dir, { recursive: true, force: true });
 console.log('evolve-gap (round 2) tests: passed');
+
+// CLU Phase 8 (found with a real Qwen3 4B on a CPU): a slow one-off call is reported as slow, never as a cut-off answer;
+// Evolve's calls can take longer; a small model's built-in "dependencies" and example hosts are dropped.
+{
+  const { oneShot } = await import('../brain.mjs');
+  const slow = (ms, text = '{"objective":"x"}') => async ({ signal }) => { await new Promise((r, j) => { const t = setTimeout(r, ms); signal.addEventListener('abort', () => { clearTimeout(t); j(Object.assign(new Error('aborted'), { name: 'AbortError' })); }); }); return text; };
+  await assert.rejects(oneShot({ provider: 'local', model: 'm', run: slow(400), timeoutMs: 100 }), /took longer than 0 s|took longer than/);
+  const ok2 = await oneShot({ provider: 'local', model: 'm', run: slow(150), timeoutMs: 2000 });
+  assert.equal(ok2.text, '{"objective":"x"}');
+  const cut = async () => '{"objective": "half'; // what a cut-off stream returned
+  const { parsePlan: pp } = await import('../evolve-gap.mjs');
+  assert.equal(pp(await cut()), null);
+  const p = pp(JSON.stringify({ name: 'roman_numerals', dependencies: [{ name: 'json', why: 'tests' }, { name: 'Math' }, { name: 'satellite.js', why: 'orbits' }], permissions: { network: ['exact.host.names', 'api.example.com', 'api.wheretheiss.at'] } }));
+  assert.deepEqual(p.dependencies.map((d) => d.name), ['satellite.js'], 'built-ins are not packages');
+  assert.deepEqual(pp(JSON.stringify({ name: 'temp', reuse: ['JSON', 'Math', 'web_search'] })).reuse, ['web_search'], 'nor something to reuse');
+  assert.deepEqual(p.permissions.network, ['api.wheretheiss.at'], 'example hosts dropped');
+  console.log('  ok a slow call is "took longer", a longer allowance lets it finish; built-in "dependencies" and example hosts are dropped');
+}

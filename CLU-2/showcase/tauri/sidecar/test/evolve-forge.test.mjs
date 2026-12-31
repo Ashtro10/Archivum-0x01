@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createEvolution } from '../evolve.mjs';
-import { forge, judge, parseFiles, staticCheck } from '../evolve-forge.mjs';
+import { forge, judge, paramsFrom, parseFiles, staticCheck } from '../evolve-forge.mjs';
 import { boundary } from '../evolve-sandbox.mjs';
 import { flushWrites, readJson, writeJson } from '../store.mjs';
 
@@ -50,13 +50,22 @@ ok('static filters: imports, dynamic imports, process, eval, global fetch, undec
 const answer = (skill, tests) => `Here you go.\n\`\`\`js skill.mjs\n${skill}\n\`\`\`\n\n\`\`\`js tests.mjs\n${tests}\n\`\`\``;
 assert.deepEqual(parseFiles(answer('A', 'B')), { skill: 'A', tests: 'B' });
 assert.deepEqual(parseFiles('skill.mjs:\n```js\nA\n```\ntests.mjs:\n```js\nB\n```'), { skill: 'A', tests: 'B' });
+// CLU Phase 8: a real Qwen3 4B writes each name in a block of its own, then the code in the next; or no names at all.
+assert.deepEqual(parseFiles('```javascript\nskill.mjs\n```\n\n```javascript\nexport default async function (p, clu) { return 1; }\n```\n\n```javascript\ntests.mjs\n```\n```javascript\nexport default [{ name: "a" }];\n```'),
+  { skill: 'export default async function (p, clu) { return 1; }', tests: 'export default [{ name: "a" }];' });
+assert.deepEqual(parseFiles('Here:\n```js\nexport default [{ name: "t" }];\n```\n```js\nexport default async function (p) { return p; }\n```'), { skill: 'export default async function (p) { return p; }', tests: 'export default [{ name: "t" }];' });
 const plan = { name: 'iss_position', objective: 'Report where the ISS is now', solution: 'Fetch the position from a JSON API.', parameters: {}, output: 'latitude, longitude, altitude, time',
   permissions: { network: [HOST], files: { read: [], write: [] }, commands: false }, dependencies: [], tests: [{ name: 'returns coordinates', expect: 'in range' }, { name: 'altitude', expect: '370-460 km' }, { name: 'service down', expect: 'clear error' }] };
 assert.deepEqual(judge([{ name: 'a', passed: true }, { name: 'b', passed: true }, { name: 'c', passed: true, failureCase: true }], plan), []);
 assert.match(judge([{ name: 'a', passed: true }, { name: 'b', passed: true }, { name: 'c', passed: true }], plan).join(' '), /No passing failure case/, 'all green without a failure case is not enough');
 assert.match(judge([{ name: 'a', passed: true }, { name: 'c', passed: true, failureCase: true }], plan).join(' '), /Only 2 test cases/);
+// CLU Phase 8: the line an error came from is quoted from the code, for the repair.
+assert.match(judge([{ name: 'convert', passed: false, why: 'check failed (it threw: Assignment to constant variable. [at skill.mjs line 2])' }], plan, 'const { n } = p;\n  n -= 1;').join(' '), /\[at skill\.mjs line 2: `n -= 1;`\]\) Fix: a const can't be changed: declare it with let/);
 ok('the answer\'s two files are found; a run passes only with every case passing, enough cases and a passing failure case');
 
+// CLU Phase 8: the tool's parameters are the ones its passing tests used (normal cases first), the plan's words kept.
+assert.deepEqual(paramsFrom([{ passed: true, failureCase: true, params: { temperature: 'invalid', unit: 'C' } }, { passed: true, params: { temperature: 25, unit: 'Celsius' } }, { passed: false, params: { other: 1 } }], { param: 'what it is', unit: 'C or F' }),
+  { temperature: 'number, e.g. 25', unit: 'C or F; text, e.g. "Celsius"' });
 // ---- the forge, with a scripted model ----
 const b = boundary();
 const dir = path.join(tmp, 'evo'), cands = path.join(tmp, 'candidates');

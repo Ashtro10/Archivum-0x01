@@ -58,3 +58,11 @@ assert.throws(() => checkGrid({ palette: { k: '#000', j: '#000000' }, rows: Arra
 assert.match(fs.readFileSync(new URL('../sidekick.mjs', import.meta.url), 'utf8'), /toolCallId: ctx\?\.toolCallId \?\? `pixel-/);
 ok('a blank picture (all see-through, or one colour) is refused (a real model sent an all-clear cat); showing it passes the request on to draw');
 console.log('pixel art tests: passed');
+// A real run: the picture was never shown, because the draw check wanted a query or url on the photo card; a picture
+// CLU made itself (a PNG data URL) now passes it.
+{
+  const { checkDraw } = await import('../draw.mjs');
+  assert.deepEqual(checkDraw({ beats: [{ say: 'x', marks: [{ kind: 'photo', title: 'Cat', localSrc: 'data:image/png;base64,AAAA', text: 'Cat' }] }] }), []);
+  assert.match(checkDraw({ beats: [{ say: 'x', marks: [{ kind: 'photo', title: 'Cat', localSrc: 'https://x/y.png' }] }] }).join(' '), /query/);
+  console.log('  ok a picture CLU made passes the photo card\'s check (only a PNG data URL); anything else still needs a query or url');
+}

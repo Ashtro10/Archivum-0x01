@@ -227,7 +227,7 @@ export function checkDraw(args) {
       if (m.kind === 'list') need(m.items?.length, 'items');
       if (m.kind === 'clip') need(m.title && m.text, 'title and text');
       if (m.kind === 'sources') need(m.sources?.length, 'sources');
-      if (m.kind === 'photo') need(m.query || m.url, 'query (a thing with a Wikipedia page) or url');
+      if (m.kind === 'photo') need(m.query || m.url || (typeof m.localSrc === 'string' && m.localSrc.startsWith('data:image/png;base64,')), 'query (a thing with a Wikipedia page) or url');
       if (m.kind === 'scroll' && m.dir === 'right') out.push(`${where}: dir for scroll is up or down.`);
       // The kinds with a structure of their own: each says what is wrong in words the model can fix.
       const more = CHECKS[m.kind] ?? (m.kind === 'photo' && m.labels ? CHECKS.labels : null);

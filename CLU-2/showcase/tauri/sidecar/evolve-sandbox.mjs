@@ -66,8 +66,10 @@ export function runSandboxed({ dir, entry, input = null, broker = null, limits =
   if (b.kind === 'none') return Promise.resolve({ ok: false, refused: true, error: `Not run: ${b.reason}.`, logs: [], fetches: [] });
   if (signal?.aborted) return Promise.resolve({ ok: false, refused: false, cancelled: true, error: 'cancelled before it started', logs: [], fetches: [] });
   const { ms = 20_000, cpuS = 10, heapMB = 96 } = limits;
-  const abs = path.resolve(dir), data = path.join(abs, 'data');
-  fs.mkdirSync(data, { recursive: true }); // must exist before start for Node's permission model to grant it
+  // The folder's full real path: on Windows a temp folder can come as a short 8.3 name (RUNNER~1), and Node's permission
+  // model compares paths as given, so a grant under the short name refused writes under the full one (Windows CI).
+  fs.mkdirSync(path.join(path.resolve(dir), 'data'), { recursive: true }); // must exist before start for the grant
+  const abs = fs.realpathSync.native(path.resolve(dir)), data = path.join(abs, 'data');
   // --preserve-symlinks(-main): Node doesn't resolve the real path of each folder from the drive's root (in a Windows
   // app container, looking at C:\ itself is refused, which stopped Node before it ran anything).
   const nodeArgs = [`--max-old-space-size=${heapMB}`, '--preserve-symlinks', '--preserve-symlinks-main', '--permission', `--allow-fs-read=${abs}`, `--allow-fs-write=${data}`, '--disallow-code-generation-from-strings', path.join(abs, entry)];

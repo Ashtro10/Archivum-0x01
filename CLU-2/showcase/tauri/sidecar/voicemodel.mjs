@@ -8,14 +8,26 @@ import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { dataPaths } from './datadir.mjs';
 
+// CLU: the model's owner rewrote its history on Hugging Face in December 2026: the revision pinned before
+// (8f23f0c…) no longer exists, so every file answered 404 and the download always failed ("Download failed. Check your
+// internet."), which also kept Ctrl+Alt from ever listening (voice starts only with the model ready). Pinned now to
+// 14bad59… (2026-12-23), whose INT8 encoder and decoder were re-quantised: new sizes and checksums, checked by
+// downloading them and transcribing a recording with the helper's own speech library ("One, two, three,").
 export const MODEL = {
   id: 'parakeet-tdt-0.6b-v3-int8',
-  base: 'https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx/resolve/8f23f0c03c8761650bdb5b40aaf3e40d2c15f1ce/',
+  base: 'https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx/resolve/14bad591109f9512ad41f964d38c55b3c5d4a67e/',
   files: [
-    { name: 'encoder-model.int8.onnx', size: 652183999, sha256: '6139d2fa7e1b086097b277c7149725edbab89cc7c7ae64b23c741be4055aff09' },
-    { name: 'decoder_joint-model.int8.onnx', size: 18202004, sha256: 'eea7483ee3d1a30375daedc8ed83e3960c91b098812127a0d99d1c8977667a70' },
+    { name: 'encoder-model.int8.onnx', size: 636386400, sha256: '9aae7296cc0207f48dab8f983a8a359ec21cf7bdc224d0e70af1a817681cc441' },
+    { name: 'decoder_joint-model.int8.onnx', size: 23543873, sha256: '4a4a463225c6fb65618ce2d26b4a38e825a372a170b7dcbc1cd23a3e6d6dc5b0' },
     { name: 'vocab.txt', size: 93939, sha256: 'd58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d' },
   ],
+  // File sets downloaded and verified by earlier versions (the old revision): still a working install, so nobody
+  // downloads 660 MB again because the pin moved.
+  accepted: [[
+    { name: 'encoder-model.int8.onnx', size: 652183999 },
+    { name: 'decoder_joint-model.int8.onnx', size: 18202004 },
+    { name: 'vocab.txt', size: 93939 },
+  ]],
 };
 
 export const totalBytes = (model = MODEL) => model.files.reduce((n, f) => n + f.size, 0);
@@ -32,7 +44,8 @@ const READY = 'ready.json';
 export function isReady(dir, model = MODEL) {
   try {
     if (JSON.parse(readFileSync(path.join(dir, READY), 'utf8')).id !== model.id) return false;
-    return model.files.every((f) => statSync(path.join(dir, f.name)).size === f.size);
+    const sizeOk = (f) => { try { return statSync(path.join(dir, f.name)).size === f.size; } catch { return false; } };
+    return [model.files, ...(model.accepted ?? [])].some((set) => set.every(sizeOk));
   } catch { return false; }
 }
 
@@ -47,7 +60,9 @@ const fail = (code, message) => Object.assign(new Error(message), { code });
 /**
  * Fetches every missing file, verifies it and writes the ready marker.
  * onProgress({ done, total }) runs often; throttle it in the caller.
- * Errors carry a code: 'disk' (not enough space), 'checksum', 'network' or 'aborted'.
+ * Errors carry a code: 'disk' (not enough space), 'checksum', 'network', 'missing' (the server has no such file: the
+ * pinned revision is gone, so retrying can't help and the message says to update CLU, not to check the internet) or
+ * 'aborted'. A 429 waits as long as the server's Retry-After says (up to a minute) before the next try.
  */
 export async function downloadModel(dir, { model = MODEL, onProgress = () => {}, signal, fetchImpl = fetch, retries = 4, retryDelay = 2000 } = {}) {
   await fs.mkdir(dir, { recursive: true });
@@ -84,6 +99,11 @@ export async function downloadModel(dir, { model = MODEL, onProgress = () => {},
           const res = await fetchImpl(model.base + f.name, { headers: start ? { Range: `bytes=${start}-` } : {}, signal, redirect: 'follow' });
           // 206: resuming. 200: the server sent it all, so start over. 416: what's there is already complete or wrong.
           if (res.status === 416) { await fs.rm(part, { force: true }); done -= start; onProgress({ done, total }); throw fail('network', 'Range not satisfiable'); }
+          if (res.status === 404 || res.status === 410) throw fail('missing', `${f.name}: HTTP ${res.status} from ${new URL(model.base).host}`);
+          if (res.status === 429) {
+            const ra = Number(res.headers?.get?.('retry-after'));
+            throw Object.assign(fail('network', 'HTTP 429 (too many requests)'), { wait: Number.isFinite(ra) && ra > 0 ? Math.min(ra, 60) * 1000 : null });
+          }
           if (!res.ok || !res.body) throw fail('network', `HTTP ${res.status}`);
           const resumed = res.status === 206 && start > 0;
           if (!resumed && start) { done -= start; start = 0; }
@@ -103,8 +123,9 @@ export async function downloadModel(dir, { model = MODEL, onProgress = () => {},
         break;
       } catch (e) {
         if (signal?.aborted || e.name === 'AbortError') throw fail('aborted', 'Download stopped.');
+        if (e.code === 'missing') throw e;
         if (attempt >= retries) throw e.code === 'checksum' ? e : fail('network', `Couldn't download the voice model (${e.message}).`);
-        await new Promise((r) => setTimeout(r, retryDelay * (attempt + 1)));
+        await new Promise((r) => setTimeout(r, e.wait ?? retryDelay * (attempt + 1)));
       }
     }
   }

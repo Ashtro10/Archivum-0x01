@@ -3710,8 +3710,11 @@ function panelState() {
 const SPEECH_LANGS = ['auto', 'en-US', 'ar-SA', 'he-IL', 'es-ES', 'fr-FR', 'de-DE', 'it-IT', 'pt-BR', 'ja-JP', 'ko-KR', 'zh-CN', 'hi-IN'];
 const speechLangId = () => (SPEECH_LANGS.includes(config.speechLang) ? config.speechLang : 'auto');
 let langInfo = null; // what the voice helper settled on for it: { id, engine, online }
+// CLU: the helper runs whenever voice is on, model or not. Without the model it answers the talk keys with
+// model_missing (onVoice: the download starts and CLU says so) instead of the keys doing nothing at all, which is what
+// Ctrl+Alt did while the model couldn't download. The wake word waits for the model (it would ask on its own).
 const voiceConfig = () => {
-  send({ type: 'voice_config', enabled: VOICE_OK && config.voice && voiceReady(), mute: config.muteWhileTalking !== false, sound: !!config.sound, wake: WAKE_OK && !!config.wakeWord, wakeName: config.wakeName || '', lang: MAC ? speechLangId() : 'auto', ...(NEEDS_MODEL ? { model: MODEL_DIR } : {}) });
+  send({ type: 'voice_config', enabled: VOICE_OK && !!config.voice, mute: config.muteWhileTalking !== false, sound: !!config.sound, wake: WAKE_OK && !!config.wakeWord && voiceReady(), wakeName: config.wakeName || '', lang: MAC ? speechLangId() : 'auto', ...(NEEDS_MODEL ? { model: MODEL_DIR } : {}) });
   // The native listening pill beside the cursor stays hidden while the notch capsule is where I appear.
   send({ type: 'pill', on: notchMode() === 'off' });
 };
@@ -3735,12 +3738,16 @@ async function getVoiceModel() {
     await downloadModel(MODEL_DIR, { onProgress: ({ done, total }) => { voiceModel.done = done; voiceModel.total = total; modelUpdate(false); } });
     voiceModel.status = 'ready';
     logLine('voice_model', { phase: 'ready' });
+    // The helper loads the model when it starts: started without it, it's restarted to load it now.
+    send({ type: 'voice_config', enabled: false });
     voiceConfig();
     if (!onboarding && config.voice) say(`My voice is ready. ${talkHow()} to talk to me.`, 'happy');
   } catch (e) {
     voiceModel.status = 'error';
     // Short: it's one line in the setup guide's row.
-    voiceModel.error = e.code === 'disk' ? `Not enough disk space (needs ${sizeLabel()}).` : e.code === 'checksum' ? 'Download was damaged. Try again.' : 'Download failed. Check your internet.';
+    // 'missing': the server no longer has the files this version downloads (not the internet: retrying can't help).
+    voiceModel.error = e.code === 'disk' ? `Not enough disk space (needs ${sizeLabel()}).` : e.code === 'checksum' ? 'Download was damaged. Try again.'
+      : e.code === 'missing' ? 'The voice model moved. Update CLU to get it.' : 'Download failed. Check your internet.';
     logLine('voice_model', { phase: 'error', code: e.code, message: String(e.message ?? e).slice(0, 200) });
     if (!onboarding) say(`I couldn't download my voice. ${voiceModel.error}`, 'concerned');
   }

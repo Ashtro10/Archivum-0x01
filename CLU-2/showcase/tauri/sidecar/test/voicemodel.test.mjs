@@ -12,8 +12,10 @@ process.on('exit', () => fs.rmSync(TMP, { recursive: true, force: true }));
 const sha = (b) => createHash('sha256').update(b).digest('hex');
 const A = Buffer.alloc(300_000, 7), B = Buffer.from('hello vocab\n');
 const files = { 'enc.onnx': A, 'vocab.txt': B };
-let requests = [], cutAfter = null, corrupt = false;
+let requests = [], cutAfter = null, corrupt = false, limited = 0;
 const server = http.createServer((req, res) => {
+  // CLU: a rate limit (Hugging Face answered 429 here once), with Retry-After in seconds.
+  if (limited > 0 && req.url === '/vocab.txt') { limited--; requests.push({ url: req.url, range: req.headers.range, status: 429 }); res.writeHead(429, { 'retry-after': '1' }).end(); return; }
   const body = files[req.url.slice(1)];
   requests.push({ url: req.url, range: req.headers.range });
   if (!body) { res.writeHead(404).end(); return; }
@@ -73,10 +75,44 @@ await downloadModel(dir2, opts);
 fs.truncateSync(path.join(dir2, 'vocab.txt'), 3);
 assert.equal(isReady(dir2, model), false);
 
-// Stopping reports 'aborted'; a missing file is a network error after retries.
+// Stopping reports 'aborted'.
 const ac = new AbortController(); ac.abort();
 await assert.rejects(downloadModel(path.join(TMP, 'd'), { ...opts, signal: ac.signal }), (e) => e.code === 'aborted');
-await assert.rejects(downloadModel(path.join(TMP, 'e'), { ...opts, model: { ...model, files: [{ name: 'missing.bin', size: 5, sha256: 'x' }] }, retries: 1 }), (e) => e.code === 'network');
+
+// CLU: a file the server doesn't have (404: the pinned revision is gone, as happened in December 2026) is 'missing',
+// at once, with no retries: retrying can't help, and the message says to update CLU, not to check the internet.
+requests = [];
+await assert.rejects(downloadModel(path.join(TMP, 'e'), { ...opts, model: { ...model, files: [{ name: 'missing.bin', size: 5, sha256: 'x' }] }, retries: 4 }), (e) => e.code === 'missing' && /HTTP 404/.test(e.message));
+assert.equal(requests.filter((r) => r.url === '/missing.bin').length, 1, 'asked once, not retried');
+const side = fs.readFileSync(new URL('../sidekick.mjs', import.meta.url), 'utf8');
+assert.match(side, /e\.code === 'missing' \? 'The voice model moved\. Update CLU to get it\.'/, 'the message for it');
+
+// CLU: a rate limit waits as long as Retry-After says, then carries on.
+const dir5 = path.join(TMP, 'f');
+limited = 2; requests = [];
+const t0 = Date.now();
+await downloadModel(dir5, { ...opts, retryDelay: 1 });
+assert.equal(isReady(dir5, model), true); assert.equal(requests.filter((r) => r.status === 429).length, 2);
+assert(Date.now() - t0 >= 1900, `waited for Retry-After (${Date.now() - t0} ms)`);
+
+// CLU: a model a previous version downloaded (an older pinned file set, still verified on disk then) stays installed.
+const old = { ...model, files: [{ name: 'enc.onnx', size: 999, sha256: 'new' }, model.files[1]], accepted: [model.files.map(({ name, size }) => ({ name, size }))] };
+assert.equal(isReady(dir5, old), true, 'the old set is accepted');
+assert.equal(isReady(dir5, { ...old, accepted: [] }), false, 'without it, it would download again');
+
+// CLU: the real pin: the revision is a full commit id, every file has a size and a SHA-256.
+const { MODEL } = await import('../voicemodel.mjs');
+assert.match(MODEL.base, /\/resolve\/[0-9a-f]{40}\/$/);
+for (const f of MODEL.files) { assert(f.size > 0, f.name); assert.match(f.sha256, /^[0-9a-f]{64}$/, f.name); }
+console.log('  ok a missing file is said at once (update CLU), a rate limit waits for Retry-After, older installs stay installed, the pin is complete');
+// CLU: the talk keys answer even before the model is there (the helper runs whenever voice is on and reports
+// model_missing, which starts the download), the wake word waits for the model, and a finished download restarts the
+// helper so it loads the model.
+assert.match(side, /enabled: VOICE_OK && !!config\.voice, mute:/, 'the helper runs with voice on, model or not');
+assert.match(side, /wake: WAKE_OK && !!config\.wakeWord && voiceReady\(\)/, 'the wake word waits for the model');
+assert.match(side, /phase: 'ready' \}\);\n\s*\/\/[^\n]*\n\s*send\(\{ type: 'voice_config', enabled: false \}\);\n\s*voiceConfig\(\);/, 'restarted after the download');
+assert.match(side, /if \(m\.code === 'model_missing'\) startVoiceDownload\(\);/, 'a press without the model starts the download');
+console.log('  ok the talk keys answer before the model is there; the wake word waits; the helper restarts to load a new model');
 
 server.close();
 console.log('voice model download tests: passed');

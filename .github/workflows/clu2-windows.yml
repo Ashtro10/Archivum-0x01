@@ -56,6 +56,12 @@ jobs:
         working-directory: CLU-2/showcase/tauri/sidecar
         run: npm test
 
+      # CLU: the voice model's pinned files are really there. They vanished once (the model's owner rewrote its history),
+      # so every download failed and Ctrl+Alt never listened; this stops a build that would ship that again.
+      - name: Voice model is downloadable (live)
+        working-directory: CLU-2/showcase/tauri/sidecar
+        run: node e2e/voicemodel-live.mjs
+
       # The voice settings through the real sidecar (no model needed): applied live, refused when invalid, kept across
       # a restart, and nothing of the removed voice services in the panel state.
       - name: Voice settings (real sidecar)
@@ -166,6 +172,28 @@ jobs:
           $size = [math]::Round((Get-Item out/CLU-Setup.exe).Length / 1MB, 1)
           "Built from $($setup.Name): $size MB"
           Write-Host "::notice title=CLU-Setup.exe SHA-256::$hash ($size MB)"
+
+      # CLU: the real Windows voice helper hears speech with the pinned model: downloaded by the app's own downloader
+      # (checksums checked), then a recording of "one two three" (SpeechRecognition's example, BSD-3) transcribed.
+      - name: Cache the voice model
+        uses: actions/cache@v4
+        with:
+          path: ~/clu-voice-model
+          key: parakeet-tdt-0.6b-v3-int8-14bad591109f9512ad41f964d38c55b3c5d4a67e
+
+      - name: Voice helper hears speech (real model)
+        working-directory: CLU-2/showcase/tauri/sidecar
+        run: |
+          node --input-type=module -e "
+            const { downloadModel, isReady, MODEL } = await import('./voicemodel.mjs');
+            const dir = (await import('node:path')).join((await import('node:os')).homedir(), 'clu-voice-model'); const t = Date.now();
+            await downloadModel(dir, {}); if (!isReady(dir, MODEL)) process.exit(1);
+            console.log('voice model ready', Math.round((Date.now() - t) / 1000), 's');"
+          curl -fsSL -o "$RUNNER_TEMP/english.wav" https://raw.githubusercontent.com/Uberi/speech_recognition/master/examples/english.wav
+          out=$(../src-tauri/binaries/roamies-voice-x86_64-pc-windows-msvc.exe --model "$(cygpath -w "$USERPROFILE/clu-voice-model")" --ort "$(cygpath -w "$PWD/../src-tauri/onnxruntime/onnxruntime.dll")" --transcribe "$(cygpath -w "$RUNNER_TEMP/english.wav")")
+          echo "$out"
+          echo "$out" | grep -qiE '"text":"one,? two,? three' || { echo "::error title=voice::the helper didn't hear 'one two three'"; exit 1; }
+          echo "::notice title=Voice helper transcription::$out"
 
       - uses: actions/upload-artifact@v4
         with:

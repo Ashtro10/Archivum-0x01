@@ -16,6 +16,8 @@ const FIRST = [
   'pointing.test.mjs',
   'safety.test.mjs',
   'voicemodel.test.mjs',
+  'actions.test.mjs',
+  'cutoff.test.mjs',
   'agentstream.test.mjs',
   'claudecode.test.mjs',
   'providers.test.mjs',

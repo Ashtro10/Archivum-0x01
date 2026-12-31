@@ -71,6 +71,7 @@ import { agendaOf, createHandsServer } from './hands.mjs';
 import { applyPendingRestore, createBackups } from './backup.mjs';
 import { checkHealth, healthLine } from './health.mjs';
 import { identityAnswer, identityAsked } from './identity.mjs';
+import { actionAsked } from './actions.mjs';
 import { PREFLIGHT, WRITING_GAP_MS, createReadRates, phasedWatch, providerBudget, readLimit } from './budget.mjs';
 import { createImageGen, find as findImageGen } from './imagegen.mjs';
 import { createEvolution } from './evolve.mjs';
@@ -1640,6 +1641,22 @@ const withoutLive = (msgs) => msgs.map((m) => {
   if (typeof m.content === 'string') { const c = stripLive(m.content); return c === m.content ? m : { ...m, content: c }; }
   return { ...m, content: m.content.map((p, j) => (j === 0 && p.type === 'text' ? { ...p, text: stripLive(p.text) } : p)) };
 });
+// CLU: the words a failed or stopped request had shown, saved as its answer, marked as cut off (once: if the agent
+// already kept them, nothing is added).
+function keepCutOff(shown, why) {
+  if (!session) return;
+  const last = session.messages.at(-1);
+  if (last?.role !== 'user') return;
+  const like = session.messages.findLast?.((m) => m.role === 'assistant');
+  session.messages.push({ role: 'assistant', content: [{ type: 'text', text: `${shown.trim()}\n\n(Cut off: ${why}.)` }],
+    ...(like?.api ? { api: like.api } : {}), provider: like?.provider ?? config.provider, model: like?.model ?? config.model,
+    usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+    stopReason: 'stop', timestamp: Date.now() });
+  session.lastActiveAt = Date.now();
+  saveSession(session);
+  agent = null; // the next request starts from the saved conversation, cut-off answer included
+  logLine('cut_off_kept', { why, chars: shown.trim().length });
+}
 const syncSession = () => {
   if (!session || !agent) return;
   session.messages = forDisk(withoutLive(agent.getMessages()));
@@ -2525,6 +2542,29 @@ async function evolveInBackground(task) {
     if (msg) say(msg);
   } finally { if (evolveJob === job) evolveJob = null; }
 }
+// CLU: a deterministic action (actions.mjs) through CLU's own open tool: its safety checks, its permission switch and
+// the tool record, as if the model had called it. The reply says what really happened (opened, refused, not found).
+async function actionTurn(a, text) {
+  const t0 = Date.now();
+  if (!intro && !String(text).startsWith('(')) activity.asked(text);
+  const tool = tools.find((x) => x.name === 'open');
+  let answer, ok = false, why = '';
+  if (!tool) answer = "I can't open things on this computer.";
+  else if (!toolRecord.isOn('open')) { answer = `The open tool is switched off (Abilities > Tools), so I didn't open ${a.label}.`; why = 'off'; toolRecord.ran('open', { refused: true, text: 'switched off' }); }
+  else {
+    try {
+      await tool.execute({ target: a.target }, { signal: AbortSignal.timeout(20_000), toolCallId: `fast-${t0}` });
+      ok = true; answer = `Opened ${a.label}.`;
+    } catch (e) { why = String(e?.message ?? e).split(/\s+Don't /)[0].slice(0, 200); answer = /blocked|refus|not allowed/i.test(why) ? `I didn't open ${a.label}: ${why}` : `I couldn't open ${a.label}: ${why}`; }
+    toolRecord.ran('open', { ok, ms: Date.now() - t0, text: ok ? `Opened ${a.label}` : `Couldn't open ${a.label}` });
+  }
+  ui({ kind: 'agent', e: { type: 'start' } });
+  ui({ kind: 'agent', e: { type: 'text', text: answer } });
+  ui({ kind: 'agent', e: { type: 'done' } });
+  if (VOICE_ON() && !quietMuted()) { const v = speech.start(); if (v) { v.say(answer); v.end(); } }
+  if (session) { session.messages.push({ role: 'user', content: String(text) }, { role: 'assistant', content: [{ type: 'text', text: answer }] }); saveSession(session).catch(() => {}); }
+  logLine('fast_action', { kind: a.kind, target: a.target, ok, ms: Date.now() - t0, ...(why ? { why: why.slice(0, 120) } : {}) });
+}
 function identityTurn(kind, text, { aside = false } = {}) {
   const t0 = Date.now();
   if (!intro && !String(text).startsWith('(')) activity.asked(text);
@@ -2569,6 +2609,9 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
   // CLU overhaul: "what's your name?", "who are you?", "who made you?": a fact the app holds, answered at once with no
   // model call (it took up to two minutes on a slow or cold model). Any other wording goes to the model as before.
   { const k = turnWords && !news && !intro && !image ? identityAsked(turnWords) : null; if (k) return identityTurn(k, text); }
+  // CLU: "open YouTube", "launch Notepad": done at once with the open tool, no model call (actions.mjs). CLU only: the
+  // companions have no tools.
+  { const a = turnWords && !news && !intro && !image && !companionOn() && persona() === 'clu' ? actionAsked(turnWords) : null; if (a) return actionTurn(a, text); }
   // CLU Project Evolve, round 2: an explicit request to develop an ability ("…develop that capability", "make yourself
   // a tool that…"): answered at once, and the gap and the plan worked out in the background (evolve-gap.mjs). CLU's own
   // only (companions don't evolve). Whether CLU can already do it is decided there, not by these words.
@@ -2627,6 +2670,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
   const spoken = voice && new SpeechText((t) => voice.say(t), { early: 'punct' });
   // This request's own record of what its model put on screen, and where (an answer cut off partway is marked).
   const attempt = { shown: '', reply: null };
+  let turnFailed = false; // CLU: this request failed or was stopped (its partial answer is kept: keepCutOff)
   let stalled = false, gaveUp = null, deadlineHit = false, toolStopped = null, deadline = null, watch = null, learnAfter = false, rated = false, learn = null;
   let convo = null; // CLU 2: this turn in Conversation Mode (convo.mjs), until it hands off
   try {
@@ -2932,7 +2976,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     autoTurn = listen ? turn : null;
     rated = !stalled && !controller.signal.aborted && !!turnWords && learn.ok + learn.bad > 0;
     const rate = rated && learningOn();
-    ui({ kind: 'agent', e: stalled ? { type: 'error', message: toolStopped ?? (deadlineHit ? deadlineMessage() : stallMessage()), speech: voice?.id ?? null } : { type: 'done', speech: voice?.id ?? null, ...(listen ? { listen } : {}), ...(rate ? { rate } : {}) } });
+    ui({ kind: 'agent', e: stalled ? { type: 'error', message: toolStopped ?? (deadlineHit ? deadlineMessage() : stallMessage()), speech: voice?.id ?? null, ...(attempt.shown.trim() ? { partial: attempt.shown.trim().slice(-4000) } : {}) } : { type: 'done', speech: voice?.id ?? null, ...(listen ? { listen } : {}), ...(rate ? { rate } : {}) } });
     logUsage({ ...use, ms: Date.now() - use.t });
     learnAfter = !config.lite && shouldLearn({ on: config.learnSkills !== false, okTools: learn.ok, errors: learn.bad, aborted: stalled || controller.signal.aborted, system: !turnWords, saved: learn.saved });
     if (config.provider === GLM && !stalled && !controller.signal.aborted) glmHealthOf().noteSuccess();
@@ -2949,7 +2993,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
   } catch (caught) {
     // CLU round 3: a request the provider budget ended was aborted from outside its stream: the budget's error is the one.
     const err = gaveUp && caught?.name === 'AbortError' ? gaveUp : caught;
-    lastFailed = true;
+    lastFailed = true; turnFailed = true;
     hatchOff();
     // CLU 2: a request that ran out of retries (retryBudget) aborted the stream itself; it's a failure, not a Stop.
     const stopped = controller.signal.aborted && !gaveUp;
@@ -2983,7 +3027,9 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
       const msg = stalled ? (toolStopped ?? (deadlineHit ? deadlineMessage() : stallMessage())) : stopped ? 'Okay, stopping.' : aloud(problem('reply', err, { who: whoFailed(err), local: failedHere(err) })) + all;
       logLine('reply_failed', { model: config.model, who: whoFailed(err), tried });
       console.error('prompt failed', err);
-      ui({ kind: 'agent', e: { type: 'error', message: msg, speech: voice?.id ?? null } });
+      // CLU: what was already on screen stays there, with the error under it (it used to replace the bubble, so the
+      // answer seemed to vanish).
+      ui({ kind: 'agent', e: { type: 'error', message: msg, speech: voice?.id ?? null, ...(attempt.shown.trim() ? { partial: attempt.shown.trim().slice(-4000) } : {}) } });
     }
   } finally {
     watch?.stop();
@@ -2995,6 +3041,10 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     // CapCut") on every later request, with their own tags queued behind it.
     for (const id of activity.stopped()) ui({ kind: 'agent', e: { type: 'tool_end', id, isError: true } });
     if (convo && !convo.handedOff) keepChatTurn(convo); else syncSession();
+    // CLU: a request that failed or was stopped partway keeps what it had said (marked as cut off) in the conversation,
+    // so neither the panel's history nor the next request loses it. Not when a backup model is taking the request on
+    // (it drops the unanswered message and asks again).
+    if ((turnFailed || controller.signal.aborted) && !retryNext && attempt.shown.trim()) keepCutOff(attempt.shown, stalled ? 'the model stopped answering' : controller.signal.aborted && !gaveUp ? 'stopped' : 'the request failed');
     if (convo?.companion === 'isha' && turnWords) shareWithIsha('isha').catch(() => {}); // she may ask CLU about them (at most twice a day)
     // This request's turns, once they're in the session: the skill pass may learn from them (after their next message).
     let req = null;

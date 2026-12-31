@@ -446,7 +446,8 @@
         for (const j of [current, ...jobs]) if (j && j.result === undefined) settle(j.id, true);
         if (capR()) N().fail(e.message);
         else if (notchOn()) N().close();
-        else a.say(e.message, { mood: 'concerned' });
+        // CLU: an answer cut off partway stays in the bubble, with the error under it (it used to be replaced).
+        else a.say(e.partial ? `${e.partial}\n\n${e.message}` : e.message, { mood: 'concerned' });
         break;
     }
   }

@@ -465,13 +465,16 @@ export function withResearch(searchTool, fetchTool, { budgetMs = READ_BUDGET_MS,
       T.searchMs = Date.now() - t;
       const text = typeof raw === 'string' ? raw : raw?.content;
       let results = parseResults(text);
+      // Whether the reference wikis are wanted is judged on the engines' own results: SearXNG adds to a search, it doesn't
+      // stand in for the fallback (on the live web its results kept the wikis out and a Warhammer query lost 12 of 18 names).
+      const engineOnly = results;
       if (sxResults.length) { const seen = new Set(results.map((r) => r.url.replace(/\/$/, ''))); results = [...results, ...sxResults.filter((r) => !seen.has(r.url.replace(/\/$/, '')))]; }
       // A side search's own answer (Claude Code's) is already researched: as it was.
       if (!results.length && raw && typeof raw === 'object' && !/^No search results/.test(String(text))) return raw;
       let footer = /\n\(\d+ results? from [^\n]*\)\s*$/.exec(text)?.[0]?.trim() ?? '';
       if (sxResults.length) footer = `${footer ? `${footer} ` : ''}(and ${sxResults.length} from SearXNG)`;
       // Nothing from the engines, or nothing better than community pages: the reference wikis too.
-      if (!results.length || Math.min(...results.map((r) => tierOf(r.url))) > 2) {
+      if (!engineOnly.length || Math.min(...engineOnly.map((r) => tierOf(r.url))) > 2) {
         t = Date.now();
         const extra = await wikis(query, { signal: context?.signal, ...(guard ? { guard } : {}) });
         T.wikiMs = Date.now() - t;

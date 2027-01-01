@@ -23,4 +23,13 @@ assert.match(text, /nasa\.gov\/international-space-station/); assert.match(text,
 const plain = withResearch(engines, null, { wikis: async () => [], searxngFetch: async () => { throw new Error('should not be called'); } });
 assert.doesNotMatch(String((await plain.execute({ query: 'ISS' }, {}))?.content ?? ''), /SearXNG/);
 ok('configured, SearXNG runs beside the engines and its results are ranked with theirs; not configured, it is never called');
+{
+  // Community pages only from the engines: the reference wikis are still asked, though SearXNG found a NASA page.
+  let wikiAsked = 0;
+  const weak = { name: 'web_search', description: 'Search.', execute: async () => '1. [Some forum](https://forum.example.com/t/1)\n   chatter\n\n(1 results from Bing)' };
+  const t2 = withResearch(weak, null, { wikis: async () => { wikiAsked++; return []; }, searxng: () => 'http://127.0.0.1:8888', searxngFetch: fetchSx });
+  await t2.execute({ query: 'ISS first module' }, {});
+  assert.equal(wikiAsked, 1);
+  ok("SearXNG's results don't keep the reference wikis out when the engines found only weak pages (found on the live web)");
+}
 console.log('SearXNG tests: passed');

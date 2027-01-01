@@ -67,7 +67,7 @@ import { checkSmiles, saveDepiction } from './chem.mjs';
 import { pixelArtTool } from './pixelart.mjs';
 import { LIST_OPS, compoundMarks, fillRanges, jsonIn, listChangeAsked, listChangeSystem, listCreateAsked, listShowAsked, marksFrom, specSystem, visualAsked } from './visual.mjs';
 import { smilesFor } from './molecules.mjs';
-import { checkBars, checkTimeline, solarSystemInfographic } from './science.mjs';
+import { bodiesScene, checkBars, checkTimeline, solarSystemInfographic } from './science.mjs';
 import { cardOf, createTaskLists, defaultFile as taskListFile, taskListTool } from './tasklists.mjs';
 import { JOB_KINDS, findModelByName, findModelMention, hybridOn, isChitchat, jobKinds, kindOfTool, parseSpec, pickHeavy, userDefault } from './route.mjs';
 import { becauseOf, createLimits, firstFree, isQuota, limitFrom, platformOf, untilWords } from './limits.mjs';
@@ -2744,11 +2744,12 @@ async function visualTurn(v, text) {
       else { const r = await run(() => mk.execute({ prompt: String(text).replace(/^(please\s+)?(generate|make|create|paint|render|draw)\s+(me\s+)?(an?\s+)?/i, '').slice(0, 600), size: /wide|landscape|wallpaper|cinematic/i.test(text) ? 'wide' : undefined }, { signal: ctl.signal, toolCallId: tag })); ok = true; answer = String(r).slice(0, 300); }
     } else if (v.dataset) {
       // CLU: built from sourced data, no model call (science.mjs): the solar system, or space-history milestones.
-      const d = v.dataset === 'solar' ? solarSystemInfographic() : { title: 'The Space Race', beats: [{ kind: 'timeline', title: v.title ?? 'The Space Race', events: v.events.map((m) => ({ when: m.short, text: m.text.slice(0, 60) })) }], sources: [...new Set(v.events.map((m) => m.source))] };
+      const bs = v.dataset === 'bodies' ? bodiesScene(v) : null;
+      const d = bs ? { title: bs.title, beats: [{ kind: 'model', title: bs.title, parts: bs.parts }], sources: bs.sources } : v.dataset === 'solar' ? solarSystemInfographic() : { title: 'The Space Race', beats: [{ kind: 'timeline', title: v.title ?? 'The Space Race', events: v.events.map((m) => ({ when: m.short, text: m.text.slice(0, 60) })) }], sources: [...new Set(v.events.map((m) => m.source))] };
       const beats = d.beats.map((m) => ({ say: '', marks: [m] }));
       await run(() => draw.execute({ beats: DrawArgs.parse({ beats }).beats }, { signal: ctl.signal, toolCallId: tag }));
       ok = true; spec = { dataset: v.dataset, sources: d.sources };
-      answer = `Here it is: ${d.title}, from ${v.dataset === 'solar' ? "IAU and NASA's planetary data" : 'NASA history records'} (no figures from memory).`;
+      answer = bs ? `Here it is: ${d.title}, from NASA's fact sheets. ${bs.notes.join('. ')}${bs.notes.length ? '.' : ''}` : `Here it is: ${d.title}, from ${v.dataset === 'solar' ? "IAU and NASA's planetary data" : 'NASA history records'} (no figures from memory).`;
     } else if (v.kind === 'compound') {
       const c = compoundMarks(v);
       await run(() => draw.execute({ beats: [{ say: c.say, marks: c.marks }] }, { signal: ctl.signal, toolCallId: tag }));

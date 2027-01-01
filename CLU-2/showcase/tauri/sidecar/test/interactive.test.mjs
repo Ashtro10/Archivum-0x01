@@ -23,6 +23,7 @@ const saturn = [{ shape: 'sphere', at: [0, 0, 0], size: [1.5, 1.5, 1.5], tone: '
   { shape: 'sphere', at: [1.6, 0, 0], size: [0.2, 0.2, 0.2], tone: 'coral', label: 'Titan', motion: { do: 'orbit', around: [0, 0, 0], axis: 'y', secs: 8 } }];
 const scene = saveScene({ dir, title: 'Saturn with Titan', parts: saturn, now: Date.UTC(2027, 0, 1) });
 assert.deepEqual([startOf('1998'), startOf('1998-11-20'), startOf('1969-07'), startOf('when?')], ['1998-01-01', '1998-11-20', '1969-07-01', null]);
+assert.deepEqual([startOf('753 BC'), startOf('27 BCE'), startOf('476 AD'), startOf('AD 117'), startOf('c. 800')], ['-000752-01-01', '-000026-01-01', '0476-01-01', '0117-01-01', '0800-01-01'], 'BC as ISO negative years (1 BC = year 0), AD and bare years'); // a real run: the Roman Empire's dates
 for (const f of [chart, tl, scene]) { const h = fs.readFileSync(f, 'utf8'); assert(!/<script[^>]+src=|<link[^>]+href=["']https?:|\bimport\(["']https?:/.test(h), `${path.basename(f)}: nothing fetched`); }
 assert(!sceneHtml({ parts: [{ shape: 'box', label: '</script><img src=x onerror=1>' }] }).includes('</script><img'));
 assert(!timelineHtml({ events: [{ when: '2000', text: '<img src=x onerror=1>' }] }).includes('<img src=x'));

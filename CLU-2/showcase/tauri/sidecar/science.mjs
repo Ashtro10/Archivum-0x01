@@ -170,3 +170,35 @@ export function solarSystemInfographic() {
   };
 }
 export const solarSystemAsked = (t) => /\b(info ?graphic|fact ?sheet|visual (summary|explainer)|explain)\b/i.test(t) && /\bsolar system\b|\bthe planets\b/i.test(t);
+
+// ---------------------------------------------------------------- planets and moons in 3D, from the data
+const PLANETS = ['mercury', 'venus', 'earth', 'mars', 'jupiter', 'saturn', 'uranus', 'neptune', 'pluto'];
+const TONE = { mercury: 'white', venus: 'amber', earth: 'sky', mars: 'coral', jupiter: 'amber', saturn: 'amber', uranus: 'teal', neptune: 'sky', pluto: 'white', moon: 'white', titan: 'coral' };
+/** A request for a 3D planet (and its moons): → { planet, moons } by key, or null. */
+export function bodiesSceneAsked(text) {
+  const t = String(text).toLowerCase();
+  if (!/\b(3-?d|model|scene|orbit\w*|revolv\w*|create|make|show|draw|render|build|simulat\w*)\b/.test(t)) return null;
+  const planet = PLANETS.find((k) => new RegExp(`\\b${k}\\b`).test(t));
+  if (!planet) return null;
+  const moons = Object.entries(BODIES).filter(([k, b]) => b.kind === 'moon' && b.of === planet && new RegExp(`\\b${b.name.toLowerCase()}\\b|\\bits moon\\b`).test(t)).map(([k]) => k);
+  if (!moons.length && !/\b(3-?d|model|scene)\b/.test(t)) return null;
+  return { planet, moons };
+}
+/**
+ * The scene's parts: the planet a sphere, Saturn's rings a flat disc, each moon orbiting it. Sizes and distances are
+ * compressed so a small moon stays visible (Titan is 4% of Saturn's width); periods are scaled to 8 to 20 seconds,
+ * in their real order. → { title, parts, notes }.
+ */
+export function bodiesScene({ planet, moons = [] }) {
+  const P = BODIES[planet], r = 0.75;
+  const parts = [{ shape: 'sphere', at: [0, 0, 0], size: [2 * r, 2 * r, 2 * r], tone: TONE[planet], label: P.name }];
+  if (planet === 'saturn') parts.push({ shape: 'torus', at: [0, 0, 0], size: [2.6, 0.2, 2.6], tone: 'white', label: 'rings' }); // in the plane its moons orbit in
+  const maxP = Math.max(...moons.map((k) => BODIES[k].period), 1);
+  moons.forEach((k, i) => {
+    const m = BODIES[k], size = Math.max(0.12, Math.min(0.5, 0.75 * Math.sqrt(m.diameter / P.diameter) * 1.4));
+    const dist = 2.0 + i * 0.6 + (planet === 'saturn' ? 0.4 : 0);
+    parts.push({ shape: 'sphere', at: [dist, 0, 0], size: [size, size, size], tone: TONE[k] ?? 'white', label: m.name, motion: { do: 'orbit', around: [0, 0, 0], axis: 'y', secs: Math.round(8 + 12 * (m.period / maxP)) } });
+  });
+  const notes = moons.map((k) => `${BODIES[k].name}: ${BODIES[k].diameter.toLocaleString('en-US')} km across, orbits every ${BODIES[k].period} days at ${(BODIES[k].distance * 1e6).toLocaleString('en-US')} km`);
+  return { title: `${P.name}${moons.length ? ` with ${moons.map((k) => BODIES[k].name).join(' and ')}` : ''} (not to scale)`, parts, notes, sources: [P.source, ...moons.map((k) => BODIES[k].source)] };
+}

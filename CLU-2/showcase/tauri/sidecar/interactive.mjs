@@ -46,13 +46,17 @@ export function chartHtml(m) {
 <script>vegaEmbed('#chart', JSON.parse(document.getElementById('spec').textContent), { actions: { export: true, source: false, compiled: false, editor: false }, renderer: 'svg' }).then((r) => { window.__clu = { ok: true, points: r.view.data('source_0').length, view: r.view }; }).catch((e) => { window.__clu = { ok: false, error: String(e) }; document.body.append(String(e)); });</script>`);
 }
 
-/** A date for vis-timeline from a timeline event's "when": a year, a year and month, a full date. */
+/** A date for vis-timeline from a timeline event's "when": a full date, a year and month, a year (BC/BCE as negative
+ *  years: "753 BC"; AD/CE or bare years from 1 to 9999). ISO with an extended year, which vis-timeline reads. Else null. */
 export function startOf(when) {
   const w = String(when ?? '').trim();
+  const iso = (y, m = 1, d = 1) => `${y < 0 ? '-' : y > 9999 ? '+' : ''}${String(Math.abs(y)).padStart(y < 0 || y > 9999 ? 6 : 4, '0')}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
   let m;
-  if ((m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(w))) return `${m[1]}-${m[2]}-${m[3]}`;
-  if ((m = /^(\d{4})-(\d{2})$/.exec(w))) return `${m[1]}-${m[2]}-01`;
-  if ((m = /\b(1\d{3}|20\d{2})\b/.exec(w))) return `${m[1]}-01-01`;
+  if ((m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(w))) return iso(+m[1], +m[2], +m[3]);
+  if ((m = /^(\d{4})-(\d{2})$/.exec(w))) return iso(+m[1], +m[2]);
+  if ((m = /\b(\d{1,4})\s*(BC|BCE|B\.C\.)(?![a-z])/i.exec(w))) return iso(-(+m[1]) + 1); // 1 BC is year 0 in ISO
+  if ((m = /\b(\d{1,4})\s*(AD|CE|A\.D\.)(?![a-z])|\b(?:AD|A\.D\.)\s*(\d{1,4})\b/i.exec(w))) return iso(+(m[1] ?? m[3]));
+  if ((m = /\b(\d{3,4})\b/.exec(w))) return iso(+m[1]);
   return null;
 }
 /** A timeline's page: vis-timeline, zoomable, movable, editable. events: [{ when, text, date? }] */

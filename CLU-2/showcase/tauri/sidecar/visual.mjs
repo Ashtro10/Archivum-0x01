@@ -9,7 +9,7 @@
 // A spec that fails its check gets one repair with the exact problem; if that fails too the user is told what went
 // wrong. Anything not plainly one of these kinds goes to the full agent as before.
 import { smilesFor } from './molecules.mjs';
-import { solarSystemAsked, spaceTimelineAsked } from './science.mjs';
+import { bodiesSceneAsked, solarSystemAsked, spaceTimelineAsked } from './science.mjs';
 
 const num = (s) => Number(String(s).replace(/[,\s]/g, ''));
 const MONEY = /\$\s?([\d,]+(?:\.\d+)?)\s*(k|thousand|m|million)?|([\d,]+(?:\.\d+)?)\s*(?:dollars|usd|pounds|euros|rupees)/i;
@@ -55,6 +55,7 @@ export function visualAsked(text) {
   // Built from sourced data (science.mjs), no model call: the solar system; space-history timelines.
   if (solarSystemAsked(t)) return { kind: 'infographic', dataset: 'solar' };
   { const ev = spaceTimelineAsked(t); if (ev) return { kind: 'timeline', dataset: 'space', events: ev }; }
+  { const b = bodiesSceneAsked(t); if (b) return { kind: 'model', dataset: 'bodies', ...b }; }
   const bare = t.replace(/[.?!]+$/, ''), of = MOLE_OF.exec(bare);
   const names = [of?.[1], ...[...bare.matchAll(MOLE_X)].map((x) => x[1])].filter((n) => n && !FILLER.test(n.trim()));
   for (const n of names) { const name = n.replace(/\b(the|a|an|molecular|chemical)\b/gi, '').trim(); if (smilesFor(name)) return { kind: 'molecule', name }; }

@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
-import { BODIES, MILESTONES, bodyOf, checkBars, checkTimeline, milestonesNamed, solarSystemInfographic, spaceTimelineAsked, unitOf, value } from '../science.mjs';
+import { BODIES, MILESTONES, bodiesScene, bodiesSceneAsked, bodyOf, checkBars, checkTimeline, milestonesNamed, solarSystemInfographic, spaceTimelineAsked, unitOf, value } from '../science.mjs';
 import { DrawArgs, checkDraw } from '../draw.mjs';
 
 const ok = (m) => console.log(`  ok ${m}`);
@@ -52,4 +52,15 @@ assert.equal(bodyOf('the Moon').name, 'Moon'); assert.equal(bodyOf('Vulcan'), nu
 const side = fs.readFileSync(new URL('../sidekick.mjs', import.meta.url), 'utf8');
 assert.match(side, /if \(m\.kind === 'bars'\) \{ const c = checkBars\(m\)/); assert.match(side, /v\.dataset === 'solar' \? solarSystemInfographic\(\)/);
 ok('wired in: data-built visuals, and model-written charts and timelines checked and put right');
+{
+  const b = bodiesSceneAsked('Create Saturn with Titan orbiting it.');
+  assert.deepEqual(b, { planet: 'saturn', moons: ['titan'] });
+  const sc = bodiesScene(b);
+  assert.deepEqual(sc.parts.map((p) => [p.shape, p.label]), [['sphere', 'Saturn'], ['torus', 'rings'], ['sphere', 'Titan']]);
+  assert.equal(sc.parts[2].motion.do, 'orbit'); assert.deepEqual(sc.parts[2].motion.around, [0, 0, 0]); assert(sc.parts[2].at[0] > 1.3, 'Titan orbits outside the rings');
+  assert.match(sc.title, /not to scale/); assert.match(sc.notes[0], /Titan: 5,149\.5 km across, orbits every 15\.945 days at 1,221,870 km/);
+  assert.equal(bodiesSceneAsked('Make a 3D model of a car engine'), null);
+  assert.deepEqual(bodiesSceneAsked('Make a 3D model of Earth and the Moon'), { planet: 'earth', moons: ['moon'] });
+  ok('Saturn with Titan is built from the data (a real model left the planet out, twice): a sphere, its rings, Titan orbiting outside them; its real size and period said');
+}
 console.log('science tests: passed');

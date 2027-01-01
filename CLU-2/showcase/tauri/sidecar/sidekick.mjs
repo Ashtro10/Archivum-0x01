@@ -2124,7 +2124,7 @@ async function researchFirst(plan, research, signal, turn) {
   return sourcesNote(plan, failed ? { failed } : { result });
 }
 // The agent for the next request, made or rebuilt if needed: null when ready, else what to tell the user.
-async function readyAgent() {
+async function readyAgent({ light = false } = {}) {
   await resumed;
   await ttsChecked;
   await refreshAuth({ cached: true });
@@ -2136,7 +2136,9 @@ async function readyAgent() {
       if (!s) return `That model's server isn't on the Model page in ${PANEL} anymore. Pick another model there.`;
       return r?.ok ? `${s.label} doesn't have ${parseLocalModelId(config.model)?.rawId ?? 'that model'} anymore. Pick another model on the Model page in ${PANEL}.` : /rejected/.test(r?.reason ?? '') ? downNote(s, r.reason) : `${downNote(s, r?.reason)} ${s.custom ? 'Start it' : 'Open it'}, then ask me again!`;
     }
-    await measureLocal(config.model);
+    // CLU: a request a fast path takes (no model, or one small call that loads it itself) doesn't wait for the window
+    // to be measured: that loads the model, 59 s cold on a CPU (a real run), and only the full agent needs it.
+    if (light) measureLocal(config.model).catch(() => {}); else await measureLocal(config.model);
   }
   if (!session) { session = { ...newSession(config.provider, config.model), persona: persona() }; liveBlocks.clear(); agent = null; pruneSessions(); }
   if (agentStale && agent) { agent = null; }
@@ -2875,7 +2877,9 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
   const brainNote = retrying ? null : await autoBrain(turnWords || String(text), image);
   const handoff = routeForTurn(turnWords || '(system)');
   if (retrying) retryInfo = null;
-  const notReady = await readyAgent();
+  // CLU: requests a fast path will take (visuals, task lists, actions, identity) don't wait for the model to load.
+  const light = !!(turnWords && !image && !companionOn() && persona() === 'clu' && (visualAsked(turnWords) || listCreateAsked(turnWords) || listShowAsked(turnWords, taskLists.lists().map((l) => l.title)) || actionAsked(turnWords) || identityAsked(turnWords)));
+  const notReady = await readyAgent({ light });
   // Told once its turn starts, however it goes: the corner and the live state still have the result, so no retries.
   desk.started(news);
   if (notReady) { endLive('not ready'); return say(notReady, 'concerned'); }

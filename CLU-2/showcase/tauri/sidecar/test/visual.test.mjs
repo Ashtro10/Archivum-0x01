@@ -80,4 +80,7 @@ ok('an infographic is 2 to 4 sections (a fact card, bars, a timeline), a beat ea
   assert.throws(() => rasterize({ shapes: [] }), /Give the shapes/);
   ok('pixel art from shapes (circle, triangle, rect, line, pixel) on a 16×16 grid, outlined, passes the grid check (a real model drew a cat this way; as character rows it sent blanks)');
 }
+assert.match(side, /if \(light\) measureLocal\(config\.model\)\.catch\(\(\) => \{\}\); else await measureLocal\(config\.model\);/);
+assert.match(side, /const notReady = await readyAgent\(\{ light \}\);/);
+ok('a request a fast path takes does not wait for the model to load (a real first request waited 52 s for it)');
 console.log('visual fast path tests: passed');

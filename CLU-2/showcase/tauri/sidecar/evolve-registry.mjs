@@ -101,7 +101,14 @@ export function createRegistry({ dir, registryFile, evolution, builtins = () => 
       if (by !== 'owner') throw new Error('Only you can roll back an evolved skill.');
       const s = db.skills[name]; if (!s?.active) throw new Error(`No skill "${name}".`);
       const i = s.versions.findIndex((v) => v.version === s.active);
-      if (i <= 0) throw new Error(`"${name}" has no earlier version to go back to.`);
+      // Its only version: back to before it existed. Switched off (no longer offered as a tool), its files and record kept.
+      if (i === 0) {
+        s.enabled = false; s.stoppedBy = 'rolled-back'; save();
+        journal('skill.rollback', name, `${s.active} off (no earlier version: back to before it existed)`, by);
+        try { evolution.move(s.versions[0].attempt, 'rolled-back', { by, note: 'switched off: no earlier version' }); } catch {}
+        return { name, from: s.active, to: null };
+      }
+      if (i < 0) throw new Error(`"${name}" has no active version.`);
       const from = s.versions[i], to = s.versions[i - 1];
       if (!lockOk(s, to.version)) throw new Error(`The files of "${name}" ${to.version} changed: can't roll back to it.`);
       s.active = to.version; s.enabled = true; s.stoppedBy = null; s.network = to.manifest.permissions?.network ?? []; s.stats.inARow = 0; save();

@@ -106,8 +106,11 @@ if (b.kind === 'none') {
   assert.deepEqual(reg.rollback('iss_position', { by: 'owner' }), { name: 'iss_position', from: 'v2', to: 'v1' });
   assert.equal((await reg.run('iss_position', {})).build, 'v1');
   assert.equal(evo.get(a2).status, 'rolled-back');
-  assert.throws(() => reg.rollback('iss_position', { by: 'owner' }), /no earlier version/);
-  ok('a new version needs the owner and keeps the old one; rollback returns to v1 (v2\'s attempt rolled back); nothing earlier than v1');
+  assert.deepEqual(reg.rollback('iss_position', { by: 'owner' }), { name: 'iss_position', from: 'v1', to: null }, 'its only version: back to before it existed');
+  assert.equal(reg.get('iss_position').enabled, false); assert.equal(reg.get('iss_position').stoppedBy, 'rolled-back');
+  await assert.rejects(reg.run('iss_position', {}), /isn't switched on/, 'it no longer runs');
+  reg.setEnabled('iss_position', true, { by: 'owner' });
+  ok('a new version needs the owner and keeps the old one; rollback returns to v1 (v2\'s attempt rolled back); rolling back v1 switches it off, files kept');
 
   // ---- failure monitoring ----
   status = 503;

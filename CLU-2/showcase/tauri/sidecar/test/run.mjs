@@ -33,6 +33,7 @@ const FIRST = [
   'family-e2e.test.mjs',
   'sourceclass.test.mjs',
   'calc.test.mjs',
+  'hardware.test.mjs',
   'diagram.test.mjs',
   'chem.test.mjs',
   'science.test.mjs',

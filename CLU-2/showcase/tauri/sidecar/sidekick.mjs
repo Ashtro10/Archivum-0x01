@@ -58,6 +58,7 @@ import { handoffNote } from './quote.mjs';
 import { DELEGATE_MODES, SUBAGENTS, activeCrew, crewText, delegateNote, findSubagent } from './subagents.mjs';
 import { UNIVERSES, continuityAsked } from './sourceclass.mjs';
 import { calc, calcAsked, describeResult } from './calc.mjs';
+import { describeHardware, detect as detectHardware, imageBackends, remember as rememberHardware } from './hardware.mjs';
 import { BODY_STATES, KINDS as FAMILY_KINDS, SHAPES as FAMILY_SHAPES, STYLES as FAMILY_STYLES, createFamily, familyAssignAsked, familyCreateAsked, familyListAsked } from './family.mjs';
 import { createTeams } from './team.mjs';
 import { ENGINES, capabilityTool, createCapabilities } from './capabilities.mjs';
@@ -1166,6 +1167,13 @@ tools.push({
     return describeResult(r, a.op === 'evaluate' ? a.expression : `${a.op} ${a.expression ?? ''}`.trim());
   },
 });
+// CLU: what this computer has (hardware.mjs), detected in the background a few seconds after start and kept per
+// computer in Data/hardware.json; starting on a different computer (a portable drive) is noticed and logged.
+let hardwareNow = null, hardwareMove = null;
+setTimeout(() => detectHardware({ dataDir: DATA_DIR }).then((h) => {
+  hardwareNow = h; const r = rememberHardware(path.join(DATA_DIR, 'hardware.json'), h); hardwareMove = r.movedFrom ? r : null;
+  logLine('hardware', { computer: r.fingerprint, new: r.isNew, movedFrom: r.movedFrom, cpu: h.cpu.model, isa: Object.keys(h.cpu.features ?? {}).filter((k) => h.cpu.features[k] === true), gpus: h.gpus.map((g) => g.name), vulkan: h.vulkan, npus: h.npus.length, onnx: h.onnx, backends: imageBackends(h, r.bench).map((b) => b.build), ms: h.ms });
+}).catch((e) => logLine('hardware', { error: String(e?.message ?? e).slice(0, 160) })), 4000).unref?.();
 // The chat model's way to create and manage the family (the panel's Family page does the same by hand).
 const familyLine = (m) => `${m.name} (${m.kind}${m.state !== 'active' ? `, ${m.state}` : ''})${m.role ? `: ${m.role}` : m.purpose ? `: ${m.purpose}` : ''}${m.running ? ` · working on "${m.running.title}"` : ''}${m.pending ? ` · ${m.pending} queued` : ''}`;
 tools.push({
@@ -2958,6 +2966,12 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
   // calculation engine answers at once (calc.mjs), no model call; the model never does this arithmetic.
   { const k = turnWords && !news && !intro && !image ? calcAsked(turnWords) : null;
     if (k) { const r = await calc(k.op, ...k.args); logLine('calc', { op: k.op, ok: r.ok, ms: r.ms }); if (r.ok) return familyTurn({ kind: 'say', text: describeResult(r, k.expr) }, text); } }
+  // CLU: "what hardware does this computer have?": what was detected, and the image engine builds that suit it.
+  if (turnWords && !news && !intro && !image && /^(?:what|which)\b[^.?!]{0,30}\b(?:hardware|gpu|graphics|specs?|npu|processor|cpu)\b[^.?!]{0,40}\b(?:computer|pc|laptop|machine|this|have|got|running on)\b|^(?:what|which) (?:is|are) (?:my|this|your) (?:computer|pc|laptop|machine)'?s? (?:hardware|specs?)/i.test(turnWords.trim())) {
+    const h = hardwareNow ?? await detectHardware({ dataDir: DATA_DIR });
+    const b = imageBackends(h);
+    return familyTurn({ kind: 'say', text: `${describeHardware(h)}\nFor pictures I'd use, best first: ${b.map((x) => `${x.build}${x.measured != null ? ` (${x.measured} s measured)` : ' (not measured here)'}`).join(', ')}.${hardwareMove ? ' (This is a different computer from the last one I ran on.)' : ''}` }, text);
+  }
   // CLU: the continuity for a fictional universe ("use Star Wars Legends"), kept in settings (sourceclass.mjs).
   { const k = turnWords && !news && !intro && !image ? continuityAsked(turnWords) : null;
     if (k) { config.canon = { ...(config.canon ?? {}), [k.universe]: k.continuity }; saveConfig(); const u = UNIVERSES[k.universe]; return familyTurn({ kind: 'say', text: `From now on, for ${u.name} I'll go by ${u.continuities[k.continuity].split(':')[0]}, and label anything from another continuity.` }, text); } }

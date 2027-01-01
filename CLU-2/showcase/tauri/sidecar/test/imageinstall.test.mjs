@@ -11,7 +11,8 @@ import { MODEL_FILES, buildFor, describe, download, findProgram, install, plan }
 import { createImageGen, find, sdArgs } from '../imagegen.mjs';
 
 const ok = (m) => console.log(`  ok ${m}`);
-assert.deepEqual([buildFor({ platform: 'win32', vulkan: true }).variant, buildFor({ platform: 'win32', vulkan: false }).variant, buildFor({ platform: 'linux', arch: 'x64' }).variant], ['vulkan', 'cpu', 'cpu']);
+assert.deepEqual([buildFor({ platform: 'win32', vulkan: true }).variant, buildFor({ platform: 'win32', vulkan: false }).variant, buildFor({ platform: 'linux', arch: 'x64' }).variant], ['vulkan', 'cpu-avx2', 'cpu']);
+assert.deepEqual(['avx512', 'avx', 'noavx'].map((k, i) => buildFor({ platform: 'win32', cpu: [{ avx512f: true, avx2: true }, { avx: true }, {}][i] }).variant), ['cpu-avx512', 'cpu-avx', 'cpu-noavx'], 'the CPU build that suits the CPU');
 assert(buildFor({ platform: 'win32', vulkan: true }).res.some((re) => re.test('sd-master-400a530-bin-win-vulkan-x64.zip'))); assert(!buildFor({ platform: 'win32', vulkan: false }).res.some((re) => re.test('sd-master-400a530-bin-win-vulkan-x64.zip')));
 assert(buildFor({ platform: 'win32', vulkan: false }).res.some((re) => re.test('sd-master-1352-400a530-bin-win-cpu-x64.zip')), 'other names for the CPU build');
 assert(MODEL_FILES.every((f) => /^[0-9a-f]{64}$/.test(f.sha256) && f.size > 0 && /\/resolve\/[0-9a-f]{12}\//.test(f.url)), 'models pinned by revision and SHA-256');

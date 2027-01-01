@@ -9,6 +9,7 @@
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
+import { cpuFeatures } from './hardware.mjs';
 import path from 'node:path';
 
 export const MODEL_FILES = [
@@ -22,8 +23,13 @@ export const MODEL_FILES = [
 export const RELEASES = 'https://api.github.com/repos/leejet/stable-diffusion.cpp/releases/latest';
 
 /** Which build of sd-cli suits this computer: a release asset's name pattern. */
-export function buildFor({ platform = process.platform, arch = process.arch, vulkan = false } = {}) {
+export function buildFor({ platform = process.platform, arch = process.arch, vulkan = false, cpu = null } = {}) {
   // Several names each, best first (release archives have been named differently over time).
+  // The CPU build that suits the CPU (hardware.mjs cpuFeatures): AVX-512, AVX2, AVX or none; unknown: AVX2 first as before.
+  if (platform === 'win32' && !vulkan) {
+    const order = cpu?.avx512f ? ['avx512', 'avx2', 'avx', 'noavx'] : cpu?.avx2 || !cpu || cpu.source?.startsWith('unknown') ? ['avx2', 'avx', 'noavx'] : cpu.avx ? ['avx', 'noavx'] : ['noavx'];
+    return { variant: `cpu-${order[0]}`, res: [...order.map((o) => new RegExp(`win-${o}-x64\\.zip$`, 'i')), /win-cpu-x64\.zip$/i] };
+  }
   if (platform === 'win32') return vulkan ? { variant: 'vulkan', res: [/win-vulkan-x64\.zip$/i, /win.*vulkan.*x64.*\.zip$/i] } : { variant: 'cpu', res: [/win-avx2-x64\.zip$/i, /win-cpu-x64\.zip$/i, /win-avx-x64\.zip$/i, /win-noavx-x64\.zip$/i, /win.*(avx2|cpu).*x64.*\.zip$/i] };
   if (platform === 'darwin') return { variant: 'metal', res: [/Darwin-macOS.*arm64.*\.zip$/i, /macos.*arm64.*\.zip$/i] };
   if (platform === 'linux' && arch === 'x64') return { variant: 'cpu', res: [/Linux-Ubuntu.*x86_64\.zip$/i, /linux.*x86_64.*\.zip$/i, /linux.*x64.*\.zip$/i] };
@@ -41,7 +47,7 @@ export async function hasVulkan({ platform = process.platform, runFn = run, exis
 
 /** The plan: what will be downloaded (names, sizes, licences), for the user's yes. fetchImpl: for tests. */
 export async function plan({ fetchImpl = fetch, platform = process.platform, arch = process.arch, vulkan = null } = {}) {
-  const b = buildFor({ platform, arch, vulkan: vulkan ?? await hasVulkan({ platform }) });
+  const b = buildFor({ platform, arch, vulkan: vulkan ?? await hasVulkan({ platform }), cpu: platform === process.platform ? await cpuFeatures({ platform }).catch(() => null) : null });
   if (!b) throw new Error(`There is no stable-diffusion.cpp build for ${platform} ${arch}.`);
   const r = await fetchImpl(RELEASES, { headers: { accept: 'application/vnd.github+json', 'user-agent': 'CLU' } });
   if (!r.ok) throw new Error(`Couldn't read stable-diffusion.cpp's latest release (HTTP ${r.status}).`);

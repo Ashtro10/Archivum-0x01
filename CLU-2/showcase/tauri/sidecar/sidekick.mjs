@@ -87,6 +87,7 @@ import { identityAnswer, identityAsked } from './identity.mjs';
 import { actionAsked } from './actions.mjs';
 import { EXTEND, PREFLIGHT, WRITING_GAP_MS, createReadRates, phasedWatch, providerBudget, readLimit } from './budget.mjs';
 import { createImageGen, find as findImageGen } from './imagegen.mjs';
+import { install as imageInstall } from './imageinstall.mjs';
 import { createEvolution } from './evolve.mjs';
 import { developAsked, duplicateOf, evolvePlan, inventory } from './evolve-gap.mjs';
 import { forge } from './evolve-forge.mjs';
@@ -1039,9 +1040,13 @@ tools.push({
     if (!prompt) throw new Error('Give prompt: what the picture shows.');
     if (imageJob || imageGen.busy) return `A picture is already being made (${imageJob?.step ?? 0} of ${imageJob?.of ?? '?'} steps); one at a time. Say so, or cancel it first.`;
     const [width, height] = size === 'wide' ? [768, 512] : size === 'tall' ? [512, 768] : [512, 512];
-    const job = imageJob = { ctl: new AbortController(), prompt, step: 0, of: 20 };
-    imageGen.make({ prompt, negative: avoid, width, height, steps: 20 }, { signal: job.ctl.signal, onProgress: (p) => { job.step = p.step; job.of = p.of; } })
-      .then((r) => { say(`Your picture is ready: ${path.basename(r.file)}, in Pictures/CLU.`, 'happy'); openUrl(r.file); })
+    const job = imageJob = { ctl: new AbortController(), prompt, step: 0, of: imageWhere()?.loraDir ? 4 : 20, t0: Date.now() };
+    // CLU: the first preview shown on a card as soon as there is one (about 11 s on 4 CPU cores with the fast setup), and
+    // the finished picture on its card; each also saved.
+    const card = (file, title) => { try { const b64 = readFileSync(file).toString('base64'); const draw = tools.find((t) => t.name === 'draw'); return draw?.execute({ beats: [{ say: '', marks: [{ kind: 'photo', title, localSrc: `data:image/png;base64,${b64}`, text: title }] }] }, { toolCallId: `img-${Date.now()}` }).catch(() => {}); } catch { return null; } };
+    let previewed = false;
+    imageGen.make({ prompt, negative: avoid, width, height, steps: 20 }, { signal: job.ctl.signal, onProgress: (p) => { job.step = p.step; job.of = p.of; }, onPreview: (f) => { if (previewed) return; previewed = true; job.previewAt = Date.now() - job.t0; logLine('image_preview', { ms: job.previewAt }); card(f, `${String(prompt).slice(0, 40)} (preview, step ${job.step} of ${job.of})`); } })
+      .then((r) => { logLine('image_done', { ms: r.ms, previewMs: job.previewAt ?? null }); card(r.file, String(prompt).slice(0, 60)); say(`Your picture is ready: ${path.basename(r.file)}, in Pictures/CLU.`, 'happy'); })
       .catch((e) => { if (!e.cancelled) say(`I couldn't make the picture: ${e.message}`, 'concerned'); })
       .finally(() => { if (imageJob === job) imageJob = null; });
     logLine('image_started', { size });
@@ -2713,13 +2718,25 @@ async function visualTurn(v, text) {
   const files = [];
   const run = async (fn) => { const r0 = Date.now(); try { const r = await fn(); for (const m of String(r ?? '').matchAll(/Saved (?:the interactive (?:chart|timeline)|the 3D scene|the flowchart to edit) as (.+?\.(?:html|excalidraw))/g)) files.push(m[1]); return r; } finally { times.render += Date.now() - r0; } };
   const tag = `visual-${t0}`;
+  let lastPct = -1;
   ui({ kind: 'agent', e: { type: 'tool', id: tag, anim: { tool: 'run', variant: 'progress', label: 'drawing', detail: v.kind === 'compound' ? 'the graph' : v.kind === 'pixel' ? 'pixel art' : `the ${v.kind === 'model' ? '3D model' : v.kind}` } } });
   try {
     if (v.kind === 'image') {
       // CLU: no model call either way: the engine is there or it isn't (a real Qwen3 4B spent 21 minutes and then asked
       // questions as if it could make one, with no engine installed).
       const mk = tools.find((x) => x.name === 'make_image');
-      if (!imageWhere() || !mk) { why = 'not installed'; answer = "I can't make pictures yet: no image engine is installed on this computer. To add one, put stable-diffusion.cpp's sd program (the Vulkan build, for an AMD graphics chip) and a Stable Diffusion 1.5 model file in the imagegen folder in CLU's Data folder. Diagrams, charts, molecules, 3D models and pixel art work without it."; }
+      if (!imageWhere() && mk) {
+        // CLU: the engine is offered with its exact download (imageinstall.mjs), and installed only on a yes.
+        let r;
+        try {
+          r = await imageInstall({ dataDir: STORE_DIR, signal: ctl.signal, log: (k, d) => logLine(k, d),
+            confirm: async (what) => isYes(await ask({ placeholder: `${what} Then your picture is made.`, choices: ['Download and install', 'Not now'] }, ctl.signal)),
+            onProgress: (p) => { const pct = Math.floor((p.done / p.of) * 100); if (pct !== lastPct) { lastPct = pct; ui({ kind: 'agent', e: { type: 'tool', id: tag, anim: { tool: 'run', variant: 'progress', label: 'installing', detail: `${p.file}: ${pct}%` } } }); } } });
+        } catch (e) { r = { installed: false, why: withoutAdvice(e.message) }; }
+        if (!r.installed) { why = `not installed (${r.why})`; answer = r.why === 'declined' ? "All right: no image engine was downloaded. Diagrams, charts, molecules, 3D models and pixel art work without it." : `I couldn't install the image engine: ${r.why}`; }
+        else logLine('image_installed', { variant: r.variant, release: r.release });
+      }
+      if (why) { /* said above */ } else if (!imageWhere() || !mk) { why = 'not installed'; answer = "I can't make pictures yet: no image engine is installed on this computer. To add one, put stable-diffusion.cpp's sd program (the Vulkan build, for an AMD graphics chip) and a Stable Diffusion 1.5 model file in the imagegen folder in CLU's Data folder. Diagrams, charts, molecules, 3D models and pixel art work without it."; }
       else { const r = await run(() => mk.execute({ prompt: String(text).replace(/^(please\s+)?(generate|make|create|paint|render|draw)\s+(me\s+)?(an?\s+)?/i, '').slice(0, 600), size: /wide|landscape|wallpaper|cinematic/i.test(text) ? 'wide' : undefined }, { signal: ctl.signal, toolCallId: tag })); ok = true; answer = String(r).slice(0, 300); }
     } else if (v.dataset) {
       // CLU: built from sourced data, no model call (science.mjs): the solar system, or space-history milestones.

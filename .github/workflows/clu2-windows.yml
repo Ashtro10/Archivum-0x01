@@ -66,6 +66,35 @@ jobs:
         continue-on-error: true
         run: node e2e/open-win.mjs
 
+      # CLU: the image engine installed as CLU installs it for a user (the latest stable-diffusion.cpp release and the pinned
+      # models, each checked against its SHA-256), then a real picture made. The runner has no GPU: the CPU build. The
+      # models are cached; the step reports without holding up the build (a download site may be down).
+      - name: Cache the image models
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/clu-image/imagegen/models
+          key: clu-image-sd15-q4_0-b8944e9f
+      - name: Cache the image add-ons
+        uses: actions/cache@v4
+        with:
+          path: |
+            ${{ runner.temp }}/clu-image/imagegen/lora
+            ${{ runner.temp }}/clu-image/imagegen/taesd.safetensors
+          key: clu-image-lcm-taesd-8f90d840-db169d69
+      - name: Image engine on Windows (real install and picture, CPU)
+        working-directory: CLU-2/showcase/tauri/sidecar
+        continue-on-error: true
+        run: |
+          node e2e/image-win.mjs "$RUNNER_TEMP/clu-image" "$RUNNER_TEMP/clu-image-out"
+      - name: Keep the picture
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: clu-windows-picture
+          path: ${{ runner.temp }}/clu-image-out/*.png
+          if-no-files-found: ignore
+
       - name: Voice model is downloadable (live)
         working-directory: CLU-2/showcase/tauri/sidecar
         run: node e2e/voicemodel-live.mjs

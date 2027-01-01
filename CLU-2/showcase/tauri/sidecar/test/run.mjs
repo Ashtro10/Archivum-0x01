@@ -31,6 +31,7 @@ const FIRST = [
   'visual.test.mjs',
   'family.test.mjs',
   'family-e2e.test.mjs',
+  'sourceclass.test.mjs',
   'diagram.test.mjs',
   'chem.test.mjs',
   'science.test.mjs',

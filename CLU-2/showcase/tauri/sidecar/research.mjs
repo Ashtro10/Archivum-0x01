@@ -6,6 +6,8 @@
 // that's slow or fails is skipped without losing the others.
 // A side search (Claude Code's, on a Claude sign-in) already reads pages itself, so its answer passes through untouched.
 
+import { canonNote, classify, universeOf } from './sourceclass.mjs';
+
 export const READ_PAGES = 3;
 export const PAGE_MS = 8_000;
 export const READ_BUDGET_MS = 20_000;
@@ -450,7 +452,7 @@ export async function readPage(fetchTool, url, context, ms, { guard, fetchImpl, 
 // wikiApi: read Wikimedia pages through their API (the app and the probe turn it on; tests stay offline without it).
 // CLU round 4: onTiming({ searchMs, wikiMs, readMs, extractMs, buildMs, pages, read, chars }) after each research: where
 // its time went (the engines, the wikis' search, fetching pages, picking passages, building the text for the model).
-export function withResearch(searchTool, fetchTool, { budgetMs = READ_BUDGET_MS, pageMs = PAGE_MS, pages = READ_PAGES, wikis = wikiSearch, guard, wikiApi = false, onTiming = null, searxng = () => null, searxngFetch = fetch } = {}) {
+export function withResearch(searchTool, fetchTool, { canon = () => ({}), budgetMs = READ_BUDGET_MS, pageMs = PAGE_MS, pages = READ_PAGES, wikis = wikiSearch, guard, wikiApi = false, onTiming = null, searxng = () => null, searxngFetch = fetch } = {}) {
   return {
     ...searchTool,
     description: `${searchTool.description} Results come ranked (official and reference sources first) with excerpts read from the top pages.`,
@@ -517,7 +519,16 @@ export function withResearch(searchTool, fetchTool, { budgetMs = READ_BUDGET_MS,
       }
       t = Date.now();
       const figures = ASKS_FOR_FIGURES.test(query) ? hasYearlyFigures(read.flatMap((r) => r.passages)) : null;
-      const out = researchText(query, ranked, read, footer, { figures });
+      let out = researchText(query, ranked, read, footer, { figures });
+      // CLU: a question about a fictional universe: each source's authority (sourceclass.mjs) and the canon rules, in
+      // the user's chosen continuity, so canon, other continuities, fanon and speculation are kept apart.
+      const universe = universeOf(query);
+      if (universe) {
+        const lines = ranked.slice(0, 8).map((r) => { const c = classify(r.url, { universe, reliabilityTier: r.tier }); return `- ${hostOf(r.url)}: ${c.label} (${c.why})`; });
+        const block = `Source authority (${universe}):\n${lines.join('\n')}\n\n${canonNote(universe, canon()?.[universe])}`;
+        // Before the closing instructions, which stay last.
+        out = out.endsWith(HOW_TO_USE) ? `${out.slice(0, -HOW_TO_USE.length).trimEnd()}\n\n${block}\n\n${HOW_TO_USE}` : `${out}\n\n${block}`;
+      }
       T.buildMs = Date.now() - t;
       try { onTiming?.({ ...T, pages: targets.length, read: read.length, chars: String(out).length }); } catch {}
       return out;

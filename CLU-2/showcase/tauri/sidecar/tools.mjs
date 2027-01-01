@@ -313,7 +313,7 @@ export function searchCap(tool, turnNow, max = SEARCHES_PER_REQUEST) {
   } };
 }
 
-export function createTools({ allowActions, ui, ask, openUrl, onCommitments, focus = null, firedReminders = () => [], showList, fmtWhen, commitmentsText, userName, onPlan = () => {}, speak = () => false, onHandoff = () => {}, watchClicks = () => {}, onInkGone = () => {}, askShell = async () => ({ ok: false, error: 'Roamies isn\'t running.' }), workdir = HOME, own = null, sideSearch = async () => null, pointScale = () => 'pixels', shotMax = () => 1568, onResearchTiming = () => {}, skipAllow = () => false, jobs = null, skills = null, saveAvatarPin = () => {}, editBackupDir = null, onToolStop = () => {}, saveScene = null, saveDiagram = null, chem = null, saveInteractive = null, searxngUrl = () => process.env.CLU_SEARXNG_URL || null }) {
+export function createTools({ allowActions, ui, ask, openUrl, onCommitments, focus = null, firedReminders = () => [], showList, fmtWhen, commitmentsText, userName, onPlan = () => {}, speak = () => false, onHandoff = () => {}, watchClicks = () => {}, onInkGone = () => {}, askShell = async () => ({ ok: false, error: 'Roamies isn\'t running.' }), workdir = HOME, own = null, sideSearch = async () => null, pointScale = () => 'pixels', shotMax = () => 1568, onResearchTiming = () => {}, skipAllow = () => false, jobs = null, skills = null, saveAvatarPin = () => {}, editBackupDir = null, onToolStop = () => {}, saveScene = null, saveDiagram = null, chem = null, saveInteractive = null, searxngUrl = () => process.env.CLU_SEARXNG_URL || null , canon = () => ({})}) {
   const webFetch = createWebFetchTool(undefined, { guardUrl: guardFetch });
   // Relative paths (and run_command) start in workdir: ~/Roamies for the chat, its own folder for an agent.
   const at = (p) => { const s = String(p ?? ''); return /^~(?=$|\/|\\)/.test(s) || path.isAbsolute(s) || /^[a-z]:[\\/]/i.test(s) ? s : path.join(workdir, s); };
@@ -1245,7 +1245,7 @@ A drawing stays until it's cleared, the window changes or the next one replaces 
     searchCap(withResearch(createWebSearchTool(undefined, async (req) => {
       const side = sideSearchFor(await Promise.resolve().then(sideSearch).catch(() => null));
       return side ? side(req) : null;
-    }), webFetch, { guard: guardFetch, wikiApi: true, onTiming: (t) => onResearchTiming(t), searxng: () => searxngUrl() }), () => turn),
+    }), webFetch, { guard: guardFetch, wikiApi: true, onTiming: (t) => onResearchTiming(t), searxng: () => searxngUrl(), canon: () => canon() }), () => turn),
     // CLU 2: the model's own web_fetch reads Wikimedia pages through their API too (their robot policy refuses it otherwise).
     withWikimediaFetch(webFetch, { guard: guardFetch }),
     {

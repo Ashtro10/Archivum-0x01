@@ -56,6 +56,7 @@ import { createSpeaker } from './speaker.mjs';
 import { LITE_BUDGET, LITE_TOOLS, LITE_TURNS, liteSystem } from './lite.mjs';
 import { handoffNote } from './quote.mjs';
 import { DELEGATE_MODES, SUBAGENTS, activeCrew, crewText, delegateNote, findSubagent } from './subagents.mjs';
+import { UNIVERSES, continuityAsked } from './sourceclass.mjs';
 import { BODY_STATES, KINDS as FAMILY_KINDS, SHAPES as FAMILY_SHAPES, STYLES as FAMILY_STYLES, createFamily, familyAssignAsked, familyCreateAsked, familyListAsked } from './family.mjs';
 import { createTeams } from './team.mjs';
 import { ENGINES, capabilityTool, createCapabilities } from './capabilities.mjs';
@@ -960,6 +961,7 @@ let onToolStop = null; // set for the request under way: the tool guard (toolgua
 const { tools, hands, whereNow, frontNow: frontData, frontBounds, ink, nextTurn, forgetSeen } = createTools({
   saveScene: ({ title, parts }) => saveScene({ dir: path.join(STORE_DIR, 'scenes'), title, parts }), // CLU Stage 5
   saveDiagram: ({ mark }) => saveDiagram({ dir: path.join(STORE_DIR, 'diagrams'), mark }), // CLU: editable flowcharts
+  canon: () => config.canon ?? {}, // CLU: the continuity chosen for each fictional universe (sourceclass.mjs)
   searxngUrl: () => config.searxngUrl || process.env.CLU_SEARXNG_URL || null, // CLU: an optional local SearXNG
   chem: { check: (smiles) => checkSmiles(smiles), save: ({ name, svg }) => saveDepiction({ dir: path.join(STORE_DIR, 'images'), name, svg }) }, // CLU: RDKit
   saveInteractive: ({ mark }) => (mark.kind === 'timeline' ? saveInteractive({ dir: path.join(STORE_DIR, 'timelines'), kind: 'timeline', title: mark.title ?? 'timeline', html: timelineHtml(mark) }) : saveInteractive({ dir: path.join(STORE_DIR, 'charts'), kind: 'chart', title: mark.title ?? 'chart', html: chartHtml(mark) })), // CLU: Vega-Lite, vis-timeline
@@ -2889,6 +2891,7 @@ function familyTurn(f, text) {
       const m = family.create({ name: f.name, purpose: f.purpose, createdBy: 'user' });
       const missing = [!m.purpose && 'what they are for', 'their personality and rules', 'how they should look (a style: particles, dither, ASCII, pointillist, pixels or halftone; a shape; colours; or a reference image)'].filter(Boolean);
       answer = `${m.name} is now part of the family${m.purpose ? `, to ${m.purpose.replace(/^to\s+/i, '')}` : ''}. They have a body (${m.body.style}, ${m.body.shape}) on the Family page, their own memory, and a task queue. Tell me ${missing.join(', ')}, and I'll set them up. Give them work with "Ask ${m.name} to …".`;
+    } else if (f.kind === 'say') { answer = f.text;
     } else if (f.kind === 'list') {
       const l = family.list();
       answer = l.length ? `The family: ${l.map(familyLine).join('; ')}. Besides them, the specialists: ${SUBAGENTS.map((x) => x.label).join(', ')}.` : `No family members yet. Say "Create a new AI family member called …" to make one. The specialists are there already: ${SUBAGENTS.map((x) => x.label).join(', ')}.`;
@@ -2929,6 +2932,9 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
   // CLU: "add to my diary: …", "diary: …", "save this conversation to my diary": the original's exact phrases, handled
   // here with no model call. CLU's only: a companion has no access to the diary (the original's rule).
   { const d = turnWords && !news && !intro && !image ? diaryRoute(turnWords) : null; if (d) return diaryTurn(d, text); }
+  // CLU: the continuity for a fictional universe ("use Star Wars Legends"), kept in settings (sourceclass.mjs).
+  { const k = turnWords && !news && !intro && !image ? continuityAsked(turnWords) : null;
+    if (k) { config.canon = { ...(config.canon ?? {}), [k.universe]: k.continuity }; saveConfig(); const u = UNIVERSES[k.universe]; return familyTurn({ kind: 'say', text: `From now on, for ${u.name} I'll go by ${u.continuities[k.continuity].split(':')[0]}, and label anything from another continuity.` }, text); } }
   // CLU: the AI family in the user's own words: create a member, give one a task, list them (family.mjs), no model call.
   // CLU's only (the companions have no tools).
   if (turnWords && !news && !intro && !image && !companionOn() && persona() === 'clu' && family) {

@@ -21,7 +21,7 @@
 
 | Priority | What was built | Evidence | Result |
 | -------- | -------------- | -------- | ------ |
-| 1 Self-evolution | Rollback of a first version (back to before it existed). Repair that says the test may be wrong. Plan and code rules for real failure cases | Real model: see "Self-evolution cycles" below | **See below** |
+| 1 Self-evolution | Rollback of a first version. Repairs that question the test. Real failure cases. Explicit requests built. CLU's own refusal probe | **Real model**, cycle 7: the full cycle in 12.75 min | **Pass** for a tool. Family members, interfaces and source changes through Evolve: not shown |
 | 2 AI family | `family.mjs`: persistent members (identity, rules, relationships, memory, notes, queue, kind of work, tools off), tasks through CLU's agent manager and shared scheduler, handoffs, pause, retire, versions. The Family page. Bodies in 7 styles and 5 shapes with 4 states. Chat phrases and a `family` tool | Container: unit tests; the **real sidecar** creates Warden from a chat message in ~0.1 s with no model call, and Warden is still there after a restart; UI check draws every style and state. **Windows CI:** family and family-e2e tests passed | **Pass.** A member's task on the real model: not yet run |
 | 3 Intelligence compilation | Not built this round | | **Not done** |
 | 4 Canon | `sourceclass.mjs`: 9 authority levels; profiles for Warhammer 40,000, Star Wars (Canon or Legends), Tolkien, Marvel, DC; continuity chosen in chat; research ends with each source's authority and the canon rules; claim status | Container tests. **Windows CI:** passed | **Pass (deterministic part).** The real model labelling claims: not tested |
@@ -40,7 +40,17 @@
 | 2 | Same | Counting fixed; the plan's "failure case" was "12345", which has a right answer (0), so no correct code could pass it | **Refused, correctly.** Fix: real failure cases (`152e226`) |
 | 3 | Same | The model miscounted its expected value again | **Refused, correctly.** A 4B model on CPU can't reliably write tests for counting tasks |
 | 4 | A temperature converter | Evolve's gap check found CLU **already has this** (the new `calculate` tool) | **Duplicate refused, correctly** |
-| 5 | A palindrome checker | Pending | |
+| 5 | A palindrome checker | The gap check answered "nothing needed": the model thought it could do it itself | **Nothing built**, though asked for plainly. Fix: an explicit "make yourself a tool" is built anyway (`61ccae2`) |
+| 6 | Same | Planned. The model's "failure" tests used a non-palindrome, which has a right answer (false) | **Refused.** Fix: CLU's own probe, where the skill is called with no parameters and the network down and must refuse, replaces the model's failure test (`3f1ac08`) |
+| 7 | Same | **Planned in 94 s. Written, all tests and CLU's probe passed on the first version, switched on after 131 s in total.** In a fresh conversation the model called `is_palindrome` itself with `{"text": "A man, a plan, a canal: Panama"}`: `true`, 65 ms, and it answered from that. The owner's rollback switched it off; the journal says "activated → rolled-back". Asked again, the model no longer called it | **Pass: create, test, activate, use, roll back, 12.75 min in all** |
+
+**What the real runs showed:** Evolve never switched on code that failed its tests. Its refusals were right, but four
+were caused by weaknesses in the model's tests, not its code. Each was fixed in CLU's own checks, with no weakening:
+every normal test must still pass, and refusing bad input is now checked by CLU itself.
+
+**Not shown yet:** CLU building a family member, an interface, a scheduled tool, or a change to its own source
+through Evolve. Family members are created directly (Phase 2), and source changes go through the existing isolated
+worktree path (`evolve-improve.mjs`), not run with a real model this round.
 
 ## Installer and portable package
 

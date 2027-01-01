@@ -58,6 +58,7 @@ import { handoffNote } from './quote.mjs';
 import { DELEGATE_MODES, SUBAGENTS, activeCrew, crewText, delegateNote, findSubagent } from './subagents.mjs';
 import { UNIVERSES, continuityAsked } from './sourceclass.mjs';
 import { calc, calcAsked, describeResult } from './calc.mjs';
+import { EFFECTS, applyEffect } from './effects.mjs';
 import { describeHardware, detect as detectHardware, imageBackends, remember as rememberHardware } from './hardware.mjs';
 import { BODY_STATES, KINDS as FAMILY_KINDS, SHAPES as FAMILY_SHAPES, STYLES as FAMILY_STYLES, createFamily, familyAssignAsked, familyCreateAsked, familyListAsked } from './family.mjs';
 import { createTeams } from './team.mjs';
@@ -1033,7 +1034,8 @@ tools.push({
 // model are set up. It runs in the background, so the conversation goes on: the tool returns at once, and CLU says when
 // the picture is ready and opens it. Diagrams, charts, molecules and maps stay with draw.
 const imageWhere = () => findImageGen({ dataDir: STORE_DIR, settings: config.imageGen ?? {} });
-const imageGen = createImageGen({ where: imageWhere, outDir: process.env.CLU_PORTABLE_ROOT ? path.join(process.env.CLU_PORTABLE_ROOT, 'exports', 'Pictures') : path.join(os.homedir(), 'Pictures', 'CLU'), log: (k, d) => logLine(k, d) });
+const imageGenOutDir = () => (process.env.CLU_PORTABLE_ROOT ? path.join(process.env.CLU_PORTABLE_ROOT, 'exports', 'Pictures') : path.join(os.homedir(), 'Pictures', 'CLU'));
+const imageGen = createImageGen({ where: imageWhere, outDir: imageGenOutDir(), log: (k, d) => logLine(k, d) });
 let imageJob = null; // { ctl, prompt, step, of }
 tools.push({
   name: 'make_image',
@@ -1146,6 +1148,19 @@ agents.loaded.then(() => {
   }
   family.pump();
 }).catch((e) => console.error('family', e));
+// CLU: local image effects (effects.mjs) on a picture the user has or CLU made: a new file, the original untouched.
+tools.push({
+  name: 'image_effect',
+  description: `Turn a picture into a styled version, on this computer: ${EFFECTS.join(', ')}. neon: 1-bit neon-blue light with a glow; dither: ordered black and white; diffuse: error diffusion (options.method "atkinson" or Floyd-Steinberg); halftone (options.colour true for colour dots); pointillist; pixels: pixel art (options.colours, options.scale); ascii: characters (also a .txt); glitch. path: the picture (a file you made or they gave). Returns the new file.`,
+  parameters: z.object({ path: z.string().max(1000), effect: z.enum(EFFECTS), options: z.object({ method: z.enum(['atkinson', 'floyd-steinberg']).optional(), colour: z.boolean().optional(), colours: z.number().int().min(2).max(256).optional(), scale: z.number().int().min(1).max(32).optional(), size: z.number().int().min(64).max(2048).optional(), ink: z.string().max(9).optional() }).optional() }),
+  async execute({ path: p, effect, options }) {
+    const file = expand(p);
+    const v = checkRead(file, HOME); if (v.level === 'block') throw new Error(`Can't read ${p}: ${v.reason}`);
+    const r = await applyEffect(file, effect, { outDir: imageGenOutDir(), options: options ?? {} });
+    logLine('image_effect', { effect, ms: r.ms, w: r.width, h: r.height });
+    return `Made ${r.file}${r.text ? ` (and the text: ${r.text})` : ''}: ${effect}, ${r.width}×${r.height}${r.detail ? `, ${r.detail}` : ''}, in ${r.ms} ms.`;
+  },
+});
 // CLU: the calculation engine as a tool (calc.mjs): the model hands calculations to it instead of doing them.
 tools.push({
   name: 'calculate',

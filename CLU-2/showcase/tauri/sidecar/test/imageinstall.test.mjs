@@ -67,4 +67,11 @@ if (process.env.CLU_SD_DIR) {
   if (process.env.KEEP) console.log(r.file);
 }
 fs.rmSync(dir, { recursive: true, force: true });
+{
+  const { unzipTries } = await import('../imageinstall.mjs');
+  const w = unzipTries('D:\\a\\x.zip', 'D:\\a\\out', 'win32', { SystemRoot: 'C:\\Windows' });
+  assert.deepEqual(w.map((t) => t[0]), ['C:\\Windows\\System32\\tar.exe', 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe']);
+  assert.deepEqual(w[1][1].slice(-2), ['D:\\a\\x.zip', 'D:\\a\\out'], 'the paths as arguments, not in the command text');
+  ok("on Windows, Windows' own tar.exe by full path, then Expand-Archive (Git's tar on PATH can't read zip: found on Windows CI)");
+}
 console.log('image engine install tests: passed');

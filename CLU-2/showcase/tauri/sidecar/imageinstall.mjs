@@ -90,15 +90,25 @@ export function findProgram(dir, names = ['sd-cli.exe', 'sd.exe', 'sd-cli', 'sd'
   };
   return walk(dir, 2);
 }
-/** Unzips into dir: tar on Windows (it reads zip), else unzip, else Python's zipfile. */
+/** How a zip is unpacked here, best first. On Windows, its own tar.exe by full path (reads zip; a "tar" found first on
+ *  PATH can be Git's GNU tar, which doesn't: found on Windows CI), then PowerShell's Expand-Archive. */
+export function unzipTries(zip, dir, platform = process.platform, env = process.env) {
+  if (platform === 'win32') {
+    const sys = path.win32.join(env.SystemRoot || env.windir || 'C:\\Windows', 'System32');
+    return [[path.win32.join(sys, 'tar.exe'), ['-xf', zip, '-C', dir]],
+      [path.win32.join(sys, 'WindowsPowerShell', 'v1.0', 'powershell.exe'), ['-NoProfile', '-NonInteractive', '-Command', 'Expand-Archive -LiteralPath $args[0] -DestinationPath $args[1] -Force', zip, dir]]];
+  }
+  return [['unzip', ['-o', '-q', zip, '-d', dir]], ['python3', ['-I', '-c', 'import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])', zip, dir]]];
+}
 async function unzip(zip, dir, platform = process.platform) {
   fs.mkdirSync(dir, { recursive: true });
-  const tries = platform === 'win32' ? [['tar', ['-xf', zip, '-C', dir]]] : [['unzip', ['-o', '-q', zip, '-d', dir]], ['python3', ['-I', '-c', 'import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])', zip, dir]]];
-  for (const [cmd, args] of tries) {
-    const ok = await new Promise((res) => execFile(cmd, args, { timeout: 120_000, windowsHide: true }, (e) => res(!e)));
-    if (ok) return;
+  const why = [];
+  for (const [cmd, args] of unzipTries(zip, dir, platform)) {
+    const err = await new Promise((res) => execFile(cmd, args, { timeout: 300_000, windowsHide: true }, (e, _o, se) => res(e ? `${path.basename(cmd)}: ${String(se || e.message).trim().slice(0, 200)}` : null)));
+    if (!err) return;
+    why.push(err);
   }
-  throw new Error("Couldn't unpack the image program.");
+  throw new Error(`Couldn't unpack the image program (${why.join('; ')}).`);
 }
 
 /**

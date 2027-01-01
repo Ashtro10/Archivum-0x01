@@ -1906,7 +1906,10 @@
       },
       // CLU: the diary, as the sidecar sends it (diaryState).
       diary: (() => {
-        const day = (n) => { const d = new Date(at - n * 864e5); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+        // (On the 1st of a month the demo's days start a day later, so its two days share one month: the diary shows the
+        // newest month, and the UI check wants both days. Demo data only.)
+        const base = new Date(at).getDate() === 1 ? at + 864e5 : at;
+        const day = (n) => { const d = new Date(base - n * 864e5); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
         const all = [
           { id: 'd1', date: day(0), title: 'Finished the thesis draft', body: 'Finished the thesis draft', source: 'manual', memoryId: null, kept: false, createdAt: at - 2e6 },
           { id: 'd2', date: day(0), title: 'Me: How was the demo? CLU: It', body: 'Me: How was the demo?\nCLU: It went well; the voice worked first time.', source: 'conversation', memoryId: null, kept: false, createdAt: at - 3e6 },

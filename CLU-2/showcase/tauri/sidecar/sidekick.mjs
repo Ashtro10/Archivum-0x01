@@ -953,6 +953,7 @@ let onToolStop = null; // set for the request under way: the tool guard (toolgua
 const { tools, hands, whereNow, frontNow: frontData, frontBounds, ink, nextTurn, forgetSeen } = createTools({
   saveScene: ({ title, parts }) => saveScene({ dir: path.join(STORE_DIR, 'scenes'), title, parts }), // CLU Stage 5
   saveDiagram: ({ mark }) => saveDiagram({ dir: path.join(STORE_DIR, 'diagrams'), mark }), // CLU: editable flowcharts
+  searxngUrl: () => config.searxngUrl || process.env.CLU_SEARXNG_URL || null, // CLU: an optional local SearXNG
   chem: { check: (smiles) => checkSmiles(smiles), save: ({ name, svg }) => saveDepiction({ dir: path.join(STORE_DIR, 'images'), name, svg }) }, // CLU: RDKit
   saveInteractive: ({ mark }) => (mark.kind === 'timeline' ? saveInteractive({ dir: path.join(STORE_DIR, 'timelines'), kind: 'timeline', title: mark.title ?? 'timeline', html: timelineHtml(mark) }) : saveInteractive({ dir: path.join(STORE_DIR, 'charts'), kind: 'chart', title: mark.title ?? 'chart', html: chartHtml(mark) })), // CLU: Vega-Lite, vis-timeline
   onToolStop: (reason) => onToolStop?.(reason),

@@ -33,6 +33,7 @@ const FIRST = [
   'science.test.mjs',
   'interactive.test.mjs',
   'imageinstall.test.mjs',
+  'searxng.test.mjs',
   'agentstream.test.mjs',
   'claudecode.test.mjs',
   'providers.test.mjs',

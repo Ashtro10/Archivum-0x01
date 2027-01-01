@@ -52,7 +52,7 @@ async function diagnose(url) {
   }
 }
 const raw = createWebSearchTool(undefined, async () => null);
-const tool = withResearch(raw, fetchTool, { guard: guardFetch, wikiApi: true });
+const tool = withResearch(raw, fetchTool, { guard: guardFetch, wikiApi: true, searxng: () => process.env.CLU_SEARXNG_URL || null }); // CLU: a local SearXNG too, when CI starts one
 const out = [];
 for (const q of QUERIES) {
   const t0 = Date.now();
@@ -69,9 +69,10 @@ for (const q of QUERIES) {
   // Where the results came from: the general search engines, or only the reference wikis' own search (the fallback).
   const engineCount = Number(/\((\d+) results? from ([^)]*)\)/.exec(text)?.[1] ?? 0), engineName = /\(\d+ results? from ([^)]*)\)/.exec(text)?.[1] ?? null;
   const wikiCount = Number(/\(and (\d+) from reference wikis/.exec(text)?.[1] ?? 0);
+  const searxngCount = Number(/\(and (\d+) from SearXNG\)/.exec(text)?.[1] ?? 0); // CLU: a local SearXNG's share, when CI starts one
   const row = { test: q.test, query: q.query, seconds: Math.round((Date.now() - t0) / 100) / 10, searchSeconds: searchMs == null ? null : Math.round(searchMs / 100) / 10, error,
     source: engineCount ? (wikiCount ? 'search engine + wiki fallback' : 'search engine') : wikiCount ? 'wiki fallback only (no search engine results)' : 'nothing',
-    engineResults: engineCount, engine: engineName, wikiResults: wikiCount,
+    engineResults: engineCount, engine: engineName, wikiResults: wikiCount, searxngResults: searxngCount,
     ranked: text.split('\n').filter((l) => /^\d+\. \[/.test(l)), pagesRead: (excerpts.match(/^\[[^\]]+\]/gm) ?? []),
     facts: q.facts(excerpts), excerptChars: excerpts.length,
     // The evidence rule on fixed answers against what was really retrieved: the right one shown, wrong ones refused.

@@ -65,6 +65,17 @@ jobs:
           ONNXRUNTIME_NODE_INSTALL: skip # CLU 2's voice runs on the CPU: no CUDA binaries
         run: npm ci
 
+      # CLU: a real local SearXNG (AGPL-3.0, run as its own service, as a user would), one more engine for the research.
+      - name: Start a local SearXNG
+        if: matrix.part == 'research'
+        run: |
+          mkdir -p "$RUNNER_TEMP/searxng"
+          printf 'use_default_settings: true\nserver:\n  secret_key: "ci-only-%s"\n  limiter: false\nsearch:\n  formats: [html, json]\n' "$(openssl rand -hex 16)" > "$RUNNER_TEMP/searxng/settings.yml"
+          docker run -d --name searxng -p 127.0.0.1:8888:8080 -v "$RUNNER_TEMP/searxng:/etc/searxng" searxng/searxng:latest
+          for i in $(seq 1 60); do curl -sf "http://127.0.0.1:8888/search?q=test&format=json" -o /dev/null && break; sleep 2; done
+          curl -s "http://127.0.0.1:8888/search?q=International+Space+Station+first+module&format=json" | python3 -c "import json,sys; d=json.load(sys.stdin); print('SearXNG results:', len(d.get('results',[])), 'engines:', sorted({e for r in d.get('results',[]) for e in r.get('engines',[])}))" || docker logs searxng | tail -20
+          echo "CLU_SEARXNG_URL=http://127.0.0.1:8888" >> "$GITHUB_ENV"
+
       - name: Research pipeline on the live web (no model)
         if: matrix.part == 'research'
         working-directory: CLU-2/showcase/tauri/sidecar
@@ -75,7 +86,7 @@ jobs:
           d = json.load(open(sys.argv[1]))
           for r in d['queries']:
               print(f"\n===== RESEARCH {r['test']}: {r['query']} ({r['seconds']} s; engines {r.get('searchSeconds')} s) =====")
-              print(f"SOURCE: {r['source']} (search engine results: {r['engineResults']} from {r['engine']}; reference-wiki fallback results: {r['wikiResults']})")
+              print(f"SOURCE: {r['source']} (search engine results: {r['engineResults']} from {r['engine']}; SearXNG: {r.get('searxngResults')}; reference-wiki fallback results: {r['wikiResults']})")
               print("RANKED:"); [print('  ' + l) for l in r['ranked']]
               print(f"PAGES READ: {r['pagesRead']}\nFACTS IN EXCERPTS: {r['facts']}")
               for pt in r.get('pageTimes') or []: print('PAGE ' + json.dumps(pt))
@@ -156,6 +167,15 @@ jobs:
                   for v in o: walk(v)
           walk(json.load(open(sys.argv[1])))
           PY
+
+      # CLU: the AI family on the live web with a real local model: Scout searches and reads, Writer writes a cited
+      # report, Reviewer checks it; every handoff and the agents' files are printed.
+      - name: AI family research on the live web (real model)
+        if: matrix.part == 'team'
+        working-directory: CLU-2/showcase/tauri/sidecar
+        run: |
+          node e2e/team-research.mjs --out "$RUNNER_TEMP/team.json"
+          python3 -c "import json; d=json.load(open('$RUNNER_TEMP/team.json')); print('TEAM CHECKS', json.dumps(d['checks']), 'in', d['seconds'], 's')"
 
       - name: Latency of the local model (Ollama directly and through FCC)
         if: matrix.part == 'bench'

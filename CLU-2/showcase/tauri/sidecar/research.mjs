@@ -325,6 +325,21 @@ export async function wikiSearch(query, { signal, fetchImpl = fetch, perWiki = 4
   return lists.flat().map((r, i) => ({ ...r, rank: 100 + i }));
 }
 
+// CLU: SearXNG (AGPL-3.0), when the user runs one (a separate local service, e.g. its Docker image: CLU only calls
+// its JSON API, and none of its code is in CLU): its results join the search engines' before ranking, as one more
+// engine that queries many. Settings: searxngUrl (e.g. http://127.0.0.1:8888), or CLU_SEARXNG_URL. → results or [].
+export async function searxngSearch(query, { base, signal, fetchImpl = fetch, guard = async () => null, limit = 10 } = {}) {
+  if (!base) return [];
+  const url = `${String(base).replace(/\/+$/, '')}/search?format=json&q=${encodeURIComponent(query)}`;
+  try {
+    if (await guard(url)) return [];
+    const res = await fetchImpl(url, { signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(8000)]) : AbortSignal.timeout(8000), headers: { accept: 'application/json', 'user-agent': UA } });
+    if (!res.ok) return [];
+    const j = await res.json().catch(() => null);
+    return (j?.results ?? []).filter((r) => /^https?:\/\//.test(r.url ?? '')).slice(0, limit).map((r, i) => ({ rank: 50 + i, title: String(r.title ?? r.url), url: r.url, snippet: String(r.content ?? '').replace(/\s+/g, ' ').trim().slice(0, 300), ...(r.publishedDate ? { date: r.publishedDate } : {}), engine: 'SearXNG' }));
+  } catch { return []; }
+}
+
 // CLU 2: Wikimedia's servers refuse quick, browser-looking page requests from automated clients (HTTP 429, "please
 // respect our robot policy", Retry-After 10: measured from GitHub's runners). Their policy asks for an identifying
 // User-Agent and one request at a time, so their pages are read through MediaWiki's own API that way, not web_fetch.
@@ -435,7 +450,7 @@ export async function readPage(fetchTool, url, context, ms, { guard, fetchImpl, 
 // wikiApi: read Wikimedia pages through their API (the app and the probe turn it on; tests stay offline without it).
 // CLU round 4: onTiming({ searchMs, wikiMs, readMs, extractMs, buildMs, pages, read, chars }) after each research: where
 // its time went (the engines, the wikis' search, fetching pages, picking passages, building the text for the model).
-export function withResearch(searchTool, fetchTool, { budgetMs = READ_BUDGET_MS, pageMs = PAGE_MS, pages = READ_PAGES, wikis = wikiSearch, guard, wikiApi = false, onTiming = null } = {}) {
+export function withResearch(searchTool, fetchTool, { budgetMs = READ_BUDGET_MS, pageMs = PAGE_MS, pages = READ_PAGES, wikis = wikiSearch, guard, wikiApi = false, onTiming = null, searxng = () => null, searxngFetch = fetch } = {}) {
   return {
     ...searchTool,
     description: `${searchTool.description} Results come ranked (official and reference sources first) with excerpts read from the top pages.`,
@@ -444,13 +459,17 @@ export function withResearch(searchTool, fetchTool, { budgetMs = READ_BUDGET_MS,
       // A wider pool to rank from; the model's own max_results still caps what's shown.
       const shown = Math.min(args?.max_results ?? 6, 10);
       const T = { searchMs: 0, wikiMs: 0, readMs: 0, extractMs: 0, buildMs: 0 }; let t = Date.now();
-      const raw = await searchTool.execute({ ...args, max_results: Math.max(shown, 8) }, context);
+      // The search engines and, when there is one, SearXNG, side by side.
+      const sx = searxng?.();
+      const [raw, sxResults] = await Promise.all([searchTool.execute({ ...args, max_results: Math.max(shown, 8) }, context), sx ? searxngSearch(query, { base: sx, signal: context?.signal, fetchImpl: searxngFetch }) : [] /* the user's own configured service: not the public-web guard */]);
       T.searchMs = Date.now() - t;
       const text = typeof raw === 'string' ? raw : raw?.content;
       let results = parseResults(text);
+      if (sxResults.length) { const seen = new Set(results.map((r) => r.url.replace(/\/$/, ''))); results = [...results, ...sxResults.filter((r) => !seen.has(r.url.replace(/\/$/, '')))]; }
       // A side search's own answer (Claude Code's) is already researched: as it was.
       if (!results.length && raw && typeof raw === 'object' && !/^No search results/.test(String(text))) return raw;
       let footer = /\n\(\d+ results? from [^\n]*\)\s*$/.exec(text)?.[0]?.trim() ?? '';
+      if (sxResults.length) footer = `${footer ? `${footer} ` : ''}(and ${sxResults.length} from SearXNG)`;
       // Nothing from the engines, or nothing better than community pages: the reference wikis too.
       if (!results.length || Math.min(...results.map((r) => tierOf(r.url))) > 2) {
         t = Date.now();

@@ -16,6 +16,7 @@ import { createToolGuard } from './toolguard.mjs';
 import { realpathSync } from 'node:fs';
 import { CARDS, DrawArgs, drawModelSchema, LIMITS, checkDraw, createLists, createParts, createPhotos, describeParts, faviconFor, pickTextMatch, quizNote, readSecs, resolveTargets, unjson } from './draw.mjs';
 import { plain } from './intro.mjs';
+import { renderPage } from './render.mjs';
 import { withResearch, withWikimediaFetch } from './research.mjs';
 import { linuxSession, seesPointer } from './platform.mjs';
 import { addCommitment, forgetFact, getCommitment, parseDue, parseRepeat, repeatLabel, updateCommitment } from './store.mjs';
@@ -1245,7 +1246,7 @@ A drawing stays until it's cleared, the window changes or the next one replaces 
     searchCap(withResearch(createWebSearchTool(undefined, async (req) => {
       const side = sideSearchFor(await Promise.resolve().then(sideSearch).catch(() => null));
       return side ? side(req) : null;
-    }), webFetch, { guard: guardFetch, wikiApi: true, onTiming: (t) => onResearchTiming(t), searxng: () => searxngUrl(), canon: () => canon() }), () => turn),
+    }), webFetch, { guard: guardFetch, wikiApi: true, onTiming: (t) => onResearchTiming(t), searxng: () => searxngUrl(), canon: () => canon(), render: (url, o) => renderPage(url, { ...o, guard: guardFetch }) }), () => turn),
     // CLU 2: the model's own web_fetch reads Wikimedia pages through their API too (their robot policy refuses it otherwise).
     withWikimediaFetch(webFetch, { guard: guardFetch }),
     {

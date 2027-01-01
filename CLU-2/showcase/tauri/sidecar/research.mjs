@@ -7,6 +7,7 @@
 // A side search (Claude Code's, on a Claude sign-in) already reads pages itself, so its answer passes through untouched.
 
 import { canonNote, classify, universeOf } from './sourceclass.mjs';
+import { needsRender } from './render.mjs';
 
 export const READ_PAGES = 3;
 export const PAGE_MS = 8_000;
@@ -433,7 +434,7 @@ export function withWikimediaFetch(fetchTool, { guard, fetchImpl, ms = 15_000 } 
 
 /** web_search, ranked and read. `searchTool` and `fetchTool`: GG Coder's tools (fetchTool keeps its safety checks). */
 /** One page as Markdown, or null if it failed or took longer than `ms`. Wikimedia pages go through their API. */
-export async function readPage(fetchTool, url, context, ms, { guard, fetchImpl, wikiApi = false } = {}) {
+export async function readPage(fetchTool, url, context, ms, { guard, fetchImpl, wikiApi = false, render = null } = {}) {
   if (wikiApi && wikimediaPage(url)) {
     const text = await readWikimedia(url, { signal: context?.signal, ms, ...(guard ? { guard } : {}), ...(fetchImpl ? { fetchImpl } : {}) });
     if (text) return text;
@@ -444,15 +445,22 @@ export async function readPage(fetchTool, url, context, ms, { guard, fetchImpl, 
     new Promise((res) => setTimeout(() => res(null), ms + 300)),
   ]);
   const text = typeof got === 'string' ? got : got?.content;
-  if (!text || /^(Error|Blocked for safety|Failed to fetch)/i.test(text.trim())) return null;
+  const blocked = text && /^Blocked for safety/i.test(text.trim());
+  const plain = !text || /^(Error|Blocked for safety|Failed to fetch)/i.test(text.trim()) ? null : text.replace(/^## \S+\n/, '');
+  // CLU: almost no text over HTTP (a page its scripts build, or a failed fetch that isn't a safety block): the
+  // computer's browser renders it (render.mjs), within what's left of the page's time.
+  if (render && !blocked && (!plain || needsRender(plain))) {
+    const r = await render(url, { ms: Math.max(4000, ms), signal: context?.signal }).catch(() => null);
+    if (r && (!plain || r.length > plain.length * 1.5)) return r;
+  }
   // A single-page fetch can come back as "## url" then the page, like a multi-page one.
-  return text.replace(/^## \S+\n/, '');
+  return plain;
 }
 
 // wikiApi: read Wikimedia pages through their API (the app and the probe turn it on; tests stay offline without it).
 // CLU round 4: onTiming({ searchMs, wikiMs, readMs, extractMs, buildMs, pages, read, chars }) after each research: where
 // its time went (the engines, the wikis' search, fetching pages, picking passages, building the text for the model).
-export function withResearch(searchTool, fetchTool, { canon = () => ({}), budgetMs = READ_BUDGET_MS, pageMs = PAGE_MS, pages = READ_PAGES, wikis = wikiSearch, guard, wikiApi = false, onTiming = null, searxng = () => null, searxngFetch = fetch } = {}) {
+export function withResearch(searchTool, fetchTool, { render = null, canon = () => ({}), budgetMs = READ_BUDGET_MS, pageMs = PAGE_MS, pages = READ_PAGES, wikis = wikiSearch, guard, wikiApi = false, onTiming = null, searxng = () => null, searxngFetch = fetch } = {}) {
   return {
     ...searchTool,
     description: `${searchTool.description} Results come ranked (official and reference sources first) with excerpts read from the top pages.`,
@@ -492,7 +500,7 @@ export function withResearch(searchTool, fetchTool, { canon = () => ({}), budget
         // Each page on its own, side by side, with its own time limit: one slow page no longer loses the others.
         const all = AbortSignal.timeout(budgetMs);
         t = Date.now(); const t0Read = t;
-        const got = await Promise.all(targets.map((r) => readPage(fetchTool, r.url, { ...context, signal: context?.signal ? AbortSignal.any([context.signal, all]) : all }, pageMs, { ...(guard ? { guard } : {}), wikiApi })));
+        const got = await Promise.all(targets.map((r) => readPage(fetchTool, r.url, { ...context, signal: context?.signal ? AbortSignal.any([context.signal, all]) : all }, pageMs, { ...(guard ? { guard } : {}), wikiApi, render })));
         T.readMs = Date.now() - t;
         context?.signal?.throwIfAborted?.();
         t = Date.now();
@@ -510,7 +518,7 @@ export function withResearch(searchTool, fetchTool, { canon = () => ({}), budget
           const more = pagesToRead(ranked.filter((r) => !triedUrls.has(r.url) && !failedHosts.has(hostOf(r.url))), pages - read.length);
           if (more.length) {
             const all2 = AbortSignal.timeout(left);
-            const got2 = await Promise.all(more.map((r) => readPage(fetchTool, r.url, { ...context, signal: context?.signal ? AbortSignal.any([context.signal, all2]) : all2 }, Math.min(pageMs, left), { ...(guard ? { guard } : {}), wikiApi })));
+            const got2 = await Promise.all(more.map((r) => readPage(fetchTool, r.url, { ...context, signal: context?.signal ? AbortSignal.any([context.signal, all2]) : all2 }, Math.min(pageMs, left), { ...(guard ? { guard } : {}), wikiApi, render })));
             read = read.concat(more.map((r, i) => ({ ...r, ok: got2[i] != null, passages: got2[i] != null ? relevantPassages(got2[i], query) : [] })).filter((r) => r.ok));
             T.secondWave = more.length;
             targets.push(...more);

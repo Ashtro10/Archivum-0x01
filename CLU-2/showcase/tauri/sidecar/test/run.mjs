@@ -35,6 +35,7 @@ const FIRST = [
   'calc.test.mjs',
   'hardware.test.mjs',
   'effects.test.mjs',
+  'render.test.mjs',
   'diagram.test.mjs',
   'chem.test.mjs',
   'science.test.mjs',

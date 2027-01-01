@@ -763,6 +763,61 @@
     }
     return [head, tabPanel('arch-panel', t, ...body.filter(Boolean))];
   }
+  // CLU: the AI family (family.mjs): each member with its body (family-body.js) in the state it's in, what it's for,
+  // its task queue and what it remembers; create one, change one, give one a task, pause, resume, retire (kept).
+  function familyPage() {
+    const F = state.family ?? { members: [], styles: [], shapes: [], kinds: [], states: [] };
+    const D = (ui.famDraft ??= { name: '', purpose: '', personality: '', rules: '', role: '', kind: 'researcher', style: 'particles', shape: 'orb', c1: '#e8f4ff', c2: '#5fd4ff', reference: '' });
+    const fld = (k, label, o = {}) => el('label', { className: 'memf' }, el('span', {}, label), el('span', { className: 'px field' },
+      el(o.area ? 'textarea' : 'input', { id: `fam-${k}`, value: D[k], 'aria-label': label, placeholder: o.placeholder ?? '', rows: o.area ? 3 : undefined, maxLength: o.max ?? 200, autocomplete: 'off', on: { input: (e) => { D[k] = e.target.value; } } })));
+    const sel = (k, label, opts) => el('label', { className: 'memf' }, el('span', {}, label), el('span', { className: 'px field select' },
+      el('select', { id: `fam-${k}`, 'aria-label': label, on: { change: (e) => { D[k] = e.target.value; } } }, ...opts.map((o) => el('option', { value: o, textContent: o, selected: D[k] === o })))));
+    const colour = (k, label) => el('label', { className: 'memf' }, el('span', {}, label), el('input', { type: 'color', id: `fam-${k}`, value: D[k], 'aria-label': label, on: { input: (e) => { D[k] = e.target.value; } } }));
+    const spec = () => ({ name: D.name.trim(), purpose: D.purpose, personality: D.personality, rules: D.rules.split('\n').map((x) => x.trim()).filter(Boolean), role: D.role, kind: D.kind, body: { style: D.style, shape: D.shape, palette: [D.c1, D.c2] } });
+    const save = () => {
+      if (ui.famEdit === 'new') { if (!D.name.trim()) { note('A family member needs a name.', true); return $('fam-name')?.focus(); } send({ type: 'panel_family', op: 'create', spec: spec() }); }
+      else { const { name, ...patch } = spec(); send({ type: 'panel_family', op: 'update', id: ui.famEdit, patch }); }
+      if (D.reference.trim()) send({ type: 'panel_family', op: 'reference', id: ui.famEdit === 'new' ? D.name.trim() : ui.famEdit, file: D.reference.trim() });
+      ui.famDraft = null; ui.famEdit = null; render('fam-new');
+    };
+    const editor = ui.famEdit ? el('div', { className: 'group memedit', id: 'fam-editor' },
+      el('div', { className: 'ghead' }, el('p', { className: 'wrap', textContent: ui.famEdit === 'new' ? 'New family member' : `Change ${F.members.find((m) => m.id === ui.famEdit)?.name ?? ''}` })),
+      ui.famEdit === 'new' ? fld('name', 'Name', { max: 31 }) : null,
+      fld('purpose', 'What they are for', { max: 400 }), fld('role', 'Role (optional)'), fld('personality', 'Personality (optional)', { max: 600 }),
+      fld('rules', 'Rules, one a line (optional)', { area: true, max: 2400 }), sel('kind', 'Works as', F.kinds),
+      sel('style', 'Body style', F.styles), sel('shape', 'Body shape', F.shapes), colour('c1', 'Light colour'), colour('c2', 'Dark colour'),
+      fld('reference', 'Reference image (optional): the full path of a PNG, JPEG, WebP or GIF', { max: 400 }),
+      el('div', { className: 'links memacts' }, btn('Save', save, { kind: 'primary', k: 'fam-save' }), link('Cancel', () => { ui.famDraft = null; ui.famEdit = null; render('fam-new'); }, { k: 'fam-cancel' })))
+      : el('div', { className: 'memrow' }, link('New family member', () => { ui.famDraft = null; ui.famEdit = 'new'; render('fam-name'); }, { k: 'fam-new' }));
+    const bodyState = (m) => ui.famPreview?.[m.id] ?? (m.state !== 'active' ? 'idle' : m.running ? 'working' : 'idle');
+    const card = (m) => {
+      const cv = el('canvas', { width: 96, height: 96, className: 'fambody', 'aria-label': `${m.name}'s body (${m.body.style}, ${m.body.shape})`, 'data-k': `fbody:${m.id}` });
+      requestAnimationFrame(() => { if (cv.isConnected && window.FamilyBody) window.FamilyBody.mount(cv, { ...m.body, referenceUrl: m.reference }, bodyState(m)); });
+      const task = ui.famTask?.[m.id] ?? '';
+      const assign = () => { const b = (ui.famTask?.[m.id] ?? '').trim(); if (b.length < 3) { note('Say what the task is.', true); return; } send({ type: 'panel_family', op: 'assign', id: m.id, brief: b }); ui.famTask = { ...ui.famTask, [m.id]: '' }; render(`ftask:${m.id}`); };
+      return el('li', { className: 'item fam', id: `fam-${m.id}` },
+        cv,
+        el('span', { className: 'text', dir: 'auto' }, `${m.name}${m.state !== 'active' ? ` (${m.state})` : ''}`,
+          el('small', { textContent: [m.role || m.purpose || 'Not described yet', m.kind, m.running ? `working on "${m.running.title}"` : m.pending ? `${m.pending} queued` : 'free'].join(' · ') }),
+          el('span', { className: 'links' }, ...(F.states ?? []).map((s) => link(s, () => { ui.famPreview = { ...ui.famPreview, [m.id]: s }; render(); }, { k: `fprev:${m.id}:${s}`, aria: `Show ${m.name} ${s}` }))),
+          m.queue.length ? el('ul', { className: 'list famq' }, ...m.queue.slice(-5).reverse().map((t) => el('li', { className: 'item mem' }, el('span', { className: 'text', dir: 'auto' }, t.title, el('small', { textContent: `${t.status}${t.result?.outcome ? `: ${t.result.outcome}` : ''}` }))))) : null,
+          m.memory ? el('div', { className: 'fammem' }, el('small', { textContent: 'What they remember' }), el('pre', { className: 'wrap', textContent: m.memory })) : null,
+          m.state !== 'retired' ? el('span', { className: 'px field' }, el('input', { id: `ftask-${m.id}`, 'data-k': `ftask:${m.id}`, value: task, placeholder: `Give ${m.name} a task`, 'aria-label': `Give ${m.name} a task`, maxLength: 4000, on: { input: (e) => { ui.famTask = { ...ui.famTask, [m.id]: e.target.value }; }, keydown: (e) => { if (e.key === 'Enter') { e.preventDefault(); assign(); } } } })) : null),
+        el('span', { className: 'row-btns' },
+          m.state !== 'retired' ? link('Give task', assign, { k: `fassign:${m.id}` }) : null,
+          link('Change', () => { ui.famDraft = { name: m.name, purpose: m.purpose, personality: m.personality, rules: m.rules.join('\n'), role: m.role, kind: m.kind, style: m.body.style, shape: m.body.shape, c1: m.body.palette[0] ?? '#e8f4ff', c2: m.body.palette[1] ?? '#5fd4ff', reference: '' }; ui.famEdit = m.id; render('fam-purpose'); }, { k: `fedit:${m.id}` }),
+          m.state === 'active' ? link('Pause', () => act(`family:pause:${m.id}`), { k: `fpause:${m.id}` }) : link(m.state === 'retired' ? 'Bring back' : 'Resume', () => act(`family:resume:${m.id}`), { k: `fresume:${m.id}` }),
+          m.state !== 'retired' ? armed('Retire', 'Confirm', `fretire:${m.id}`, `family:retire:${m.id}`, `Retire ${m.name} (kept; can be brought back)`) : null));
+    };
+    const live = F.members.filter((m) => m.state !== 'retired'), gone = F.members.filter((m) => m.state === 'retired');
+    return [
+      el('div', { className: 'mhead' }, el('h2', { textContent: 'Family' })),
+      el('p', { className: 'why wrap', textContent: 'Members of my AI family: each with its own identity, body, memory and tasks. They work only on what you or I give them, one task at a time, through the same agents and model as everything else. You can also say "Create a new AI family member called …" or "Ask … to …".' }),
+      editor,
+      live.length ? el('ul', { className: 'list', id: 'fam-list' }, ...live.map(card)) : el('p', { className: 'empty', textContent: 'No family members yet.' }),
+      gone.length ? group('Retired', 'Kept, with their memory. Bring one back to give them work again.', null, el('ul', { className: 'list' }, ...gone.map(card))) : null,
+    ];
+  }
   // CLU: working notes (the original CLU's Working notes tab): short-lived details, expiring on their own; Keep as a
   // memory opens the memory editor with one (the note goes once that's saved), Dismiss removes it; add one by hand.
   const HOURS = [[4, '4 hours'], [12, '12 hours'], [24, '1 day'], [48, '2 days'], [72, '3 days'], [168, '1 week']];
@@ -1663,7 +1718,7 @@
   }
 
   // ---------------------------------------------------------------- render
-  const PANES = { home, memory, archive: archivePage, abilities: abilitiesPage, model: modelPage, personality: personalityPage, appearance: appearancePage, speaking: speakingPage, listening: listeningPage, shortcuts: shortcutsPage, general: generalPage, about: aboutPage, whatsnew: whatsNewPage };
+  const PANES = { home, memory, archive: archivePage, family: familyPage, abilities: abilitiesPage, model: modelPage, personality: personalityPage, appearance: appearancePage, speaking: speakingPage, listening: listeningPage, shortcuts: shortcutsPage, general: generalPage, about: aboutPage, whatsnew: whatsNewPage };
   // Pages by tab name, in a Map so no name can reach an object's built-in methods.
   const PAGES = new Map(Object.entries(PANES));
   // focusKey: what to focus after (a data-k, or an element id); otherwise whatever had focus keeps it.
@@ -1894,6 +1949,15 @@
       })(),
       memoryOpen: null,
       // CLU: the archive, as the sidecar sends it (archiveState).
+      // CLU: the family, as the sidecar sends it (familyState).
+      family: { styles: ['particles', 'mono', 'dither', 'ascii', 'pointillist', 'pixels', 'halftone'], shapes: ['hooded', 'orb', 'head', 'figure', 'glyph'], kinds: ['researcher', 'maker', 'organizer'], states: ['idle', 'speaking', 'thinking', 'working'],
+        members: [
+          { id: 'warden', name: 'Warden', purpose: 'watch the research sources you choose', role: '', personality: 'terse', rules: ['Never delete anything'], kind: 'researcher', state: 'active', version: 3, history: [], memory: '2027-01-01 10:00 · Check the sources · done: Two changed', running: { title: 'Check the NASA page' }, pending: 1, reference: null,
+            body: { style: 'mono', shape: 'hooded', frame: true, palette: ['#5fe8ff', '#0096ff'], seed: 7, density: 0.6, speed: 1 }, queue: [{ id: 't1', title: 'Check the sources', status: 'done', result: { outcome: 'Two changed' } }, { id: 't2', title: 'Check the NASA page', status: 'running' }, { id: 't3', title: 'Summarise', status: 'queued' }] },
+          { id: 'echo', name: 'Echo', purpose: 'write up findings', role: '', personality: '', rules: [], kind: 'maker', state: 'paused', version: 1, history: [], memory: '', running: null, pending: 0, reference: null,
+            body: { style: 'ascii', shape: 'orb', palette: ['#e8f4ff', '#5fd4ff'], seed: 3, density: 0.6, speed: 1 }, queue: [] },
+          { id: 'mira', name: 'Mira', purpose: 'old helper', role: '', personality: '', rules: [], kind: 'organizer', state: 'retired', version: 2, history: [], memory: '', running: null, pending: 0, reference: null,
+            body: { style: 'pointillist', shape: 'figure', palette: ['#ffd166', '#ef476f'], seed: 9, density: 0.6, speed: 1 }, queue: [] }] },
       archive: {
         people: [{ id: 'p1', name: 'Riya Sharma', aliases: ['Riya'], relation: 'friend from college', notes: '', howWeMet: 'College fest', firstKnown: '2015', memories: 1 },
           { id: 'p2', name: 'Sam', aliases: [], relation: 'colleague', notes: '', howWeMet: '', firstKnown: '', memories: 0 }],

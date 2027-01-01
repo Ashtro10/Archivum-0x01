@@ -17,7 +17,7 @@ import {
   signOutOfClaudeCode, storageKeyProvider,
 } from '@kenkaiiii/gg-core';
 import { execFile, execFileSync, fork } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
@@ -56,6 +56,7 @@ import { createSpeaker } from './speaker.mjs';
 import { LITE_BUDGET, LITE_TOOLS, LITE_TURNS, liteSystem } from './lite.mjs';
 import { handoffNote } from './quote.mjs';
 import { DELEGATE_MODES, SUBAGENTS, activeCrew, crewText, delegateNote, findSubagent } from './subagents.mjs';
+import { BODY_STATES, KINDS as FAMILY_KINDS, SHAPES as FAMILY_SHAPES, STYLES as FAMILY_STYLES, createFamily, familyAssignAsked, familyCreateAsked, familyListAsked } from './family.mjs';
 import { createTeams } from './team.mjs';
 import { ENGINES, capabilityTool, createCapabilities } from './capabilities.mjs';
 import { withoutAdvice } from './toolguard.mjs';
@@ -471,6 +472,11 @@ function archiveState() {
 const uploads = new Map();
 /** What the panel's Diary tab shows: a month (the newest with entries, unless one is picked) or a search. */
 const diaryView = { month: null, q: '', open: null };
+function familyState() {
+  if (!family) return null;
+  return { styles: FAMILY_STYLES, shapes: FAMILY_SHAPES, kinds: FAMILY_KINDS, states: BODY_STATES,
+    members: family.list({ all: true }).map((m) => ({ ...m, history: m.history.slice(-8), queue: m.queue.slice(-10), memory: family.readMemory(m.id).slice(-1200), reference: m.body.reference ? pathToFileURL(family.referencePath(m.id)).href : null })) };
+}
 function diaryState() {
   const months = diary.months(), month = diaryView.month && months.some((m) => m.month === diaryView.month) ? diaryView.month : months[0]?.month ?? null;
   const entries = diaryView.q ? diary.search(diaryView.q) : month ? diary.list({ month }) : [];
@@ -1092,6 +1098,9 @@ setTimeout(() => { try { hermesWarm(); } catch { /* Hermes not found */ } }, 800
 process.on('exit', () => warmPool?.close());
 // CLU: an agent on a model on this computer that's quiet while the model server works isn't stuck (agents.mjs busy).
 const agentCpu = cpuBusyCheck();
+// CLU: the AI family (family.mjs): persistent members in Data/family, their tasks run through the agent manager below.
+// eslint-disable-next-line prefer-const
+let family = null;
 const agents = createAgents({
   busy: () => (onThisComputer() ? agentCpu.busy() : null),
   fork, ui, root: agentsRoot(), userName, runner: fileURLToPath(new URL('./agentrun.mjs', import.meta.url)),
@@ -1106,7 +1115,7 @@ const agents = createAgents({
       return { path: fileURLToPath(new URL('./hermesrun.mjs', import.meta.url)), env: { CLU_HERMES_BIN: bin, CLU_HERMES_WARM: hermesWarm() ? '1' : '0' } };
     },
     hermesWarm: { take: (job) => hermesWarm()?.take(job) ?? null },
-    model: agentModel, subagent: (name) => { const s = findSubagent(name, crewNow()); return s ? { id: s.id, label: s.label, type: s.type, role: s.role, spec: s.spec?.spec ?? null, slot: s.slot } : null; }, userWords: () => turnWords, openUrl: (u) => openUrl(u), creds: (m) => credsFor(m.provider, m.model), toolsOff: () => toolRecord.off(), onTool: (a, r) => { toolRecord.ran(r.name, { ...r, actor: `agent:${a.subLabel || a.type}` }); panel(); }, allowActions: () => !!config.allowActions, skipAllow: () => !!config.allowActions && !!config.skipAllow, image: () => turnImage,
+    model: agentModel, subagent: (name) => { const s = findSubagent(name, crewNow()); if (s) return { id: s.id, label: s.label, type: s.type, role: s.role, spec: s.spec?.spec ?? null, slot: s.slot }; return family?.asSubagent(name) ?? null; }, userWords: () => turnWords, openUrl: (u) => openUrl(u), creds: (m) => credsFor(m.provider, m.model), toolsOff: () => toolRecord.off(), onTool: (a, r) => { toolRecord.ran(r.name, { ...r, actor: `agent:${a.subLabel || a.type}` }); panel(); }, allowActions: () => !!config.allowActions, skipAllow: () => !!config.allowActions && !!config.skipAllow, image: () => turnImage,
     open: (p) => (process.platform === 'win32' ? winOpen(p) : new Promise((r) => execFile(MAC ? 'open' : 'xdg-open', [p], () => r()))),
     reveal: async (p) => reveal(p),
     // Agents (and so scheduled jobs) use the same connections, with the same Always allow (#214).
@@ -1118,6 +1127,50 @@ const agents = createAgents({
   },
 });
 tools.push(...agents.tools);
+family = createFamily({
+  dir: path.join(DATA_DIR, 'family'), start: (o) => agents.start(o), log: (k, d) => logLine(k, d),
+  reserved: ['clu', 'malvex', 'isha', ...SUBAGENTS.flatMap((x) => [x.id, x.label.toLowerCase()])],
+});
+agents.onEnd((a) => { try { family.agentEnded(a, a.state === 'done'); } catch (err) { console.error('family', err); } panel(); });
+// After a restart: a member's task that was running is settled from its agent's record (ended: its result; gone or
+// stopped by the quit: queued again), then the queues carry on.
+agents.loaded.then(() => {
+  for (const m of family.list({ all: true })) for (const t of m.queue.filter((x) => x.status === 'running')) {
+    const a = agents.get(t.agentId);
+    if (a && (a.state === 'done' || a.state === 'failed')) family.agentEnded(a, a.state === 'done');
+    else if (!a || a.state === 'stopped') family.requeue(m.id, t.id);
+  }
+  family.pump();
+}).catch((e) => console.error('family', e));
+// The chat model's way to create and manage the family (the panel's Family page does the same by hand).
+const familyLine = (m) => `${m.name} (${m.kind}${m.state !== 'active' ? `, ${m.state}` : ''})${m.role ? `: ${m.role}` : m.purpose ? `: ${m.purpose}` : ''}${m.running ? ` · working on "${m.running.title}"` : ''}${m.pending ? ` · ${m.pending} queued` : ''}`;
+tools.push({
+  name: 'family',
+  description: `CLU's AI family: persistent members you create and manage (not personalities of this chat). Each has an identity, a body the user sees (style: ${FAMILY_STYLES.join(', ')}; shape: ${FAMILY_SHAPES.join(', ')}; palette: up to 4 #rrggbb colours), its own memory, a task queue and a kind of work (${FAMILY_KINDS.join(', ')}). Actions: list; create (name and whatever the user said about it: purpose, personality, rules, role, relationships, body; never invent what they didn't say); update (name and the fields to change); assign (name and a full brief: it sees none of this chat; then: another member to hand the result to); pause; resume; retire (kept, can be resumed). Members work one task at a time through the same agents and model as everything else.`,
+  parameters: z.object({
+    action: z.enum(['list', 'create', 'update', 'assign', 'pause', 'resume', 'retire']),
+    name: z.string().max(40).optional(),
+    purpose: z.string().max(400).optional(), description: z.string().max(400).optional(), personality: z.string().max(600).optional(),
+    rules: z.array(z.string().max(200)).max(12).optional(), role: z.string().max(200).optional(),
+    relationships: z.array(z.object({ with: z.string().max(31), kind: z.string().max(80) })).max(12).optional(),
+    kind: z.enum(FAMILY_KINDS).optional(),
+    body: z.object({ style: z.enum(FAMILY_STYLES).optional(), shape: z.enum(FAMILY_SHAPES).optional(), palette: z.array(z.string()).max(4).optional(), described: z.string().max(300).optional() }).optional(),
+    brief: z.string().max(8000).optional(), title: z.string().max(60).optional(), then: z.string().max(40).optional(),
+  }),
+  async execute(a) {
+    if (companionOn()) throw new Error(COMPANION_REFUSAL);
+    const out = (() => {
+      if (a.action === 'list') { const l = family.list({ all: true }); return l.length ? l.map(familyLine).join('\n') : 'The family has no members yet.'; }
+      if (!a.name) throw new Error('name is needed for this action.');
+      if (a.action === 'create') { const m = family.create({ ...a, createdBy: 'clu' }); return `Created ${m.name}: ${familyLine(m)}. Body: ${m.body.style} ${m.body.shape}.`; }
+      if (a.action === 'update') { const { action, name, ...patch } = a; const m = family.update(name, Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined))); return `Updated ${m.name} (version ${m.version}).`; }
+      if (a.action === 'assign') { const r = family.assign(a.name, { brief: a.brief, title: a.title, then: a.then }); return r.duplicate ? `${r.member.name} already has that task.` : `Queued for ${r.member.name}: "${r.task.title}"${r.task.then ? `, then to ${a.then}` : ''}. It runs in the background; its result comes back as news.`; }
+      const m = family[a.action](a.name); return `${m.name} is now ${m.state}.`;
+    })();
+    panel();
+    return out;
+  },
+});
 // CLU: teams of specialists that build on each other's results (team.mjs), over the same agents.
 const teams = createTeams({ agents, log: (k, d) => logLine(k, d) });
 tools.push(...teams.tools);
@@ -1347,7 +1400,14 @@ The <live-state> block at the top of the newest message is the current state (se
 // Made once per request. `context` (the latest user message) picks which facts are relevant. → { turn, memory }
 let lastFactIds = [];
 let frontNow = ''; // set just before each request (whereNow)
-const crewLine = () => { const t = crewText(crewNow(), (sp) => modelName(sp.model), config.delegate); return t ? `${t}\n` : ''; };
+const crewLine = () => {
+  const t = crewText(crewNow(), (sp) => modelName(sp.model), config.delegate);
+  // CLU: the AI family's active members can be given work the same way (send_agent's subagent is their name), or
+  // through the family tool's assign, which queues it in their own queue.
+  const fam = family?.list().filter((m) => m.state === 'active') ?? [];
+  const f = fam.length ? `AI family members (send_agent with subagent set to the name, or family assign): ${fam.map(familyLine).join('; ')}.` : '';
+  return [t, f].filter(Boolean).map((x) => `${x}\n`).join('');
+};
 const livePrompt = (context = '') => {
   const facts = pickFacts(context, 40), total = listFacts().filter((f) => !isInstruction(f)).length;
   lastFactIds = facts.map((f) => f.id);
@@ -2821,6 +2881,30 @@ function identityTurn(kind, text, { aside = false } = {}) {
   if (aside) running.then(keep, keep); else keep();
   logLine('identity', { kind, ms: Date.now() - t0, ...(aside ? { aside: true } : {}) });
 }
+function familyTurn(f, text) {
+  if (!intro && !String(text).startsWith('(')) activity.asked(text);
+  let answer;
+  try {
+    if (f.kind === 'create') {
+      const m = family.create({ name: f.name, purpose: f.purpose, createdBy: 'user' });
+      const missing = [!m.purpose && 'what they are for', 'their personality and rules', 'how they should look (a style: particles, dither, ASCII, pointillist, pixels or halftone; a shape; colours; or a reference image)'].filter(Boolean);
+      answer = `${m.name} is now part of the family${m.purpose ? `, to ${m.purpose.replace(/^to\s+/i, '')}` : ''}. They have a body (${m.body.style}, ${m.body.shape}) on the Family page, their own memory, and a task queue. Tell me ${missing.join(', ')}, and I'll set them up. Give them work with "Ask ${m.name} to …".`;
+    } else if (f.kind === 'list') {
+      const l = family.list();
+      answer = l.length ? `The family: ${l.map(familyLine).join('; ')}. Besides them, the specialists: ${SUBAGENTS.map((x) => x.label).join(', ')}.` : `No family members yet. Say "Create a new AI family member called …" to make one. The specialists are there already: ${SUBAGENTS.map((x) => x.label).join(', ')}.`;
+    } else {
+      const r = family.assign(f.name, { brief: `${f.brief}\n\n(Asked by ${userName || 'the user'} in their words: "${String(text).slice(0, 500)}")`, title: f.brief.slice(0, 60), from: 'user' });
+      answer = r.duplicate ? `${r.member.name} is already on that.` : r.member.running && r.member.running.id !== r.task.id ? `${r.member.name} is busy with "${r.member.running.title}". This is next in their queue.` : `${r.member.name} is on it. I'll tell you what they find.`;
+    }
+  } catch (e) { answer = e.message; }
+  ui({ kind: 'agent', e: { type: 'start' } });
+  ui({ kind: 'agent', e: { type: 'text', text: answer } });
+  ui({ kind: 'agent', e: { type: 'done' } });
+  if (VOICE_ON() && !quietMuted()) { const v = speech.start(); if (v) { v.say(answer); v.end(); } }
+  if (session) { session.messages.push({ role: 'user', content: String(text) }, { role: 'assistant', content: [{ type: 'text', text: answer }] }); saveSession(session).catch(() => {}); }
+  logLine('family_turn', { kind: f.kind, name: f.name ?? null });
+  panel();
+}
 async function diaryTurn(d, text) {
   if (!intro && !String(text).startsWith('(')) activity.asked(text);
   if (persona() !== 'clu' || companionOn()) { say(`${lookName()} has no access to your diary. Switch to CLU to write in it.`, 'concerned'); logLine('diary', { refused: 'companion' }); return; }
@@ -2845,6 +2929,12 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
   // CLU: "add to my diary: …", "diary: …", "save this conversation to my diary": the original's exact phrases, handled
   // here with no model call. CLU's only: a companion has no access to the diary (the original's rule).
   { const d = turnWords && !news && !intro && !image ? diaryRoute(turnWords) : null; if (d) return diaryTurn(d, text); }
+  // CLU: the AI family in the user's own words: create a member, give one a task, list them (family.mjs), no model call.
+  // CLU's only (the companions have no tools).
+  if (turnWords && !news && !intro && !image && !companionOn() && persona() === 'clu' && family) {
+    const c = familyCreateAsked(turnWords), l = !c && familyListAsked(turnWords), g = !c && !l ? familyAssignAsked(turnWords, family.list().filter((m) => m.state === 'active').map((m) => m.name)) : null;
+    if (c || l || g) return familyTurn(c ? { kind: 'create', ...c } : l ? { kind: 'list' } : { kind: 'assign', ...g }, text);
+  }
   // CLU overhaul: "what's your name?", "who are you?", "who made you?": a fact the app holds, answered at once with no
   // model call (it took up to two minutes on a slow or cold model). Any other wording goes to the model as before.
   { const k = turnWords && !news && !intro && !image ? identityAsked(turnWords) : null; if (k) return identityTurn(k, text); }
@@ -3990,6 +4080,7 @@ function panelState() {
     memoryKinds: { categories: SELECTABLE.map(({ id, label, kind }) => ({ id, label, kind })), allCategories: CATEGORIES.map(({ id, label, kind, legacy }) => ({ id, label, kind, legacy: !!legacy })), kinds: KINDS, certainty: CERTAINTY, importance: IMPORTANCE },
     // CLU: working notes (all that haven't expired, newest first) and their settings.
     diary: diaryState(),
+    family: familyState(),
     archive: archiveState(),
     personality: personaState(),
     appearance: appearanceNow(),
@@ -4223,6 +4314,8 @@ async function onMenu(id, via) {
   else if (id.startsWith('arch:docq:')) { archiveView.docQ = decodeURIComponent(id.slice(10)).slice(0, 300); panel(); }
   else if (id.startsWith('arch:deldoc:')) { if (await documents.remove(id.slice(12))) logLine('documents', { deleted: 1 }); panel(); }
   // CLU: the diary (panel → Memory → Diary): a month, a search, delete (erases the entry).
+  // CLU: the family (panel → Family): pause, resume, retire a member.
+  else if (/^family:(pause|resume|retire):/.test(id)) { const [, op, mid] = id.split(':'); try { family[op](mid); logLine('family', { [op]: mid }); } catch (e) { panelNote(e.message, true); } panel(); }
   else if (id.startsWith('diary:month:')) { diaryView.month = id.slice(12) || null; diaryView.q = ''; panel(); }
   else if (id.startsWith('diary:q:')) { diaryView.q = decodeURIComponent(id.slice(8)).slice(0, 200); panel(); }
   else if (id.startsWith('diary:delete:')) { if (await diary.remove(id.slice(13))) logLine('diary', { deleted: 1 }); panel(); }
@@ -4742,6 +4835,12 @@ createInterface({ input: process.stdin }).on('line', (line) => {
         .then((d) => { logLine('documents', { imported: d.type, chars: d.chars }); panelNote(`${d.name}: imported (${d.chars.toLocaleString()} characters searchable).`); panel(); })
         .catch((e) => { if (!(e instanceof ImportError)) console.error('panel_doc', e); panelNote(`${u.name}: ${e instanceof ImportError ? e.message : "it couldn't be imported."}`, true); panel(); });
     }
+  } else if (m.type === 'panel_family') { // CLU: the Family page's forms: create, change, give a task
+    try {
+      const f = m.op === 'create' ? family.create({ ...(m.spec ?? {}), createdBy: 'user' }) : m.op === 'update' ? family.update(String(m.id), m.patch ?? {}) : m.op === 'assign' ? family.assign(String(m.id), { brief: String(m.brief ?? ''), title: m.title, then: m.then || null, from: 'user' }).member : m.op === 'reference' ? family.setReference(String(m.id), String(m.file ?? '')) : null;
+      if (!f) throw new Error('Unknown family change.');
+      logLine('family', { op: m.op, id: f.id }); panelNote(m.op === 'assign' ? `${f.name} has the task.` : m.op === 'create' ? `${f.name} joined the family.` : `${f.name} updated.`); panel();
+    } catch (e) { panelNote(e.message, true); panel(); }
   } else if (m.type === 'panel_diary') { // CLU: a diary entry written or edited in the panel (its date included)
     const e = m.entry && typeof m.entry === 'object' ? m.entry : {};
     diary.save({ id: typeof e.id === 'string' ? e.id : undefined, date: typeof e.date === 'string' ? e.date : undefined, title: String(e.title ?? ''), body: String(e.body ?? '') })

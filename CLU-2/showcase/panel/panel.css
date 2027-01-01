@@ -465,3 +465,13 @@ html, body { height: 100%; background: transparent; }
 .loadbar > span { display: block; height: 100%; width: calc(var(--p, 0) * 100%); background: var(--accent, #78e8ff); transition: width 0.3s ease; }
 small.good { color: var(--accent, #78e8ff); }
 @media (max-width: 480px) { .vgrid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+
+/* CLU: the AI family's cards (familyPage): the body, then who they are, their queue and a task field. */
+.item.fam { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 10px; align-items: start; }
+.item.fam > .text { min-width: 0; overflow-wrap: anywhere; }
+.item.fam > .row-btns { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 8px; }
+.item.fam .px.field, .item.fam input { max-width: 100%; box-sizing: border-box; }
+.item.fam .links { display: flex; flex-wrap: wrap; gap: 6px; }
+.item.fam canvas.fambody { width: 96px; height: 96px; image-rendering: pixelated; border-radius: 6px; background: #080a0e; }
+.item.fam .famq { margin-top: 4px; }
+.item.fam pre { max-height: 8em; overflow: auto; font-size: 11px; }

@@ -6,6 +6,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const ok = (m) => console.log(`  ok ${m}`);
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'clu-portable-'));
@@ -13,7 +14,7 @@ const drive = path.join(tmp, 'CLU-Portable', 'data'), host = path.join(tmp, 'hos
 fs.mkdirSync(drive, { recursive: true }); fs.mkdirSync(host, { recursive: true });
 const env = { ...process.env, HOME: drive, USERPROFILE: drive, CLU_HOST_HOME: host, CLU_PORTABLE_ROOT: path.dirname(drive) };
 delete env.ROAMIES_DATA_DIR;
-const run = (code) => JSON.parse(execFileSync(process.execPath, ['--input-type=module', '-e', code], { env, cwd: path.dirname(new URL(import.meta.url).pathname) + '/..', encoding: 'utf8' }).trim().split('\n').pop());
+const run = (code) => JSON.parse(execFileSync(process.execPath, ['--input-type=module', '-e', code], { env, cwd: path.dirname(path.dirname(fileURLToPath(import.meta.url))), encoding: 'utf8' }).trim().split('\n').pop());
 const got = run(`
   const d = await import('./datadir.mjs'); const t = await import('./tools.mjs');
   console.log(JSON.stringify({ root: d.ROAMIES_DIR, data: d.DATA_DIR, tilde: t.expand('~/Documents/a.txt') }));`);

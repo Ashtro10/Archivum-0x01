@@ -8,7 +8,7 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 const { chromium } = require('playwright');
 const ROOT = `file://${path.resolve(__dirname, '../../..')}`;
-const PAGES = ['home', 'memory', 'archive', 'abilities', 'model', 'personality', 'appearance', 'speaking', 'listening', 'shortcuts', 'general', 'about', 'whatsnew'];
+const PAGES = ['home', 'memory', 'archive', 'family', 'abilities', 'model', 'personality', 'appearance', 'speaking', 'listening', 'shortcuts', 'general', 'about', 'whatsnew'];
 const OLD = /Fish Audio|Gemini TTS|VoiceStudio|Voice provider|Fish|S2\.1|Drama 3/i;
 const ok = (m) => console.log(`  ok ${m}`);
 
@@ -63,6 +63,7 @@ const ok = (m) => console.log(`  ok ${m}`);
   // before kept), pin. The sidecar's answers are the panel preview's stand-in.
   {
     const m = await b.newPage({ viewport: { width: 560, height: 760 } });
+    const msent = []; m.on('console', (x) => { const t = x.text(); if (t.startsWith('[preview] would send')) msent.push(JSON.parse(t.slice(21))); });
     m.on('pageerror', (e) => errors.push(`memory: ${e.message}`));
     await m.goto(`${ROOT}/panel/index.html`); await m.waitForTimeout(700);
     await m.click('#nav-memory'); await m.waitForTimeout(400);
@@ -140,6 +141,32 @@ const ok = (m) => console.log(`  ok ${m}`);
     await m.click('[data-k="ddel:d2"]'); await m.waitForTimeout(150); await m.click('[data-k="ddel:d2"]'); await m.waitForTimeout(300);
     assert.ok(!(await titles()).some((t) => t.startsWith('Me: How was the demo')), 'deleted');
     ok('diary: by day; every-word search; written (empty refused); kept as a memory (editor, then marked); deleted');
+    // The AI family (Family): each member's body drawn (pixels on its canvas, in its style), its state and queue; a
+    // body's states previewed; a new member and a task sent to the sidecar; retired members apart.
+    await m.click('#nav-family'); await m.waitForTimeout(700);
+    const lit = await m.$$eval('#fam-list canvas.fambody', (cs) => cs.map((c) => { const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 0; i < d.length; i += 4) if (d[i] + d[i + 1] + d[i + 2] > 120) n++; return n; }));
+    assert.equal(lit.length, 2, 'two active members drawn'); assert.ok(lit.every((n) => n > 150), `each body has lit pixels: ${lit}`);
+    assert.match(await m.innerText('#fam-warden'), /Warden[\s\S]*working on "Check the NASA page"[\s\S]*Check the sources\s+done: Two changed/);
+    assert.match(await m.innerText('#fam-echo'), /Echo \(paused\)/);
+    const before = await m.$eval('#fam-warden canvas', (c) => c.toDataURL());
+    await m.click('[data-k="fprev:warden:speaking"]'); await m.waitForTimeout(500);
+    const after = await m.$eval('#fam-warden canvas', (c) => c.toDataURL());
+    assert.notEqual(before, after, 'the speaking state draws differently');
+    for (const style of ['particles', 'mono', 'dither', 'ascii', 'pointillist', 'pixels', 'halftone']) {
+      const n = await m.evaluate((st) => { const c = document.createElement('canvas'); c.width = c.height = 96; FamilyBody.frame(c, { style: st, shape: 'head', palette: ['#ffffff', '#3366ff'], seed: 5, density: 0.6 }, 'idle', 0.5); const d = c.getContext('2d').getImageData(0, 0, 96, 96).data; let k = 0; for (let i = 0; i < d.length; i += 4) if (d[i] + d[i + 1] + d[i + 2] > 120) k++; return k; }, style);
+      assert.ok(n > 100, `${style}: ${n} lit pixels`);
+    }
+    msent.length = 0;
+    await m.fill('#ftask-warden', 'Compare the two NASA pages'); await m.click('[data-k="fassign:warden"]'); await m.waitForTimeout(200);
+    assert.deepEqual(msent.find((x) => x.type === 'panel_family'), { type: 'panel_family', op: 'assign', id: 'warden', brief: 'Compare the two NASA pages' });
+    await m.click('[data-k="fam-new"]'); await m.waitForTimeout(250);
+    await m.click('[data-k="fam-save"]'); await m.waitForTimeout(150);
+    assert.ok(await m.$('#fam-name'), 'no name: refused, the form stays');
+    await m.fill('#fam-name', 'Sentinel'); await m.fill('#fam-purpose', 'guard the backups'); await m.selectOption('#fam-style', 'halftone'); await m.click('[data-k="fam-save"]'); await m.waitForTimeout(250);
+    const made = msent.filter((x) => x.type === 'panel_family' && x.op === 'create').pop();
+    assert.equal(made?.spec.name, 'Sentinel'); assert.equal(made.spec.body.style, 'halftone'); assert.equal(made.spec.purpose, 'guard the backups');
+    assert.match(await m.innerText('#pane-family'), /Retired[\s\S]*Mira \(retired\)/);
+    ok('family: bodies drawn in every style and state; queue and memory shown; a task and a new member sent; retired kept apart');
     // The archive (Archive: the original CLU's People, Timeline and Documents views).
     await m.click('#nav-archive'); await m.waitForTimeout(400);
     await m.click('[data-k="popen:p1"]'); await m.waitForTimeout(300);

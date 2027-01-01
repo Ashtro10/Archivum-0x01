@@ -29,6 +29,8 @@ const FIRST = [
   'pixelart.test.mjs',
   'modelcpu.test.mjs',
   'visual.test.mjs',
+  'family.test.mjs',
+  'family-e2e.test.mjs',
   'diagram.test.mjs',
   'chem.test.mjs',
   'science.test.mjs',

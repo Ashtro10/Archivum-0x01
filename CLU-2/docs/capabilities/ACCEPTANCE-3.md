@@ -25,7 +25,7 @@
 | 2 AI family | `family.mjs`: persistent members (identity, rules, relationships, memory, notes, queue, kind of work, tools off), tasks through CLU's agent manager and shared scheduler, handoffs, pause, retire, versions. The Family page. Bodies in 7 styles and 5 shapes with 4 states. Chat phrases and a `family` tool | Container: unit tests; the **real sidecar** creates Warden from a chat message in ~0.1 s with no model call, and Warden is still there after a restart; UI check draws every style and state. **Windows CI:** family and family-e2e tests passed | **Pass.** A member's task on the real model: not yet run |
 | 3 Intelligence compilation | Not built this round | | **Not done** |
 | 4 Canon | `sourceclass.mjs`: 9 authority levels; profiles for Warhammer 40,000, Star Wars (Canon or Legends), Tolkien, Marvel, DC; continuity chosen in chat; research ends with each source's authority and the canon rules; claim status | Container tests. **Windows CI:** passed | **Pass (deterministic part).** The real model labelling claims: not tested |
-| 4 Portable | `portable.rs`: `portable.flag` puts all of CLU's state on the drive, with the host's home kept for the user's files. A CI package run from its folder, under another drive letter, and moved, with a host-unchanged check; published beside the installer | Sidecar test (Container, and **Windows CI** passed). First CI package run: the sidecar log wasn't found on the drive; made diagnosable, re-running | **Pending** |
+| 4 Portable | `portable.rs`: `portable.flag` puts all of CLU's state on the drive, with the host's home kept for the user's files. A CI package run from its folder, under another drive letter, and moved, with a host-unchanged check; published beside the installer | **Windows CI, the real package:** the shell saw the flag; started from its folder, then as `P:\` (subst), then moved to another folder, with the same data and marker each time (3 starts); **nothing of CLU's changed on the host**; the WebView2 profile on the drive | **Pass on Windows CI.** Not yet: a second physical PC, a real external SSD, a restricted account, CLU's own encryption |
 | 5 Web | `render.mjs`: JavaScript pages rendered by the computer's own Edge or Chrome (headless, throwaway profile, guarded, closed after). A second round of page reading when the top sites fail | Container: a local server read by a real headless Chromium (static, JS-built in 1.15 s, table, redirect, failing site, blocked URL). Linux CI live web: 17–19 of 20 facts found | **Pass**, except PDFs, OCR and pagination in research |
 | 6 Hardware | `hardware.mjs`: instruction sets from the OS, GPUs and dedicated memory from the driver, Vulkan, DirectX 12 runtime, ONNX providers, NPU presence, storage; measured-first backend choice; the CPU build by instruction set | Container: real detection (15 ms). Windows **simulated** for three laptops. **Windows CI:** hardware tests passed | **Pass (simulated for Windows).** Not yet run on a real laptop |
 | 7 Calculation | `calc.mjs`: exact fractions and integers, 64 digits, units, matrices, statistics, derivatives, integration, ODEs, minimisation; a fast path with no model call; a `calculate` tool | Against Python `decimal`, `fractions` and `statistics` and closed forms. **Windows CI:** passed | **Pass** |
@@ -52,6 +52,20 @@ every normal test must still pass, and refusing bad input is now checked by CLU 
 through Evolve. Family members are created directly (Phase 2), and source changes go through the existing isolated
 worktree path (`evolve-improve.mjs`), not run with a real model this round.
 
-## Installer and portable package
+## Problems found on Windows CI, and fixed
 
-Pending: the Windows build for the final commit.
+- **The installed app's sidecar didn't start:** "Could not load the sharp module using the win32-x64 runtime". The
+  bundle had inlined `sharp` without its native binary. It's now shipped with its Windows binary and loaded only when
+  an effect is used (`5fa4538`). The portable package's first failure had the same cause.
+- **`mathjs` and `koffi`:** `mathjs` is now shipped for the calculation worker. `koffi` was replaced by PowerShell
+  for the CPU check.
+- **The ASCII effect:** its picture took 5.5 s, then 15.6 s, while Windows fonts were scanned. It's now drawn from
+  built-in glyphs (`889ec3c`).
+- **The portable test:** used a path form invalid on Windows (`7912110`).
+
+## The two Windows distributions
+
+Built from `889ec3c` by https://github.com/Ashtro10/Archivum-0x01/actions/runs/53157534391. All 40 installed-app and
+portable checks passed. The real image install and picture: first preview 20.5 s, finished 78.1 s (CPU, 4 cores).
+Both files were downloaded from the release and their SHA-256 checked. This report's own commit rebuilds the release
+once, and the release notes always give the current commit and checksums.

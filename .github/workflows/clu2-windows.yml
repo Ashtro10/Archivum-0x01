@@ -9,6 +9,8 @@ on:
   push:
     paths:
       - 'CLU-2/**'
+      # Documentation alone doesn't rebuild or replace the published installer.
+      - '!CLU-2/docs/**'
       - '.github/workflows/clu2-windows.yml'
   workflow_dispatch:
     inputs:

@@ -54,4 +54,14 @@ ok('found by what a request needs (a skill, an evolved ability, a tool); the mod
 const side = fs.readFileSync(new URL('../sidekick.mjs', import.meta.url), 'utf8');
 assert.match(side, /tools\.push\(capabilityTool\(capabilities\)\)/); assert.match(side, /installed: !!img/);
 ok('wired into the sidecar, over its real tool list and engine checks');
+{
+  const { ENGINES } = await import('../capabilities.mjs');
+  const c2 = createCapabilities({ tools: () => [], engines: () => Object.fromEntries(Object.entries(ENGINES).map(([k, e]) => [k, { ...e, installed: true }])) });
+  const e = c2.list({ source: 'engine' });
+  assert.deepEqual(e.map((x) => x.id).sort(), ['engine:rdkit', 'engine:science', 'engine:searxng', 'engine:threejs', 'engine:vegalite', 'engine:vistimeline']);
+  for (const x of e) for (const k of ['licence', 'hardware', 'memory', 'startup', 'typical', 'verify', 'recovery', 'input', 'output', 'execution']) assert(x[k], `${x.id}: ${k}`);
+  assert.equal(c2.find('interactive timeline zoom')[0].id, 'engine:vistimeline'); assert.equal(c2.find('molecule formula structure')[0].id, 'engine:rdkit');
+  assert.match(side, /capabilities\.list\(\{ source: 'engine' \}\)\.map\(\(c\) => \(\{ name: c\.name/, "Project Evolve's inventory has the engines");
+  ok('the specialist engines are registry entries with licence, hardware, memory, start-up and typical time, verification and recovery; found by need; Project Evolve sees them');
+}
 console.log('capabilities tests: passed');

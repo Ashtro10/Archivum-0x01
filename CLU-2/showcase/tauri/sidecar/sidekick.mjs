@@ -57,7 +57,7 @@ import { LITE_BUDGET, LITE_TOOLS, LITE_TURNS, liteSystem } from './lite.mjs';
 import { handoffNote } from './quote.mjs';
 import { DELEGATE_MODES, SUBAGENTS, activeCrew, crewText, delegateNote, findSubagent } from './subagents.mjs';
 import { createTeams } from './team.mjs';
-import { capabilityTool, createCapabilities } from './capabilities.mjs';
+import { ENGINES, capabilityTool, createCapabilities } from './capabilities.mjs';
 import { withoutAdvice } from './toolguard.mjs';
 import { cpuBusyCheck } from './modelcpu.mjs';
 import { saveScene } from './scene3d.mjs';
@@ -1128,7 +1128,8 @@ const capabilities = createCapabilities({
   engines: () => {
     const img = imageWhere(), b = evolveBoundary();
     return {
-      image: { label: 'Image generation (stable-diffusion.cpp)', description: 'Pictures made on this computer', installed: !!img, detail: img ? 'ready' : 'not installed: no sd program and model in Data/imagegen', output: 'PNG', verify: 'the PNG file' },
+      image: { label: 'Image generation (stable-diffusion.cpp)', description: 'Pictures made on this computer, with a preview while it works', installed: !!img, detail: img ? `ready${img.loraDir ? ' (fast: LCM-LoRA, TAESD)' : ''}` : 'not installed: CLU offers to download it (1.71 GB, with the user\'s yes)', output: 'PNG (Pictures/CLU)', verify: 'the PNG file; each download checked against its SHA-256', licence: 'MIT (program); CreativeML OpenRAIL-M (SD 1.5), OpenRAIL++ (LCM-LoRA), MIT (TAESD)', hardware: 'Vulkan GPU on Windows (Radeon 860M untested), else CPU', memory: '2.2 GB', startup: 'model load ~1 s', typical: '512x512: 41 s on 4 CPU cores, first preview 11 s', recovery: 'cancellable; a failed picture says why and the next one still runs' },
+      ...Object.fromEntries(Object.entries(ENGINES).map(([k, e]) => [k, { ...e, installed: k === 'searxng' ? !!(config.searxngUrl || process.env.CLU_SEARXNG_URL) : true, detail: k === 'searxng' ? (config.searxngUrl || process.env.CLU_SEARXNG_URL ? 'configured' : 'not configured (optional: run SearXNG and set searxngUrl)') : 'ready' }])),
       voice: { label: 'Speech recognition (Parakeet)', description: 'Hearing speech: Ctrl+Alt', installed: !NEEDS_MODEL || voiceReady(), detail: !NEEDS_MODEL || voiceReady() ? 'ready' : `voice model ${voiceModel.status}`, output: 'text' },
       hands: { label: 'Computer use', description: 'Screenshots, windows, UI Automation, clicks and typing in other apps', installed: HANDS_OK, detail: HANDS_OK ? 'ready' : 'the hands helper is not on this computer' },
       sandbox: { label: 'Sandbox for generated code', description: "Where Project Evolve's code runs", installed: b.kind !== 'none', detail: b.kind === 'none' ? b.reason : b.kind },
@@ -2506,7 +2507,7 @@ async function switchOn(attemptId, by) {
   } catch (e) { say(`"${done.name}" is switched on, but its first run failed: ${String(e.message).slice(0, 200)}`); }
 }
 // What CLU can do now, for Evolve: its tools, skills and activated evolved abilities (names and descriptions).
-const evolveInventory = () => inventory({ tools: tools.map((t) => ({ name: t.name, description: t.description })), skills: listSkills(),
+const evolveInventory = () => inventory({ tools: [...tools.map((t) => ({ name: t.name, description: t.description })), ...capabilities.list({ source: 'engine' }).map((c) => ({ name: c.name, description: `${c.description}. Engine: ${c.execution}; ${c.health.detail}` }))], skills: listSkills(),
   evolved: evolution.list({ status: ['activated'] }).map((a) => ({ name: a.plan?.name ?? a.id, description: `${a.plan?.objective ?? a.goal}` })) });
 // Round 5 (evolve-improve.mjs): CLU's weaknesses, from its own records (the tool record and the last 7 days of the
 // log). Exact wording only, no model call; also run quietly every 6 hours while idle, recording what it finds.

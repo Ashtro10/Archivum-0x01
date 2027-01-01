@@ -173,7 +173,7 @@ export async function forge({ evolution, attemptId, model, dir, repairs = 3, sig
       }
       if (round < repairs) {
         evolution.move(attemptId, 'repairing', { by, note: problems[0].slice(0, 200) });
-        prompt = { ...forgePrompt(plan, lessons), text: `${forgePrompt(plan, lessons).text}\n\nYour last version (v${version}) failed:\n- ${problems.slice(0, 8).join('\n- ')}\n\nThe last skill.mjs:\n\`\`\`js\n${files.skill.slice(0, 6000)}\n\`\`\`\nThe last tests.mjs:\n\`\`\`js\n${files.tests.slice(0, 4000)}\n\`\`\`\nFix it and answer with both files again.` };
+        prompt = { ...forgePrompt(plan, lessons), text: `${forgePrompt(plan, lessons).text}\n\nYour last version (v${version}) failed:\n- ${problems.slice(0, 8).join('\n- ')}\n\nThe last skill.mjs:\n\`\`\`js\n${files.skill.slice(0, 6000)}\n\`\`\`\nThe last tests.mjs:\n\`\`\`js\n${files.tests.slice(0, 4000)}\n\`\`\`${problems.some((x) => /check failed on/.test(x)) ? '\n\nA check failed on a value the code produced. Before changing the code, work out the right answer for that test\'s input by hand, step by step (count character by character, calculate digit by digit): the test\'s expected value may be the mistake. Fix whichever is wrong, the test or the code.' : ''}${problems.some((x) => /failure case/i.test(x)) ? '\nA failure case must be input the ability really refuses (it throws, or returns an error, for it) or the service being down: make the code refuse that input, or pick a real failure.' : ''}\nFix it and answer with both files again.` };
       }
     }
     a = evolution.move(attemptId, 'failed', { by, note: `not verified after ${version} version(s): ${problems[0] ?? ''}`.slice(0, 380), ms: Date.now() - t0 });

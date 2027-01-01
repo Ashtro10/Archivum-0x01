@@ -2715,7 +2715,7 @@ async function evolveInBackground(task) {
     const research = search ? async (q) => textOf(await search.execute({ query: q, max_results: 5 }, { signal: AbortSignal.any([ctl.signal, AbortSignal.timeout(30_000)]), toolCallId: `evolve-${Date.now()}` })) : null;
     const inv = evolveInventory();
     const lessonsNow = lessonNote(evolveLessons(evolution.list())); // round 6: the few strongest lessons, ≤ 500 characters
-    const r = await evolvePlan({ evolution, task, inv, model, research, signal: ctl.signal, lessons: lessonsNow });
+    const r = await evolvePlan({ evolution, task, inv, model, research, signal: ctl.signal, lessons: lessonsNow, explicit: /\b(?:make|build|create|write|develop|give)\b[^.?!]{0,30}\b(?:yourself|you)\b[^.?!]{0,20}\b(?:a |an )?(?:new )?(?:tool|skill|ability|capability)\b/i.test(task) });
     logLine('evolve_plan', { outcome: r.outcome, attempt: r.attempt?.id ?? null, verdict: r.gap?.verdict ?? null, ms: Date.now() - t0 });
     const level = evolution.level();
     // Round 3: at level 2 or higher, a plan is built and verified straight away (evolve-forge.mjs: the sandbox, the

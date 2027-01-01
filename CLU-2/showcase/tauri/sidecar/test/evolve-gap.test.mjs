@@ -148,5 +148,17 @@ console.log('evolve-gap (round 2) tests: passed');
   assert.deepEqual(p.dependencies.map((d) => d.name), ['satellite.js'], 'built-ins are not packages');
   assert.deepEqual(pp(JSON.stringify({ name: 'temp', reuse: ['JSON', 'Math', 'web_search'] })).reuse, ['web_search'], 'nor something to reuse');
   assert.deepEqual(p.permissions.network, ['api.wheretheiss.at'], 'example hosts dropped');
-  console.log('  ok a slow call is "took longer", a longer allowance lets it finish; built-in "dependencies" and example hosts are dropped');
+  {
+  // An explicit request ("make yourself a tool that ...") isn't stopped by the model thinking nothing is needed.
+  const { evolvePlan: ep } = await import('../evolve-gap.mjs');
+  const opened = [];
+  const evo = { paused: () => false, list: () => [], open: (a) => { opened.push(a); return { id: 'evX' }; }, move: () => ({}), get: () => ({}), note: () => {}, plan: () => ({}), setPlan: () => ({}) };
+  const none = async () => JSON.stringify({ verdict: 'none', uses: [], missing: '', research: [], confidence: 0.8 });
+  const r0 = await ep({ evolution: evo, task: 'Make yourself a tool that checks palindromes', inv: [], model: none });
+  assert.equal(r0.outcome, 'nothing-needed', 'not explicit: as before');
+  const r1 = await ep({ evolution: evo, task: 'Make yourself a tool that checks palindromes', inv: [], model: none, explicit: true }).catch((e) => ({ outcome: 'threw', e }));
+  assert.notEqual(r1.outcome, 'nothing-needed'); assert.equal(opened.length, 1, 'an attempt opened'); assert.equal(opened[0].kind, 'tool');
+  console.log('  ok an explicit request to make a tool is planned even when the model thinks nothing is needed');
+}
+console.log('  ok a slow call is "took longer", a longer allowance lets it finish; built-in "dependencies" and example hosts are dropped');
 }

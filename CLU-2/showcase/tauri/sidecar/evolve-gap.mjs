@@ -169,7 +169,7 @@ export function developAsked(text) {
  * evolution: evolve.mjs; inv: inventory(); model({ system, text }) → text; research(query) → text (untrusted web text);
  * signal: cancels. → { outcome: 'duplicate' | 'exists' | 'nothing-needed' | 'unknown' | 'planned' | 'failed' | 'cancelled' | 'paused', attempt?, plan?, gap?, duplicate?, problems? }
  */
-export async function evolvePlan({ evolution, task, inv, model, research = null, signal = null, by = 'clu', source = 'request', planRetries = 1, lessons = '' }) {
+export async function evolvePlan({ evolution, task, inv, model, research = null, signal = null, by = 'clu', source = 'request', planRetries = 1, lessons = '', explicit = false }) {
   if (evolution.paused()) return { outcome: 'paused' };
   const dup = duplicateOf(task, { attempts: evolution.list(), inv });
   if (dup) return { outcome: 'duplicate', duplicate: dup };
@@ -177,6 +177,9 @@ export async function evolvePlan({ evolution, task, inv, model, research = null,
   const gap = await assessGap(task, inv, { model });
   if (signal?.aborted) return { outcome: 'cancelled', gap };
   if (gap.verdict === 'existing-tool' || gap.verdict === 'existing-skill') return { outcome: 'exists', gap };
+  // CLU: the user plainly asked for a new tool ("make yourself a tool that…"): the model thinking CLU could do it without
+  // one doesn't stop it (a real Qwen3 4B said so of a palindrome checker). An existing tool that does it still does.
+  if (gap.verdict === 'none' && explicit) Object.assign(gap, { verdict: 'new-tool', kind: KIND_OF['new-tool'], missing: gap.missing || `a tool for: ${String(task).slice(0, 200)}`, overruled: 'asked for explicitly' });
   if (gap.verdict === 'none') return { outcome: 'nothing-needed', gap };
   if (gap.verdict === 'unknown' || !gap.kind) return { outcome: 'unknown', gap };
   let a = evolution.open({ kind: gap.kind, goal: task, why: source === 'request' ? 'Asked to develop it' : `Noticed: ${source}`, gap: gap.missing, source, by });

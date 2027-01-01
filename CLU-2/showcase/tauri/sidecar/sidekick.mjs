@@ -57,6 +57,7 @@ import { LITE_BUDGET, LITE_TOOLS, LITE_TURNS, liteSystem } from './lite.mjs';
 import { handoffNote } from './quote.mjs';
 import { DELEGATE_MODES, SUBAGENTS, activeCrew, crewText, delegateNote, findSubagent } from './subagents.mjs';
 import { UNIVERSES, continuityAsked } from './sourceclass.mjs';
+import { calc, calcAsked, describeResult } from './calc.mjs';
 import { BODY_STATES, KINDS as FAMILY_KINDS, SHAPES as FAMILY_SHAPES, STYLES as FAMILY_STYLES, createFamily, familyAssignAsked, familyCreateAsked, familyListAsked } from './family.mjs';
 import { createTeams } from './team.mjs';
 import { ENGINES, capabilityTool, createCapabilities } from './capabilities.mjs';
@@ -1144,6 +1145,27 @@ agents.loaded.then(() => {
   }
   family.pump();
 }).catch((e) => console.error('family', e));
+// CLU: the calculation engine as a tool (calc.mjs): the model hands calculations to it instead of doing them.
+tools.push({
+  name: 'calculate',
+  description: 'Exact and numerical calculation: use it for ANY arithmetic, percentages, unit conversion, statistics, linear systems, derivatives, integrals, differential equations or minimisation, instead of working numbers out yourself. op evaluate: expression in mathjs syntax (e.g. "1000 * 1.07^30", "5 miles to km", "det([1,2;3,4])", "combinations(52, 5)"), exact with integers and fractions, else 64 significant digits. derivative: expression and variable. integrate: expression, variable, from, to. ode: expression for dy/dt in t and y (y may be a vector [..]), y0, from, to, steps. minimize: expression, variable, from, to. stats: data (numbers). solve: matrix (rows) and vector (A x = b). Quote the result as given, with what kind of result it is.',
+  parameters: z.object({
+    op: z.enum(['evaluate', 'derivative', 'integrate', 'ode', 'minimize', 'stats', 'solve']),
+    expression: z.string().max(2000).optional(), variable: z.string().max(8).optional(), from: z.number().optional(), to: z.number().optional(),
+    y0: z.union([z.number(), z.array(z.number())]).optional(), steps: z.number().int().min(10).max(100000).optional(),
+    data: z.array(z.number()).max(100000).optional(), matrix: z.array(z.array(z.number())).max(200).optional(), vector: z.array(z.number()).max(200).optional(),
+  }),
+  async execute(a) {
+    const v = a.variable ?? 'x';
+    const args = a.op === 'evaluate' ? [a.expression] : a.op === 'derivative' ? [a.expression, v] : a.op === 'integrate' || a.op === 'minimize' ? [a.expression, v, a.from, a.to]
+      : a.op === 'ode' ? [a.expression, a.y0, a.from ?? 0, a.to, a.steps ?? 1000] : a.op === 'stats' ? [a.data ?? []] : [a.matrix ?? [], a.vector ?? []];
+    if (args.some((x) => x === undefined)) throw new Error(`${a.op} needs ${a.op === 'evaluate' ? 'expression' : a.op === 'stats' ? 'data' : a.op === 'solve' ? 'matrix and vector' : 'expression, from and to'}.`);
+    const r = await calc(a.op, ...args);
+    logLine('calc', { op: a.op, ok: r.ok, ms: r.ms, tool: true });
+    if (!r.ok) throw new Error(r.error);
+    return describeResult(r, a.op === 'evaluate' ? a.expression : `${a.op} ${a.expression ?? ''}`.trim());
+  },
+});
 // The chat model's way to create and manage the family (the panel's Family page does the same by hand).
 const familyLine = (m) => `${m.name} (${m.kind}${m.state !== 'active' ? `, ${m.state}` : ''})${m.role ? `: ${m.role}` : m.purpose ? `: ${m.purpose}` : ''}${m.running ? ` · working on "${m.running.title}"` : ''}${m.pending ? ` · ${m.pending} queued` : ''}`;
 tools.push({
@@ -2932,6 +2954,10 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
   // CLU: "add to my diary: …", "diary: …", "save this conversation to my diary": the original's exact phrases, handled
   // here with no model call. CLU's only: a companion has no access to the diary (the original's rule).
   { const d = turnWords && !news && !intro && !image ? diaryRoute(turnWords) : null; if (d) return diaryTurn(d, text); }
+  // CLU: a plain calculation ("what is 2^64?", "15% of 240", "convert 5 miles to km", "derivative of x^3"): the
+  // calculation engine answers at once (calc.mjs), no model call; the model never does this arithmetic.
+  { const k = turnWords && !news && !intro && !image ? calcAsked(turnWords) : null;
+    if (k) { const r = await calc(k.op, ...k.args); logLine('calc', { op: k.op, ok: r.ok, ms: r.ms }); if (r.ok) return familyTurn({ kind: 'say', text: describeResult(r, k.expr) }, text); } }
   // CLU: the continuity for a fictional universe ("use Star Wars Legends"), kept in settings (sourceclass.mjs).
   { const k = turnWords && !news && !intro && !image ? continuityAsked(turnWords) : null;
     if (k) { config.canon = { ...(config.canon ?? {}), [k.universe]: k.continuity }; saveConfig(); const u = UNIVERSES[k.universe]; return familyTurn({ kind: 'say', text: `From now on, for ${u.name} I'll go by ${u.continuities[k.continuity].split(':')[0]}, and label anything from another continuity.` }, text); } }

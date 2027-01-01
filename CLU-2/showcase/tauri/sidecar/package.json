@@ -26,6 +26,7 @@
     "@kenkaiiii/gg-core": "5.109.0",
     "@kenkaiiii/ggcoder": "5.109.0",
     "@rdkit/rdkit": "2026.9.3",
+    "mathjs": "^15.3.0",
     "onnxruntime-node": "1.31.1",
     "three": "0.188.0",
     "vega": "6.5.0",

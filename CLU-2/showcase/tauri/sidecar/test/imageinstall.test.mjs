@@ -74,4 +74,17 @@ fs.rmSync(dir, { recursive: true, force: true });
   assert.deepEqual(w[1][1].slice(-2), ['D:\\a\\x.zip', 'D:\\a\\out'], 'the paths as arguments, not in the command text');
   ok("on Windows, Windows' own tar.exe by full path, then Expand-Archive (Git's tar on PATH can't read zip: found on Windows CI)");
 }
+if (process.env.CLU_SD_MODELS) {
+  // The pinned sizes and checksums against the real files (a wrong size stopped the real install on Windows CI).
+  // (Read from the source: this test replaced MODEL_FILES' values with its stand-in's above.)
+  const { sha256File } = await import('../imageinstall.mjs');
+  const src = fs.readFileSync(new URL('../imageinstall.mjs', import.meta.url), 'utf8');
+  const pinned = [...src.matchAll(/\{ name: '([^']+)', dest: '([^']+)', size: (\d+), sha256: '([0-9a-f]{64})'/g)].map((m) => ({ name: m[1], dest: m[2], size: +m[3], sha256: m[4] }));
+  assert.equal(pinned.length, 3);
+  for (const f of pinned) {
+    const local = path.join(process.env.CLU_SD_MODELS, f.dest.replace(/^models\//, ''));
+    assert.equal(fs.statSync(local).size, f.size, `${f.name}: size`); assert.equal(await sha256File(local), f.sha256, `${f.name}: SHA-256`);
+  }
+  ok(`each pinned model file's size and SHA-256 match the real file (${pinned.length} checked)`);
+}
 console.log('image engine install tests: passed');

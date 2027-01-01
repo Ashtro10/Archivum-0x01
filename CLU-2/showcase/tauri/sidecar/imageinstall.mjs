@@ -16,7 +16,7 @@ export const MODEL_FILES = [
     url: 'https://huggingface.co/second-state/stable-diffusion-v1-5-GGUF/resolve/031b5f5df991/stable-diffusion-v1-5-pruned-emaonly-Q4_0.gguf' },
   { name: 'LCM-LoRA', dest: 'lora/lcm-lora-sdv1-5.safetensors', size: 134621556, sha256: '8f90d840e075ff588a58e22c6586e2ae9a6f7922996ee6649a7f01072333afe4', licence: 'OpenRAIL++',
     url: 'https://huggingface.co/latent-consistency/lcm-lora-sdv1-5/resolve/cf2fced511db/pytorch_lora_weights.safetensors' },
-  { name: 'TAESD', dest: 'taesd.safetensors', size: 9807728, sha256: 'db169d69145ec4ff064e49d99c95fa05d3eb04ee453de35824a6d0f325513549', licence: 'MIT',
+  { name: 'TAESD', dest: 'taesd.safetensors', size: 9793292, sha256: 'db169d69145ec4ff064e49d99c95fa05d3eb04ee453de35824a6d0f325513549', licence: 'MIT',
     url: 'https://huggingface.co/madebyollin/taesd/resolve/614f76814bbe/diffusion_pytorch_model.safetensors' },
 ];
 export const RELEASES = 'https://api.github.com/repos/leejet/stable-diffusion.cpp/releases/latest';

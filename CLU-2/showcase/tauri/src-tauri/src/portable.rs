@@ -56,6 +56,12 @@ pub fn init() -> bool {
             std::env::set_var("TEMP", &tmp);
             std::env::set_var("TMP", &tmp);
             std::env::remove_var("ROAMIES_DATA_DIR");
+            // A note of each start, on the drive: when, which folder, where the host's home is (no user data).
+            let _ = std::fs::OpenOptions::new().create(true).append(true).open(root.join("logs").join("portable-start.txt")).and_then(|mut f| {
+                use std::io::Write;
+                let when = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+                writeln!(f, "{when} portable root {} data {}", root.display(), data.display())
+            });
             true
         }
         Err(e) => {

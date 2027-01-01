@@ -430,31 +430,41 @@ jobs:
           function HostState { @(Get-ChildItem (Join-Path $env:USERPROFILE 'CLU 2'), (Join-Path $env:LOCALAPPDATA 'com.clu2.desktop'), (Join-Path $env:APPDATA 'com.clu2.desktop') -Recurse -File -ErrorAction SilentlyContinue | ForEach-Object { "$($_.FullName)|$($_.Length)|$($_.LastWriteTimeUtc.Ticks)" }) -join "`n" }
           $before = HostState
           $saved = $env:ROAMIES_DATA_DIR; Remove-Item Env:ROAMIES_DATA_DIR -ErrorAction SilentlyContinue
+          function PortableLogs($pdata) { @((Join-Path $pdata 'CLU 2/Data/logs'), (Join-Path $pdata '.gg')) | Where-Object { Test-Path $_ } | ForEach-Object { Get-ChildItem $_ -Filter *.log -File -ErrorAction SilentlyContinue } }
+          function Starts($pdata) { @(PortableLogs $pdata | ForEach-Object { Select-String -Path $_.FullName -Pattern ' start ' -ErrorAction SilentlyContinue }) }
           function PortableRun($root, $label) {
             $pdata = Join-Path $root 'data'
             New-Item -ItemType Directory -Force (Join-Path $pdata '.gg') | Out-Null
             if (-not (Test-Path (Join-Path $pdata 'CLU 2/Data/settings.json'))) { Set-Content (Join-Path $pdata '.gg/sidekick.json') '{"onboarded":true,"setupVersion":2,"voice":false}' }
-            $plog = Join-Path $pdata 'CLU 2/Data/logs/sidekick.log'
-            $n0 = if (Test-Path $plog) { @(Select-String -Path $plog -Pattern ' start ').Count } else { 0 }
+            $n0 = (Starts $pdata).Count
             $p = Start-Process -FilePath (Join-Path $root 'clu-2.exe') -PassThru
-            $ok = WaitFor { (Test-Path $plog) -and @(Select-String -Path $plog -Pattern ' start ').Count -gt $n0 } 90
-            $line = if (Test-Path $plog) { (Select-String -Path $plog -Pattern ' start ' | Select-Object -Last 1).Line } else { '' }
+            $ok = WaitFor { (Starts $pdata).Count -gt $n0 } 90
+            $line = ((Starts $pdata) | Select-Object -Last 1).Line
+            $note = Get-Content (Join-Path $root 'logs/portable-start.txt') -ErrorAction SilentlyContinue | Select-Object -Last 1
+            if (-not $ok) {
+              Write-Host "portable ($label) did not start: process exited: $($p.HasExited) (code $($p.ExitCode)); shell note: $note"
+              Get-ChildItem $root -Recurse -Depth 4 -ErrorAction SilentlyContinue | Where-Object { $_.FullName -notmatch '\\(sidecar|fcc)\\' } | Select-Object -First 60 | ForEach-Object { Write-Host "  $($_.FullName.Substring($root.Length)) $($_.Length)" }
+              Get-ChildItem (Join-Path $env:USERPROFILE 'CLU 2/Data/logs') -Filter *.log -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "host log $($_.Name):"; Get-Content $_.FullName -Tail 8 }
+            }
             Start-Sleep -Seconds 5
             Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$root*" } | Stop-Process -Force -ErrorAction SilentlyContinue
             Start-Sleep -Seconds 2
-            return @{ ok = $ok; line = $line; settings = (Test-Path (Join-Path $pdata 'CLU 2/Data/settings.json')); starts = (@(Select-String -Path $plog -Pattern ' start ' -ErrorAction SilentlyContinue).Count) }
+            return @{ ok = $ok; line = "$line"; note = "$note"; settings = (Test-Path (Join-Path $pdata 'CLU 2/Data/settings.json')); starts = (Starts $pdata).Count }
           }
+          $moved = $proot
+          try {
           $r1 = PortableRun $proot 'folder'
+          Result 'portable-shell-sees-the-flag' ([bool]$r1.note) "$($r1.note)"
           Result 'portable-starts-from-its-folder' ([bool]($r1.ok -and $r1.settings -and $r1.line -match [regex]::Escape('"portable":'))) "$($r1.line)"
           # Its own identity on the drive: a marker in its data, to find again after the moves.
-          $marker = [guid]::NewGuid().ToString(); Set-Content (Join-Path $proot 'data/CLU 2/Data/portable-marker.txt') $marker
+          $marker = [guid]::NewGuid().ToString(); New-Item -ItemType Directory -Force (Join-Path $proot 'data/CLU 2/Data') | Out-Null; Set-Content (Join-Path $proot 'data/CLU 2/Data/portable-marker.txt') $marker
           subst P: $proot
           $r2 = PortableRun 'P:\' 'drive letter'
           $m2 = Get-Content 'P:\data\CLU 2\Data\portable-marker.txt' -ErrorAction SilentlyContinue
           subst P: /D
           Result 'portable-another-drive-letter' ([bool]($r2.ok -and $r2.line -match 'P:' -and $m2 -eq $marker -and $r2.starts -ge 2)) "$($r2.line)"
-          $moved = Join-Path $env:RUNNER_TEMP 'Moved/CLU-Portable'
-          New-Item -ItemType Directory -Force (Split-Path $moved) | Out-Null; Move-Item $proot $moved
+          $dest = Join-Path $env:RUNNER_TEMP 'Moved/CLU-Portable'
+          New-Item -ItemType Directory -Force (Split-Path $dest) | Out-Null; Move-Item $proot $dest; $moved = $dest
           $r3 = PortableRun $moved 'moved'
           $m3 = Get-Content (Join-Path $moved 'data/CLU 2/Data/portable-marker.txt') -ErrorAction SilentlyContinue
           Result 'portable-moved-folder-keeps-its-data' ([bool]($r3.ok -and $m3 -eq $marker -and $r3.starts -ge 3)) "starts: $($r3.starts); $($r3.line)"
@@ -462,6 +472,7 @@ jobs:
           $changed = @(Compare-Object ($before -split "`n") ($after -split "`n") -ErrorAction SilentlyContinue | ForEach-Object { $_.InputObject })
           Result 'portable-writes-nothing-to-the-host' ($changed.Count -eq 0) "changed on the host: $($changed -join '; ')"
           Result 'portable-webview-profile-on-the-drive' (Test-Path (Join-Path $moved 'cache/webview')) ''
+          } catch { Result 'portable-package-test' $false "$($_.Exception.Message) at line $($_.InvocationInfo.ScriptLineNumber)"; try { subst P: /D } catch {} }
           if ($saved) { $env:ROAMIES_DATA_DIR = $saved }
           # The package itself: the folder as it was before any run (the runs' data removed), zipped.
           Remove-Item (Join-Path $moved 'data'), (Join-Path $moved 'cache'), (Join-Path $moved 'logs'), (Join-Path $moved 'exports') -Recurse -Force -ErrorAction SilentlyContinue

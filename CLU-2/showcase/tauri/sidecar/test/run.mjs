@@ -25,6 +25,7 @@ const FIRST = [
   'recovery.test.mjs',
   'tasklists.test.mjs',
   'scene3d.test.mjs',
+  'portable.test.mjs',
   'pixelart.test.mjs',
   'modelcpu.test.mjs',
   'visual.test.mjs',

@@ -134,7 +134,7 @@ export function newsDesk({ gates, news, markTold, enqueue, say, signedIn, userNa
 
 const realOr = (p) => { try { return fs.realpathSync.native(p); } catch { return null; } };
 const within = (a, dir) => !!a && !!dir && (a === dir || a.startsWith(dir + path.sep));
-const expandHome = (p) => String(p).replace(/^~(?=$|\/|\\)/, os.homedir());
+const expandHome = (p) => String(p).replace(/^~(?=$|\/|\\)/, process.env.CLU_HOST_HOME || os.homedir());
 const sameFile = (a, b) => {
   try { const x = fs.statSync(a), y = fs.statSync(b); return x.isFile() && y.isFile() && x.size === y.size && fs.readFileSync(a).equals(fs.readFileSync(b)); } catch { return false; }
 };
@@ -255,7 +255,7 @@ const exists = (p) => fs.promises.stat(p).then(() => true, () => false);
 // has been quiet past stuckMs while it is gets another minute (EXTRA_MS in all at most). A real Qwen3 4B on a 4-core
 // CPU was still reading a Scout's first prompt when the 3-minute limit stopped it.
 export const AGENT_EXTRA = Object.freeze({ stepMs: 60_000, maxMs: 15 * 60_000 });
-export function createAgents({ fork, ui, config, root, userName = 'The user', runner, safety, home = os.homedir(), log = () => {}, now = () => Date.now(), busy = null }) {
+export function createAgents({ fork, ui, config, root, userName = 'The user', runner, safety, home = process.env.CLU_HOST_HOME || os.homedir(), log = () => {}, now = () => Date.now(), busy = null }) {
   const dirOf = path.join(root, 'Agents'), launchAt = now();
   const agents = new Map(), procs = new Map();
   const running = () => [...agents.values()].filter((a) => a.state === 'working' || a.state === 'waiting');

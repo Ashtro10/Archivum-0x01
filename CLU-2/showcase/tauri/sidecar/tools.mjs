@@ -23,7 +23,9 @@ import { snoozeTarget, snoozeUntil } from './snooze.mjs';
 import { addJob, getJob, jobsText, removeJob, updateJob } from './jobs.mjs';
 import { deleteSkill, fetchSkills, installSkill, listSkills, readSkill, readSkillFile, saveSkill, screenSkill, skillFiles } from './skills.mjs';
 
-const HOME = os.homedir();
+// CLU portable mode (src-tauri/src/portable.rs): os.homedir() is the drive's data folder, where CLU's own state lives;
+// the user's own files, and the file tools' boundary, are the host's home folder (CLU_HOST_HOME), as on an installed CLU.
+const HOME = process.env.CLU_HOST_HOME || os.homedir();
 export const expand = (p) => path.resolve(String(p).replace(/^~(?=$|\/|\\)/, HOME));
 const clip = (s, n) => (s.length > n ? s.slice(0, n) + `\n…(${s.length - n} more characters)` : s);
 // windowsHide: no console window flashing up for each command or screenshot on Windows.

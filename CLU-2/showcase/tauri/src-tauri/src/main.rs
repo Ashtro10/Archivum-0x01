@@ -8,6 +8,7 @@ mod fcc;
 mod fullscreen;
 #[cfg(target_os = "linux")]
 mod linux;
+mod portable;
 mod sidecar;
 #[cfg(target_os = "macos")]
 mod snapshot;
@@ -2156,6 +2157,8 @@ fn second_launch(app: &AppHandle, args: &[String]) {
 }
 
 fn main() {
+    // CLU: portable mode (portable.flag beside the exe) first, before any thread or path is set up.
+    portable::init();
     #[cfg(target_os = "linux")]
     linux::init();
     tauri::Builder::default()

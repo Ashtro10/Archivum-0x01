@@ -161,7 +161,8 @@ const VERSION = process.env.ROAMIES_VERSION || '0.0.0';
 // app's, signed with its key, and CLU 2 has no signed update feed of its own yet. Turn them on once it does.
 const UPDATE_REPO = 'Ashtro10/Archivum-0x01';
 const UPDATES_ON = false;
-const HOME = os.homedir();
+// CLU portable mode: the host's home for the user's files (CLU_HOST_HOME); CLU's own state uses os.homedir() (the drive).
+const HOME = process.env.CLU_HOST_HOME || os.homedir();
 // The chat works from ~/Roamies: commands run there and files given without a full path land there (Data/ and
 // Skills/ inside it stay write-protected by safety.mjs). Made up front so Claude Code always has a folder to start in.
 const WORKDIR = ROAMIES_DIR;
@@ -1022,7 +1023,7 @@ tools.push({
 // model are set up. It runs in the background, so the conversation goes on: the tool returns at once, and CLU says when
 // the picture is ready and opens it. Diagrams, charts, molecules and maps stay with draw.
 const imageWhere = () => findImageGen({ dataDir: STORE_DIR, settings: config.imageGen ?? {} });
-const imageGen = createImageGen({ where: imageWhere, outDir: path.join(os.homedir(), 'Pictures', 'CLU'), log: (k, d) => logLine(k, d) });
+const imageGen = createImageGen({ where: imageWhere, outDir: process.env.CLU_PORTABLE_ROOT ? path.join(process.env.CLU_PORTABLE_ROOT, 'exports', 'Pictures') : path.join(os.homedir(), 'Pictures', 'CLU'), log: (k, d) => logLine(k, d) });
 let imageJob = null; // { ctl, prompt, step, of }
 tools.push({
   name: 'make_image',
@@ -3845,7 +3846,7 @@ async function saveDiagnostics() {
   say('Putting together a diagnostics file…', 'determined');
   try {
     // The app's own logs (log_stdio in main.rs): beside the activity logs, or in ~/.gg until old data has moved.
-    const gg = existsSync(path.join(LOG_DIR, 'sidekick.log')) ? LOG_DIR : path.join(HOME, '.gg');
+    const gg = existsSync(path.join(LOG_DIR, 'sidekick.log')) ? LOG_DIR : path.join(os.homedir(), '.gg');
     // Microphones as the system lists them (Windows' come from the voice helper, in the shell's section).
     const audio = MAC ? run('system_profiler', ['SPAudioDataType'], 15000)
       : LINUX ? Promise.all([run('pactl', ['info']), run('pactl', ['list', 'short', 'sources']), run('arecord', ['-l'])]).then((a) => a.join('\n\n'))
@@ -4985,7 +4986,7 @@ overlays();
 sendKeys();
 send({ type: 'login_item' });
 if (MAC) send({ type: 'notch_screen' });
-logLine('start', { version: VERSION, platform: process.platform, ...(LINUX ? { session: SESSION } : {}), model: config.model });
+logLine('start', { version: VERSION, platform: process.platform, ...(LINUX ? { session: SESSION } : {}), model: config.model, ...(process.env.CLU_PORTABLE_ROOT ? { portable: process.env.CLU_PORTABLE_ROOT, data: os.homedir() } : {}) });
 // Windows 11: the tray icon is shown next to the clock once (wintray.mjs); after that, hiding it again is up to them.
 // Explorer adds its entry a moment after the icon appears, so it's looked for a few times.
 if (process.platform === 'win32' && process.env.ROAMIES_EXE && !config.trayShown) {

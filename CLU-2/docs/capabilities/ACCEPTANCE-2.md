@@ -28,7 +28,7 @@
 | 7 | Editable flowchart | One model call; Excalidraw and Mermaid files | 66 s | 66 s | | overlay card; `….excalidraw`, `….mmd` | Library check (round 1): the real Excalidraw and Mermaid open the files | **Pass** (first useful output is not under 5 s: the model call) |
 | 8 | Local image generation | stable-diffusion.cpp, CPU, LCM-LoRA + TAESD | preview at 31.5 s (768×512, Ollama running beside it); 10.5 s at 512×512 when it ran alone | 124 s (768×512); 40.2 s (512×512 alone) | 2.2 GB | `Pictures/CLU/picture-….png` | Seen: a red alien landscape under a glowing sky | **Pass on this CPU.** **Windows CI: the install failed** on a release file name (fixed in `3373e92`, being re-run). **Radeon 860M with Vulkan: not tested** |
 | 9 | Real web research | CLU's research plus a real SearXNG (Linux CI) | | about 2 s a query | | | Linux CI: SearXNG added 10 results to every query. Facts found: 18/20 with it, 19/20 without, because it stopped the wiki fallback; fixed in `3220199` | **Works; regression fixed; re-run pending** |
-| 10 | Scout, Writer, Reviewer | Real Ollama and sidecar on the open web (Linux CI) | | | | the agents' files | see below | **Pending** |
+| 10 | Scout, Writer, Reviewer | Real Ollama (qwen3-vl 4B) and sidecar on the open web (Linux CI, `4ffae9e`) | | 90 min for the team | | `Writer/files/iss_launch_report.md` | Linux CI, handoffs logged: Scout failed after 63 turns and 30 minutes without reporting. Writer: **correct** report (Zarya, 20 November 1998, Proton, then Unity on STS-88) but **no source URLs**. Reviewer timed out. CLU's own chat answer after 827 s was **wrong** (named Unity, 9 December 1998) | **Fail.** Fixed in `1e7de38`: a looping researcher is stopped and hands on its real sources. Re-run pending |
 | 11 | Windows browser | CLU's opener | | 2.7 s | | | Windows CI: `msedge.exe` started with `https://www.youtube.com/` | **Pass (Windows CI)** |
 | 12 | Foreground work during the memory pass | the compound-interest fast path | 3 s | 3 s | | chart file | Real model: run right after a conversation switch, while CLU's memory pass for the last one was running | **Pass** (no model needed). A model-needing request waits for the model's one slot |
 
@@ -39,6 +39,7 @@
 - **The Roman Empire timeline had no interactive file**, because BC dates weren't read. They are now (`f4e31a5`). The re-run saved it with nine correct events, from Rome's founding in 753 BC to Septimius Severus in AD 193.
 - **SearXNG stopped the wiki fallback** (`3220199`).
 - **The Windows image install didn't recognise the release's file names** (`3373e92`).
+- **Scout looped past its search limit without reporting.** A stalled research run now ends with the sources it really read as its result (`1e7de38`).
 - **The UI check failed on the first of a month,** because of its demo data (`56567dc`).
 
 ## Not done or not verified

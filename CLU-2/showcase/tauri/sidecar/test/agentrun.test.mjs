@@ -119,12 +119,29 @@ assert.match(connAsks[0].agent.ask.question, /^mail: send_email/);
   assert.equal(harvest('web_fetch', { url: 'https://x.org/a' }, '# A page\n' + 'text '.repeat(60))[0].title, 'A page');
   const t0 = Date.now();
   const loopEnd = new Promise((resolve, reject) => { const t = setTimeout(() => reject(new Error('the looping researcher was not stopped in 120 s')), 120_000); onEnd = (e) => { clearTimeout(t); onEnd = null; resolve(e); }; });
-  await mgr.start({ type: 'researcher', title: 'ISS module', brief: 'LOOP SEARCH: find out when the first ISS module launched' });
+  const lw = await mgr.start({ type: 'researcher', title: 'ISS module', brief: 'LOOP SEARCH: find out when the first ISS module launched' });
   const e = await loopEnd;
   const said = e.type === 'done' ? e.agent.result.outcome : e.agent.reason;
   assert.match(said, /kept searching past the limit/, `${e.type}: ${said}`);
-  if (e.type === 'done') assert.ok(fs.readFileSync(path.join(e.agent.dir, 'files', 'sources.md'), 'utf8').includes('](http'), 'its sources, saved');
+  if (e.type === 'done') assert.ok(fs.readFileSync(path.join(lw.dir, 'files', 'sources.md'), 'utf8').includes('](http'), 'its sources, saved');
   console.log(`  ok a researcher looping past the search limit is stopped after 4 refusals (${Math.round((Date.now() - t0) / 1000)} s; ${e.type}: ${said.slice(0, 90)})`);
+}
+
+{
+  // A Writer stopped while its model call hangs (ignoring the abort): ended at the stop time, not the 30-minute limit,
+  // with the report it had written as its result.
+  process.env.CLU_AGENT_STOP_MS = '3000';
+  const t0 = Date.now();
+  const hangEnd = new Promise((resolve, reject) => { const t = setTimeout(() => reject(new Error('the hung writer was not stopped in 60 s')), 60_000); onEnd = (e) => { clearTimeout(t); onEnd = null; resolve(e); }; });
+  const hw = await mgr.start({ type: 'maker', title: 'ISS report', brief: 'HANG WRITE: a short report on the first ISS module' });
+  const e = await hangEnd;
+  delete process.env.CLU_AGENT_STOP_MS;
+  assert.equal(e.type, 'done', `${e.type}: ${e.agent.reason}`);
+  assert.match(e.agent.result.outcome, /^Wrote report\.md \(stopped: it was running out of time/);
+  assert.deepEqual(e.agent.result.files.map((f) => f.rel), ['files/report.md']);
+  assert.match(fs.readFileSync(path.join(hw.dir, 'files', 'report.md'), 'utf8'), /Zarya, launched on 20 November 1998/, 'its report kept');
+  assert.ok(Date.now() - t0 < 30_000, 'stopped at its stop time');
+  console.log(`  ok a run whose model call hangs is ended at its stop time (${Math.round((Date.now() - t0) / 1000)} s) with what it wrote as its result`);
 }
 
 mgr.stopAll();

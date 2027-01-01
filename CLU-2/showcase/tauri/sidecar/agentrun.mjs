@@ -136,15 +136,18 @@ async function run({ agent: a, model: md, content }) {
   // CLU: what the research tools really returned (the sources and their excerpts), kept as the run goes. A small model
   // can keep calling tools past the search limit without ever finishing (a real Scout: 63 turns in 30 minutes, no
   // report); then the run is ended with what it found, as its result, so the next step gets the evidence.
-  const found = new Map(); let refused = 0, stalled = null;
+  const found = new Map(); let refused = 0, stalled = null, stopNow = () => {};
+  const stopP = new Promise((res) => { stopNow = res; });
+  const ask_ = typeof content === 'string' ? content : (content?.[0]?.text ?? '');
+  const stop = (why) => { if (!stalled) { stalled = why; ctl.abort(); stopNow(); } };
   for (const t of tools) if (t.name === 'web_search' || t.name === 'web_fetch') {
     const run = t.execute;
     t.execute = async (args, ctx) => {
       const out = await run.call(t, args, ctx);
       const text = typeof out === 'string' ? out : out?.content ?? '';
-      if (/^Not searched:/.test(text)) { if (++refused >= 4 && !stalled) { stalled = 'it kept searching past the limit'; ctl.abort(); } return out; }
+      if (/^Not searched:/.test(text)) { if (++refused >= 4) stop('it kept searching past the limit'); return out; }
       refused = 0;
-      for (const h of harvest(t.name, args, text)) if (!found.has(h.url)) found.set(h.url, h);
+      for (const h of harvest(t.name, args, text, ask_)) if (!found.has(h.url)) found.set(h.url, h);
       return out;
     };
   }
@@ -193,9 +196,11 @@ async function run({ agent: a, model: md, content }) {
     }
   };
   // CLU: a run that would reach its 30 minutes ends itself at 24 with what it found (the same as a stalled one).
-  const soon = setTimeout(() => { if (!result && !stalled) { stalled = 'it was running out of time'; ctl.abort(); } }, Number(a.stopMs) || 24 * 60_000);
+  const soon = setTimeout(() => { if (!result) stop('it was running out of time'); }, Number(a.stopMs) || Number(process.env.CLU_AGENT_STOP_MS) || 24 * 60_000);
   soon.unref?.();
-  await once(content).catch((e) => { if (!toolStopped && !stalled) throw e; });
+  // A model call can ignore the abort (waiting on the model server): the stop doesn't wait for it (a real Writer ran on
+  // to the 30-minute limit and its finished report was lost).
+  await Promise.race([once(content).catch((e) => { if (!toolStopped && !stalled) throw e; }), stopP]);
   clearTimeout(soon);
   if (stalled && !result) return finishWithFound(stalled);
   if (toolStopped) return end(false, toolStopped);
@@ -209,11 +214,19 @@ async function run({ agent: a, model: md, content }) {
 
   // The sources it really read, saved as files/sources.md and given as its result (checked like any finish).
   function finishWithFound(why) {
-    if (!found.size) return end(false, `Stopped: ${why}, and it had found nothing`);
+    // What it wrote in files/ (a Writer's report) is its result first; the sources it read go with it.
+    let made = [];
+    try { made = fs.readdirSync(path.join(a.dir, 'files'), { withFileTypes: true }).filter((e) => e.isFile() && e.name !== 'sources.md' && fs.statSync(path.join(a.dir, 'files', e.name)).size > 0).map((e) => e.name).slice(0, 10); } catch { /* none */ }
+    if (!found.size && !made.length) return end(false, `Stopped: ${why}, and it had found nothing`);
+    if (!found.size) {
+      const r = checkFinish({ outcome: `Wrote ${made.join(', ')} (stopped: ${why}; not checked by it)`.slice(0, 89), report: made.map((f) => { try { return `${f}:\n${fs.readFileSync(path.join(a.dir, 'files', f), 'utf8').slice(0, 1100)}`; } catch { return f; } }).join('\n\n').slice(0, 1200), files: made.map((f) => ({ path: `files/${f}`, what: 'what it wrote before it was stopped' })) }, { dir: a.dir, deliverTo: a.deliverTo, returns: a.returns });
+      if (r.error) return end(false, `Stopped: ${why}`);
+      result = r.result; send({ t: 'finish', result }); return end(true);
+    }
     const list = [...found.values()].slice(0, 20);
     const md = `# Sources found\n\nCLU stopped this run (${why}) and kept what its searches and reads really returned:\n\n${list.map((h, i) => `${i + 1}. [${h.title.replace(/[[\]]/g, '')}](${h.url})${h.excerpt ? `\n   ${h.excerpt.replace(/\s+/g, ' ').slice(0, 400)}` : ''}`).join('\n')}\n`;
     try { fs.mkdirSync(path.join(a.dir, 'files'), { recursive: true }); fs.writeFileSync(path.join(a.dir, 'files', 'sources.md'), md); } catch { /* reported below */ }
-    const r = checkFinish({ outcome: `Found ${list.length} source${list.length === 1 ? '' : 's'} (stopped: ${why})`, report: list.map((h) => `${h.title}: ${h.url}${h.excerpt ? ` (${h.excerpt.replace(/\s+/g, ' ').slice(0, 140)})` : ''}`).join('\n').slice(0, 1200), files: [{ path: 'files/sources.md', what: 'the sources it found, with excerpts' }] }, { dir: a.dir, deliverTo: a.deliverTo, returns: a.returns });
+    const r = checkFinish({ outcome: `${made.length ? `Wrote ${made.join(', ')}; ` : ''}found ${list.length} source${list.length === 1 ? '' : 's'} (stopped: ${why})`.replace(/^f/, 'F').slice(0, 89), report: list.map((h) => `${h.title}: ${h.url}${h.excerpt ? ` (${h.excerpt.replace(/\s+/g, ' ').slice(0, 220)})` : ''}`).join('\n').slice(0, 1200), files: [...made.map((f) => ({ path: `files/${f}`, what: 'what it wrote before it was stopped' })), { path: 'files/sources.md', what: 'the sources it found, with excerpts' }] }, { dir: a.dir, deliverTo: a.deliverTo, returns: a.returns });
     if (r.error) return end(false, `Stopped: ${why}`);
     result = r.result; send({ t: 'finish', result });
     return end(true);

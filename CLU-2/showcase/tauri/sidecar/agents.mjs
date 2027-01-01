@@ -10,6 +10,7 @@ import { z } from 'zod';
 import { askedLine, exactWords, userWordsBlock, withWords } from './quote.mjs';
 import { roamiesRoot } from './store.mjs';
 import { withRole } from './subagents.mjs';
+import { relevantPassages } from './research.mjs';
 
 // ~/Roamies (datadir.mjs): one visible folder, so no macOS privacy prompt; ROAMIES_DATA_DIR moves it for tests.
 export const agentsRoot = roamiesRoot;
@@ -657,9 +658,10 @@ async function listFiles(dir) {
 
 /** The sources in a research tool's answer: web_search's ranked results ("N. [title](url)" and their excerpts) or the
  *  page web_fetch read. → [{ url, title, excerpt }]. */
-export function harvest(name, args, text) {
+export function harvest(name, args, text, ask = '') {
   const t = String(text ?? '');
-  if (name === 'web_fetch') { const url = String(args?.url ?? ''); return /^https?:\/\//.test(url) && t.length > 200 && !/^(Error|Blocked|Failed)/i.test(t) ? [{ url, title: (/^#\s+(.+)$/m.exec(t)?.[1] ?? url).slice(0, 120), excerpt: t.replace(/^#.*$/m, '').trim().slice(0, 400) }] : []; }
+  // A page's excerpt: the passages that answer what the agent was asked (research.mjs), else its opening.
+  if (name === 'web_fetch') { const url = String(args?.url ?? ''); if (!/^https?:\/\//.test(url) || t.length <= 200 || /^(Error|Blocked|Failed)/i.test(t)) return []; const q = `${args?.prompt ?? ''} ${String(ask).slice(-600)}`.trim(); const ps = q ? relevantPassages(t, q, 600) : []; return [{ url, title: (/^#\s+(.+)$/m.exec(t)?.[1] ?? url).slice(0, 120), excerpt: (ps.length ? ps.join(' … ') : t.replace(/^#.*$/m, '').trim()).slice(0, 600) }]; }
   const out = [], lines = t.split('\n');
   for (let i = 0; i < lines.length; i++) {
     const m = /^\d+\. \[(.*)\]\((https?:\/\/\S+)\)\s*$/.exec(lines[i]);

@@ -29,6 +29,9 @@ const CONNECTION = [
 // A small model that searches past the limit and never finishes (the real Scout on CI: 63 turns in 30 minutes).
 const LOOP = Array.from({ length: 12 }, (_, i) => ['web_search', { query: `ISS first module ${i}` }]);
 
+// A Writer that writes its report, then waits on a model call that ignores the abort (as on CI).
+const HANG = [['write_file', { path: 'files/report.md', content: '# Zarya\n\nThe first module, Zarya, launched on 20 November 1998.' }], ['hang', {}]];
+
 export default class FakeAgent {
   constructor(o) { this.o = o; this.running = false; }
   steer() {}
@@ -39,8 +42,9 @@ export default class FakeAgent {
       o.running = true;
       let i = 0;
       const text = typeof content === 'string' ? content : content[0].text;
-      for (const [name, args] of /LOOP SEARCH/.test(text) ? LOOP : /connections \(apps and services/.test(o.o.system) ? CONNECTION : /wants an answer, not a file/.test(o.o.system) ? ANSWER : STEPS) {
+      for (const [name, args] of /HANG WRITE/.test(text) ? HANG : /LOOP SEARCH/.test(text) ? LOOP : /connections \(apps and services/.test(o.o.system) ? CONNECTION : /wants an answer, not a file/.test(o.o.system) ? ANSWER : STEPS) {
         if (o.o.signal?.aborted) { yield { type: 'error', error: new Error('aborted') }; break; }
+        if (name === 'hang') { await new Promise(() => {}); }
         const id = `t${++i}`;
         yield { type: 'tool_call_start', toolCallId: id, name, args };
         let isError = false, result;

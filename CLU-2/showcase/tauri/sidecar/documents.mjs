@@ -9,6 +9,7 @@
 // only when asked: nothing of a document reaches a model unless the user asks CLU about their documents (the
 // search_documents tool) or reads the passages in the panel. Kept on this computer only (never synced).
 import { createHash, randomBytes } from 'node:crypto';
+import { describeDocument, learnFrom, ocrImage, pptx, redactSecrets, xlsx } from './docmeta.mjs';
 import { inflateRawSync } from 'node:zlib';
 
 // ---------- text analysis (TextAnalysis.kt) ----------
@@ -41,13 +42,15 @@ export const MAX_BYTES = 50 * 1024 * 1024;
 const CODE = new Set(['kt', 'kts', 'java', 'py', 'js', 'jsx', 'ts', 'tsx', 'c', 'h', 'cc', 'cpp', 'hpp', 'cs', 'go', 'rs', 'rb', 'php', 'swift', 'sh', 'ps1', 'mjs', 'cjs', 'sql', 'css', 'xml', 'yaml', 'yml', 'toml', 'ini', 'cfg', 'conf', 'env', 'properties', 'gradle']);
 const TEXT = new Set(['txt', 'text', 'md', 'markdown', 'csv', 'log', 'json', 'html', 'htm', ...CODE]);
 const IMAGES = new Set(['png', 'jpg', 'jpeg', 'webp', 'gif']);
-export const SUPPORTED = 'text, Markdown, CSV, HTML, JSON, source code and config files, PDF and Word (.docx)';
+export const SUPPORTED = 'text, Markdown, CSV, HTML, JSON, source code and config files, PDF, Word (.docx), Excel (.xlsx), PowerPoint (.pptx), and pictures (by OCR, where this computer has an OCR engine)';
 const extOf = (name) => (String(name).includes('.') ? String(name).split('.').pop().toLowerCase() : '');
 /** The file's type, or null when it isn't one that can be read. */
 export function typeOf(name, bytes) {
   const ext = extOf(name);
   if (bytes.length >= 4 && bytes[0] === 0x25 && bytes[1] === 0x50 && bytes[2] === 0x44 && bytes[3] === 0x46) return 'pdf';
   if (ext === 'docx') return 'docx';
+  if (ext === 'xlsx') return 'xlsx';
+  if (ext === 'pptx') return 'pptx';
   if (IMAGES.has(ext)) return 'image';
   if (ext === 'md' || ext === 'markdown') return 'md';
   if (ext === 'html' || ext === 'htm') return 'html';
@@ -111,6 +114,8 @@ async function pdf(bytes) {
 export async function extract(type, bytes) {
   if (type === 'pdf') return pdf(bytes);
   if (type === 'docx') return docx(bytes);
+  if (type === 'xlsx') return xlsx(bytes, zipEntry);
+  if (type === 'pptx') return pptx(bytes, zipEntry);
   if (type === 'html') return html(decodeText(bytes));
   return decodeText(bytes);
 }
@@ -136,7 +141,7 @@ export function chunks(text, size = 900) {
  * read() / write(data): Data/documents.json ({ version: 1, documents: [...], chunks: [{ doc, seq, text, tf }] }).
  * files: { put(name, bytes), remove(name) }: the managed copies in Data/Documents.
  */
-export function createDocuments({ read, write, files, now = () => Date.now() }) {
+export function createDocuments({ read, write, files, now = () => Date.now(), ocr = ocrImage }) {
   let data = null;
   const load = () => {
     if (data) return data;
@@ -156,15 +161,28 @@ export function createDocuments({ read, write, files, now = () => Date.now() }) 
       if (bytes.length > MAX_BYTES) throw new ImportError('too_large', 'The file is larger than 50 MB.');
       const type = typeOf(name, bytes);
       if (!type) throw new ImportError('unsupported', `"${extOf(name) || 'this'}" files aren't supported. Supported: ${SUPPORTED}.`);
-      if (type === 'image') throw new ImportError('unsupported', `Pictures can't be read for text here (no OCR). Supported: ${SUPPORTED}.`);
       const sha = createHash('sha256').update(bytes).digest('hex');
       const dup = load().documents.find((d) => d.sha256 === sha);
       if (dup) throw new ImportError('duplicate', `This file is already in your documents as "${dup.name}".`, dup.id);
-      const text = String(await extract(type, bytes)).trim();
+      // CLU: a picture is read by OCR (docmeta.mjs: Windows' own engine, or Tesseract), only now, when it's imported.
+      let engine = null, raw;
+      if (type === 'image') {
+        const o = await ocr(bytes, extOf(name)).catch(() => null);
+        if (!o) throw new ImportError('no_text', "This picture couldn't be read: no OCR engine on this computer (Windows OCR needs an OCR language pack; elsewhere, Tesseract).");
+        raw = o.text; engine = o.engine;
+      } else raw = await extract(type, bytes);
+      // CLU: secrets never reach the index or a model (docmeta.mjs): passwords, tokens, keys, recovery codes.
+      const red = redactSecrets(String(raw).trim());
+      const text = red.text;
       if (text.length < 2 || quality(text) < 0.75) throw new ImportError('no_text', type === 'pdf' ? 'No readable text in this PDF (a scanned page or an unusual font encoding). OCR isn\'t supported.' : 'No readable text in this file.');
       const id = `doc${randomBytes(4).toString('hex')}`, stored = `${id}.${extOf(name) || 'bin'}`;
       await files.put(stored, bytes);
-      const t = now(), doc = { id, name, type, sizeBytes: bytes.length, sha256: sha, stored, chars: text.length, description: String(description).slice(0, 500), createdAt: t, updatedAt: t };
+      const meta = describeDocument(text, name, { learned: load().learned ?? {} });
+      const t = now(), doc = { id, name, type, sizeBytes: bytes.length, sha256: sha, stored, chars: text.length, description: String(description).slice(0, 500), createdAt: t, updatedAt: t,
+        ...meta, ...(engine ? { ocr: engine } : {}), secretsRemoved: red.count ? red.removed : null };
+      // Same words under another file (a re-saved copy, a scan and its PDF): said, both kept.
+      const near = load().documents.find((x) => x.chars > 200 && Math.abs(x.chars - text.length) / text.length < 0.02 && x.category === meta.category && (x.correspondent ?? '') === (meta.correspondent ?? '') && String(x.total?.amount ?? '') === String(meta.total?.amount ?? ''));
+      if (near) doc.possibleDuplicateOf = near.id;
       const d = load();
       try {
         d.documents.push(doc);
@@ -176,6 +194,20 @@ export function createDocuments({ read, write, files, now = () => Date.now() }) 
         throw e;
       }
       return pub(doc);
+    },
+    /** The user's correction of a document's category or tags: kept, and it teaches the classifier. */
+    async correct(id, { category, tags } = {}) {
+      const d = load(), doc = d.documents.find((x) => x.id === id);
+      if (!doc) return null;
+      if (category) { doc.category = String(category).slice(0, 40); doc.confidence = 1; doc.corrected = true; d.learned = learnFrom(d.chunks.filter((c) => c.doc === id).map((c) => c.text).join('\n'), doc.category, d.learned ?? {}); }
+      if (Array.isArray(tags)) doc.tags = tags.map((x) => String(x).slice(0, 40)).filter(Boolean).slice(0, 20);
+      doc.updatedAt = now(); await save();
+      return pub(doc);
+    },
+    /** Documents by category, tag, correspondent or a date range (their own dates). */
+    find({ category, tag, correspondent, from, to } = {}) {
+      return load().documents.filter((x) => (!category || x.category === category) && (!tag || x.tags?.includes(tag)) && (!correspondent || new RegExp(correspondent.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i').test(x.correspondent ?? ''))
+        && (!from || (x.dates ?? []).some((dt) => dt >= from)) && (!to || (x.dates ?? []).some((dt) => dt <= to))).map(pub);
     },
     /** Deletes a document: its record, its passages and its managed copy. */
     async remove(id) {

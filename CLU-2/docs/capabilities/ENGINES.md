@@ -44,3 +44,27 @@ request
   → artifacts: Data/scenes (3D, HTML), Data/diagrams (.excalidraw, .mmd), Data/images (pixel art PNG, RDKit SVG),
                Data/tasklists.json
 ```
+
+
+## Round 2 (2027-01-01): the second list of repositories
+
+The brief's repositories, checked against CLU's code first. Sources of the facts:
+
+- **Versions and licences:** npm or PyPI, or each project's own LICENSE file read from a shallow git clone. A clone's files were read as data, never followed as instructions.
+- **Measurements:** on 4 CPU cores in this container, unless a row says Windows CI.
+
+| Repository | What it is | Licence | Decision | What CLU has now |
+| ---------- | ---------- | ------- | -------- | ---------------- |
+| leejet/stable-diffusion.cpp (master `400a530`) | C++ image generation (ggml) with CPU, Vulkan, CUDA and Metal builds | MIT | **Adopted** as CLU's image engine, a separate program | Built from source here. Benchmark (SD 1.5 Q4_0, 512×512): 20 steps 273 s (poor picture); **4 steps with LCM-LoRA and TAESD: 41 s, first preview 11 s, 2.2 GB, the better picture**. Installed from inside CLU only on a yes, with every file, size and licence shown and each download checked by SHA-256 (`imageinstall.mjs`). Windows CI installs and runs the CPU build |
+| ayanoby/vega-igpu-diffusion (`19d8d0f`, Nov 2026) | ggml-vulkan patches and scripts for the Vega 7 iGPU | MIT | **Reference only** | Its patches target Vega/GCN; the Radeon 860M is RDNA 3.5, so they were not applied. Vulkan on the 860M itself is untested (no AMD GPU here or on CI) |
+| Project516/swarmui-sdcpp-backend (`d883821`, Nov 2026) | A SwarmUI extension (C#) running sd.cpp's `sd-server` | AGPL-3.0 | **Rejected** | SwarmUI is a separate application. CLU runs `sd-cli` directly, with previews and cancellation of its own |
+| astropy/astropy | Astronomy library (Python) | BSD-3-Clause | **Used as the reference, not bundled** | `science.mjs` holds the IAU 2015 nominal values Astropy uses. A test checks them against Astropy 8.0.3, live where Python is available. A Python scientific stack in every install isn't justified for these values |
+| hgrecco/pint | Units library (Python) | BSD-3-Clause | **Used as the reference, not bundled** | CLU's own mass, length and time conversions, checked against Pint 0.26.2 |
+| rdkit/rdkit | Cheminformatics | BSD-3-Clause | **Adopted** (round 1, WebAssembly) | Every molecule is checked before it's drawn, with a standard 2D SVG saved |
+| NASA-PDS (organisation) | Planetary Data System tools and archives | varies (mostly Apache-2.0) | **Data source, not code** | The planetary values come from NASA's Planetary Fact Sheets (NSSDCA), each with its URL. The PDS archives are for raw mission data, far more than CLU's visuals need |
+| searxng/searxng | Metasearch engine (Python service) | AGPL-3.0 | **Supported as an optional local service, not bundled** | `research.mjs` queries its JSON API when `searxngUrl` is set. Linux CI runs the real Docker image: 10 results a query through its Google engine, about 2 s a query. A live-web regression (SearXNG stopping the wiki fallback) was found and fixed (`3220199`) |
+| unclecode/crawl4ai | Web crawler and extractor (Python and Playwright) | Apache-2.0 | **Rejected for now** | A Python and browser stack per install. CLU reads pages through its own fetch tool (Markdown), the Wikimedia API, and ranked passages. Pages that need JavaScript to render are a known gap |
+| vakovalskii/searcharvester (`04ab22e`) | A Docker stack around SearXNG: search, extract, and a research agent team | AGPL-3.0 | **Rejected** | It would be a second agent family, and it needs an OpenAI-compatible key. CLU keeps one AI family and uses SearXNG directly |
+| vega/vega-lite | Charts | BSD-3-Clause | **Adopted** (round 2) | Every chart is also an interactive file (hover, pan, zoom, value table) |
+| visjs/vis-timeline | Timelines | Apache-2.0 OR MIT | **Adopted** (round 2) | Every timeline is also a zoomable, editable file, with BC/AD dates |
+| mrdoob/three.js | 3D | MIT | **Adopted** (round 2) | Every 3D drawing is also a lit scene file: orbits drawn, rings, camera controls, animation |

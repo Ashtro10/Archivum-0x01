@@ -112,12 +112,20 @@ export async function applyEffect(file, effect, { outDir, options = {}, seed = 7
     for (let y = 0; y < h; y += 2) { let line = ''; for (let x = 0; x < w; x++) line += RAMP[Math.min(RAMP.length - 1, Math.floor(L(y * w + x) * RAMP.length))]; rows.push(line.replace(/\s+$/, '')); }
     text = rows.join('\n');
     fs.writeFileSync(`${base}.txt`, `${text}\n`);
-    const fsz = 10, cw = 6, ink = options.ink ?? '#5fe8ff';
-    const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w * cw}" height="${rows.length * fsz * 1.2}"><rect width="100%" height="100%" fill="#01040a"/><g font-family="DejaVu Sans Mono, Consolas, monospace" font-size="${fsz}" fill="${ink}" xml:space="preserve">${rows.map((r, k) => `<text x="0" y="${(k + 1) * fsz * 1.2 - 2}">${esc(r)}</text>`).join('')}</g></svg>`;
+    // The picture of it, drawn from 5×7 glyphs of the ramp's ten characters straight into pixels: no fonts (SVG text
+    // made sharp scan every Windows font: 5 to 15 s on Windows CI).
+    const G = { ' ': [], '.': ['00000', '00000', '00000', '00000', '00000', '01100', '01100'], ':': ['00000', '01100', '01100', '00000', '01100', '01100', '00000'],
+      '-': ['00000', '00000', '00000', '11111', '00000', '00000', '00000'], '=': ['00000', '00000', '11111', '00000', '11111', '00000', '00000'],
+      '+': ['00000', '00100', '00100', '11111', '00100', '00100', '00000'], '*': ['00000', '10101', '01110', '11111', '01110', '10101', '00000'],
+      '#': ['01010', '11111', '01010', '01010', '11111', '01010', '00000'], '%': ['11001', '11010', '00100', '01000', '10110', '10011', '00000'],
+      '@': ['01110', '10001', '10111', '10101', '10111', '10000', '01110'] };
+    const cw = 6, chh = 9, ink = hex(options.ink ?? '#5fe8ff'), bg = hex('#01040a');
+    const W2 = w * cw, H2 = rows.length * chh, o = out(W2, H2);
+    for (let q = 0; q < W2 * H2; q++) { o[q * 3] = bg[0]; o[q * 3 + 1] = bg[1]; o[q * 3 + 2] = bg[2]; }
+    rows.forEach((row, ry) => { for (let cx = 0; cx < row.length; cx++) { const g = G[row[cx]] ?? []; g.forEach((bits, gy) => { for (let gx = 0; gx < 5; gx++) if (bits[gx] === '1') { const t = ((ry * chh + gy + 1) * W2 + cx * cw + gx) * 3; o[t] = ink[0]; o[t + 1] = ink[1]; o[t + 2] = ink[2]; } }); } });
     const f = `${base}.png`;
-    await (await sharpOf())(Buffer.from(svg)).png().toFile(f);
-    return { file: f, text: `${base}.txt`, width: w * cw, height: Math.round(rows.length * fsz * 1.2), ms: Date.now() - t0, detail: `${w} columns × ${rows.length} rows` };
+    await save(o, W2, H2, f);
+    return { file: f, text: `${base}.txt`, width: W2, height: H2, ms: Date.now() - t0, detail: `${w} columns × ${rows.length} rows` };
   } else if (effect === 'glitch') {
     const o = out(w, h), shift = Math.max(2, Math.round(w / 120));
     for (let y = 0; y < h; y++) {

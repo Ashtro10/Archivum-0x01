@@ -62,6 +62,7 @@ import { withoutAdvice } from './toolguard.mjs';
 import { cpuBusyCheck } from './modelcpu.mjs';
 import { saveScene } from './scene3d.mjs';
 import { saveDiagram } from './diagram.mjs';
+import { chartHtml, saveInteractive, timelineHtml } from './interactive.mjs';
 import { checkSmiles, saveDepiction } from './chem.mjs';
 import { pixelArtTool } from './pixelart.mjs';
 import { LIST_OPS, compoundMarks, fillRanges, jsonIn, listChangeAsked, listChangeSystem, listCreateAsked, listShowAsked, marksFrom, specSystem, visualAsked } from './visual.mjs';
@@ -952,6 +953,7 @@ const { tools, hands, whereNow, frontNow: frontData, frontBounds, ink, nextTurn,
   saveScene: ({ title, parts }) => saveScene({ dir: path.join(STORE_DIR, 'scenes'), title, parts }), // CLU Stage 5
   saveDiagram: ({ mark }) => saveDiagram({ dir: path.join(STORE_DIR, 'diagrams'), mark }), // CLU: editable flowcharts
   chem: { check: (smiles) => checkSmiles(smiles), save: ({ name, svg }) => saveDepiction({ dir: path.join(STORE_DIR, 'images'), name, svg }) }, // CLU: RDKit
+  saveInteractive: ({ mark }) => (mark.kind === 'timeline' ? saveInteractive({ dir: path.join(STORE_DIR, 'timelines'), kind: 'timeline', title: mark.title ?? 'timeline', html: timelineHtml(mark) }) : saveInteractive({ dir: path.join(STORE_DIR, 'charts'), kind: 'chart', title: mark.title ?? 'chart', html: chartHtml(mark) })), // CLU: Vega-Lite, vis-timeline
   onToolStop: (reason) => onToolStop?.(reason),
   focus: HANDS_OK ? { start: (m, t) => startFocus(m, t), stop: () => stopFocus() } : null,
   firedReminders: () => firedReminders,
@@ -2708,7 +2710,8 @@ async function visualTurn(v, text) {
     try { return (await oneShot({ ...r, ...(quick ? { chatThinking: null, fetch: noThinkFetch(r.fetch ?? plainTransport, { log: (k, d) => logLine(k, d) }) } : {}), system, text: words, signal: ctl.signal, timeoutMs: onThisComputer() ? LOCAL_STALL_MS : 120_000 })).text; }
     finally { times.model += Date.now() - m0; times.calls++; }
   };
-  const run = async (fn) => { const r0 = Date.now(); try { return await fn(); } finally { times.render += Date.now() - r0; } };
+  const files = [];
+  const run = async (fn) => { const r0 = Date.now(); try { const r = await fn(); for (const m of String(r ?? '').matchAll(/Saved (?:the interactive (?:chart|timeline)|the 3D scene|the flowchart to edit) as (.+?\.(?:html|excalidraw))/g)) files.push(m[1]); return r; } finally { times.render += Date.now() - r0; } };
   const tag = `visual-${t0}`;
   ui({ kind: 'agent', e: { type: 'tool', id: tag, anim: { tool: 'run', variant: 'progress', label: 'drawing', detail: v.kind === 'compound' ? 'the graph' : v.kind === 'pixel' ? 'pixel art' : `the ${v.kind === 'model' ? '3D model' : v.kind}` } } });
   try {
@@ -2770,7 +2773,8 @@ async function visualTurn(v, text) {
     ui({ kind: 'agent', e: { type: 'tool_end', id: tag } });
     busy = false; if (controller === ctl) controller = null;
   }
-  ui({ kind: 'agent', e: { type: 'text', text: answer } });
+  const shown = files.length ? `${answer}\n\nTo explore: ${files.map((f) => path.basename(f)).join(', ')} (in CLU's Data folder).` : answer;
+  ui({ kind: 'agent', e: { type: 'text', text: shown } });
   ui({ kind: 'agent', e: { type: 'done' } });
   panel();
   if (VOICE_ON() && !quietMuted() && ok) { const s2 = speech.start(); if (s2) { s2.say(answer); s2.end(); } }

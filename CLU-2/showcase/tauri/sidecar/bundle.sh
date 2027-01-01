@@ -39,6 +39,11 @@ cp hermeswarm.py dist/hermeswarm.py
 cp ../../roamies/ink3d.js dist/ink3d.js
 # CLU: RDKit (chem.mjs), loaded beside the bundle: its JavaScript and WebAssembly.
 cp node_modules/@rdkit/rdkit/dist/RDKit_minimal.js node_modules/@rdkit/rdkit/dist/RDKit_minimal.wasm dist/
+# CLU: the visual libraries inlined into saved charts, timelines and 3D scenes (vendor.mjs): Vega-Lite (BSD-3-Clause),
+# vis-timeline (Apache-2.0 OR MIT), three.js with OrbitControls (MIT, bundled into one script).
+mkdir -p dist/vendor
+cp node_modules/vega/build/vega.min.js node_modules/vega-lite/build/vega-lite.min.js node_modules/vega-embed/build/vega-embed.min.js node_modules/vis-timeline/standalone/umd/vis-timeline-graph2d.min.js node_modules/vis-timeline/styles/vis-timeline-graph2d.min.css dist/vendor/
+"$ES" vendor-three.js --bundle --minify --format=iife --legal-comments=inline --banner:js='/*! three.js r188 (with OrbitControls) | MIT License | Copyright 2010-2026 three.js authors | https://threejs.org */' --outfile=dist/vendor/three-bundle.js
 # CLU: the Hands page (hands.mjs serves it from beside the bundle): the original CLU's camera gesture interface.
 mkdir -p dist/hands && cp hands/hands.html hands/hands.css hands/hands.js hands/gestures.cjs hands/console.html hands/console.css hands/console.js dist/hands/
 # The readers and their dependencies, laid out as npm installed them (a nested copy travels with its parent).

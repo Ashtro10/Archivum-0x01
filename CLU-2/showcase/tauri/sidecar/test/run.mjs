@@ -31,6 +31,7 @@ const FIRST = [
   'diagram.test.mjs',
   'chem.test.mjs',
   'science.test.mjs',
+  'interactive.test.mjs',
   'agentstream.test.mjs',
   'claudecode.test.mjs',
   'providers.test.mjs',

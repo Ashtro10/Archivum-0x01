@@ -311,7 +311,7 @@ export function searchCap(tool, turnNow, max = SEARCHES_PER_REQUEST) {
   } };
 }
 
-export function createTools({ allowActions, ui, ask, openUrl, onCommitments, focus = null, firedReminders = () => [], showList, fmtWhen, commitmentsText, userName, onPlan = () => {}, speak = () => false, onHandoff = () => {}, watchClicks = () => {}, onInkGone = () => {}, askShell = async () => ({ ok: false, error: 'Roamies isn\'t running.' }), workdir = HOME, own = null, sideSearch = async () => null, pointScale = () => 'pixels', shotMax = () => 1568, onResearchTiming = () => {}, skipAllow = () => false, jobs = null, skills = null, saveAvatarPin = () => {}, editBackupDir = null, onToolStop = () => {}, saveScene = null, saveDiagram = null, chem = null }) {
+export function createTools({ allowActions, ui, ask, openUrl, onCommitments, focus = null, firedReminders = () => [], showList, fmtWhen, commitmentsText, userName, onPlan = () => {}, speak = () => false, onHandoff = () => {}, watchClicks = () => {}, onInkGone = () => {}, askShell = async () => ({ ok: false, error: 'Roamies isn\'t running.' }), workdir = HOME, own = null, sideSearch = async () => null, pointScale = () => 'pixels', shotMax = () => 1568, onResearchTiming = () => {}, skipAllow = () => false, jobs = null, skills = null, saveAvatarPin = () => {}, editBackupDir = null, onToolStop = () => {}, saveScene = null, saveDiagram = null, chem = null, saveInteractive = null }) {
   const webFetch = createWebFetchTool(undefined, { guardUrl: guardFetch });
   // Relative paths (and run_command) start in workdir: ~/Roamies for the chat, its own folder for an agent.
   const at = (p) => { const s = String(p ?? ''); return /^~(?=$|\/|\\)/.test(s) || path.isAbsolute(s) || /^[a-z]:[\\/]/i.test(s) ? s : path.join(workdir, s); };
@@ -808,6 +808,11 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, foc
       catch (e) { notes.push(`The 3D scene was drawn but not saved as a file: ${e.message}`); }
     }
     notes.push(...chemNotes);
+    // CLU: each chart (Vega-Lite) and timeline (vis-timeline) drawn is also saved as an interactive file.
+    if (saveInteractive) for (const b of beats) for (const m of b.marks) if (['graph', 'bars', 'timeline'].includes(m.kind) && (m.plots?.length || m.bars?.length || m.events?.length)) {
+      try { const f = saveInteractive({ mark: m }); if (f) notes.push(`Saved the interactive ${m.kind === 'timeline' ? 'timeline' : 'chart'} as ${f}: it opens in a browser (${m.kind === 'timeline' ? 'zoom, scroll, drag and edit events' : 'hover for values, pan and zoom'}).`); }
+      catch (e) { notes.push(`The ${m.kind} was drawn but its interactive file wasn't saved: ${e.message}`); }
+    }
     // CLU: each flowchart drawn is also saved as diagrams to edit (an Excalidraw file and Mermaid source).
     if (saveDiagram) for (const b of beats) for (const m of b.marks) if (m.kind === 'flow' && Array.isArray(m.nodes) && m.nodes.length) {
       try { const f = saveDiagram({ mark: m }); notes.push(`Saved the flowchart to edit as ${f.excalidraw} (opens in Excalidraw) and ${f.mermaid} (Mermaid text).`); }

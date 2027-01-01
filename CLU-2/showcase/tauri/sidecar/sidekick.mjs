@@ -66,6 +66,7 @@ import { checkSmiles, saveDepiction } from './chem.mjs';
 import { pixelArtTool } from './pixelart.mjs';
 import { LIST_OPS, compoundMarks, fillRanges, jsonIn, listChangeAsked, listChangeSystem, listCreateAsked, listShowAsked, marksFrom, specSystem, visualAsked } from './visual.mjs';
 import { smilesFor } from './molecules.mjs';
+import { checkBars, checkTimeline, solarSystemInfographic } from './science.mjs';
 import { cardOf, createTaskLists, defaultFile as taskListFile, taskListTool } from './tasklists.mjs';
 import { JOB_KINDS, findModelByName, findModelMention, hybridOn, isChitchat, jobKinds, kindOfTool, parseSpec, pickHeavy, userDefault } from './route.mjs';
 import { becauseOf, createLimits, firstFree, isQuota, limitFrom, platformOf, untilWords } from './limits.mjs';
@@ -2717,6 +2718,13 @@ async function visualTurn(v, text) {
       const mk = tools.find((x) => x.name === 'make_image');
       if (!imageWhere() || !mk) { why = 'not installed'; answer = "I can't make pictures yet: no image engine is installed on this computer. To add one, put stable-diffusion.cpp's sd program (the Vulkan build, for an AMD graphics chip) and a Stable Diffusion 1.5 model file in the imagegen folder in CLU's Data folder. Diagrams, charts, molecules, 3D models and pixel art work without it."; }
       else { const r = await run(() => mk.execute({ prompt: String(text).replace(/^(please\s+)?(generate|make|create|paint|render|draw)\s+(me\s+)?(an?\s+)?/i, '').slice(0, 600), size: /wide|landscape|wallpaper|cinematic/i.test(text) ? 'wide' : undefined }, { signal: ctl.signal, toolCallId: tag })); ok = true; answer = String(r).slice(0, 300); }
+    } else if (v.dataset) {
+      // CLU: built from sourced data, no model call (science.mjs): the solar system, or space-history milestones.
+      const d = v.dataset === 'solar' ? solarSystemInfographic() : { title: 'The Space Race', beats: [{ kind: 'timeline', title: v.title ?? 'The Space Race', events: v.events.map((m) => ({ when: m.short, text: m.text.slice(0, 60) })) }], sources: [...new Set(v.events.map((m) => m.source))] };
+      const beats = d.beats.map((m) => ({ say: '', marks: [m] }));
+      await run(() => draw.execute({ beats: DrawArgs.parse({ beats }).beats }, { signal: ctl.signal, toolCallId: tag }));
+      ok = true; spec = { dataset: v.dataset, sources: d.sources };
+      answer = `Here it is: ${d.title}, from ${v.dataset === 'solar' ? "IAU and NASA's planetary data" : 'NASA history records'} (no figures from memory).`;
     } else if (v.kind === 'compound') {
       const c = compoundMarks(v);
       await run(() => draw.execute({ beats: [{ say: c.say, marks: c.marks }] }, { signal: ctl.signal, toolCallId: tag }));
@@ -2737,13 +2745,21 @@ async function visualTurn(v, text) {
           catch (e) { problems = withoutAdvice(e.message); }
           continue;
         }
-        const marks = (built.marks ?? built.beats).map(fillRanges), beats = built.beats ? marks.map((m) => ({ say: '', marks: [m] })) : [{ say: '', marks }];
+        // CLU: numbers about known bodies and dates of known milestones are checked against sourced data and put right.
+        const checked = [];
+        const marks = (built.marks ?? built.beats).map(fillRanges).map((m) => {
+          if (m.kind === 'bars') { const c = checkBars(m); if (c?.fixed.length) { checked.push(...c.fixed.map((f) => `${f.label} ${f.was} → ${f.now} ${c.unit}`)); return { ...m, bars: c.bars, unit: c.unit }; } }
+          if (m.kind === 'timeline') { const c = checkTimeline(m.events); if (c.fixed.length || c.added.length) { checked.push(...c.fixed.map((f) => `${f.text.slice(0, 40)}: ${f.was} → ${f.now}`), ...c.added.map((a) => `added ${a}`)); return { ...m, events: c.events }; } }
+          return m;
+        });
+        const beats = built.beats ? marks.map((m) => ({ say: '', marks: [m] })) : [{ say: '', marks }];
         const bad = checkDraw(DrawArgs.parse({ beats }));
         if (bad.length) { problems = bad.join(' '); continue; }
         await run(() => draw.execute({ beats: DrawArgs.parse({ beats }).beats }, { signal: ctl.signal, toolCallId: tag }));
         ok = true; spec = built.beats ? { title: built.title, sections: marks.map((m) => m.kind) } : marks[0];
         const head = built.title ?? marks[0].title;
-        answer = head ? `Here it is: ${head}.` : 'Here it is.';
+        answer = (head ? `Here it is: ${head}.` : 'Here it is.') + (checked.length ? ` Put right from NASA and IAU data: ${checked.join('; ')}.` : '');
+        if (checked.length) spec = { ...spec, corrected: checked };
       }
       if (!ok && !ctl.signal.aborted) { why = problems ?? 'no answer'; answer = `I couldn't make that ${v.kind === 'model' ? '3D model' : v.kind === 'pixel' ? 'pixel art' : v.kind}: ${String(why).slice(0, 220)}`; }
     }

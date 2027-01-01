@@ -13,7 +13,7 @@ Every effect is computed on the pixels, on the CPU. Nothing is downloaded, and t
 | halftone | Dots on a grid sized by darkness; colour dots with `options.colour` | 19 ms; 71 ms |
 | pointillist | Coloured, jittered dots on a toned ground | 40 ms; 124 ms |
 | pixels | Pixel art: a small grid, a k-means palette of `options.colours` colours, enlarged without smoothing | 49 ms; 48 ms |
-| ascii | Characters by brightness: a `.txt` file and a neon picture of it | 126 ms; 91 ms |
+| ascii | Characters by brightness: a `.txt` file and a neon picture of it | 126 ms; 91 ms (on Windows the first use takes about 5.5 s while fonts are scanned) |
 | glitch | Colour-channel offsets, displaced rows, scanlines | 43 ms; 106 ms |
 
 - **Where the results go:** a new file in `Pictures\CLU`, or `exports\Pictures` when portable.

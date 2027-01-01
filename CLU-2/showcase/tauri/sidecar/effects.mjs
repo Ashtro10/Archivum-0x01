@@ -11,7 +11,12 @@
 // Nothing is downloaded; the original is never changed (the result is a new file beside the others CLU makes).
 import fs from 'node:fs';
 import path from 'node:path';
-import sharp from 'sharp';
+// sharp is loaded when an effect is used, so a computer without its native binary still starts CLU.
+let sharpLib = null;
+async function sharpOf() {
+  if (!sharpLib) { try { sharpLib = (await import('sharp')).default; } catch (e) { throw new Error(`Image effects aren't available on this computer: ${String(e?.message ?? e).split('\n')[0]}`); } }
+  return sharpLib;
+}
 
 export const EFFECTS = ['neon', 'dither', 'diffuse', 'halftone', 'pointillist', 'pixels', 'ascii', 'glitch'];
 const BAYER8 = (() => { const m = [[0, 2], [3, 1]]; let b = m; for (let n = 2; n < 8; n *= 2) { const nb = []; for (let y = 0; y < 2 * n; y++) { nb.push([]); for (let x = 0; x < 2 * n; x++) nb[y].push(4 * b[y % n][x % n] + m[Math.floor(y / n)][Math.floor(x / n)]); } b = nb; } return b.map((r) => r.map((v) => (v + 0.5) / 64)); })();
@@ -21,12 +26,13 @@ const lum = (r, g, b) => (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
 const rng = (seed) => { let s = seed >>> 0 || 1; return () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296); };
 
 async function load(file, max) {
+  const sharp = await sharpOf();
   const img = sharp(file, { failOn: 'none' }).rotate().resize({ width: max, height: max, fit: 'inside', withoutEnlargement: true }).removeAlpha();
   const { data, info } = await img.raw().toBuffer({ resolveWithObject: true });
   return { data, w: info.width, h: info.height, c: info.channels };
 }
 const out = (w, h) => Buffer.alloc(w * h * 3);
-const save = (buf, w, h, file) => sharp(buf, { raw: { width: w, height: h, channels: 3 } }).png({ compressionLevel: 9 }).toFile(file);
+const save = async (buf, w, h, file) => (await sharpOf())(buf, { raw: { width: w, height: h, channels: 3 } }).png({ compressionLevel: 9 }).toFile(file);
 
 /** Applies `effect` to the picture at `file` and writes the result into `outDir`. → { file, text?, width, height, ms }. */
 export async function applyEffect(file, effect, { outDir, options = {}, seed = 7 } = {}) {
@@ -53,7 +59,7 @@ export async function applyEffect(file, effect, { outDir, options = {}, seed = 7
     }
     if (effect === 'neon') {
       // The glow: the lit pixels blurred, in the glow colour, added under the sharp pixels.
-      const glow = await sharp(mask, { raw: { width: w, height: h, channels: 1 } }).blur(Math.max(1.5, w / 250)).raw().toBuffer();
+      const glow = await (await sharpOf())(mask, { raw: { width: w, height: h, channels: 1 } }).blur(Math.max(1.5, w / 250)).raw().toBuffer();
       const g = hex(options.glow ?? '#0096ff');
       for (let i = 0; i < w * h; i++) { const k = glow[i] / 255 * 0.9; for (let ch = 0; ch < 3; ch++) o[i * 3 + ch] = Math.min(255, o[i * 3 + ch] + g[ch] * k * (mask[i] ? 0.35 : 1)); }
     }
@@ -110,7 +116,7 @@ export async function applyEffect(file, effect, { outDir, options = {}, seed = 7
     const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w * cw}" height="${rows.length * fsz * 1.2}"><rect width="100%" height="100%" fill="#01040a"/><g font-family="DejaVu Sans Mono, Consolas, monospace" font-size="${fsz}" fill="${ink}" xml:space="preserve">${rows.map((r, k) => `<text x="0" y="${(k + 1) * fsz * 1.2 - 2}">${esc(r)}</text>`).join('')}</g></svg>`;
     const f = `${base}.png`;
-    await sharp(Buffer.from(svg)).png().toFile(f);
+    await (await sharpOf())(Buffer.from(svg)).png().toFile(f);
     return { file: f, text: `${base}.txt`, width: w * cw, height: Math.round(rows.length * fsz * 1.2), ms: Date.now() - t0, detail: `${w} columns × ${rows.length} rows` };
   } else if (effect === 'glitch') {
     const o = out(w, h), shift = Math.max(2, Math.round(w / 120));

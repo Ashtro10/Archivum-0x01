@@ -13,7 +13,8 @@ fi
 rm -rf dist && mkdir -p dist/node_modules
 # web_fetch (GG Coder's) loads its page and PDF readers by dynamic import, which a bundler can't follow: they stay
 # external and are copied below. linkedom is also bundled, because web_search imports it directly.
-WEB_EXT=(--external:@mozilla/readability --external:turndown --external:turndown-plugin-gfm --external:unpdf)
+# CLU: sharp (native: libvips) and mathjs (calc.mjs loads it into a worker by path) stay external and are copied too.
+WEB_EXT=(--external:@mozilla/readability --external:turndown --external:turndown-plugin-gfm --external:unpdf --external:sharp --external:mathjs)
 "$ES" sidekick.mjs --bundle --platform=node --format=esm --target=node22 --outfile=dist/sidekick.mjs \
   --external:@huggingface/transformers --external:ogg-opus-decoder --external:onnxruntime-node "${WEB_EXT[@]}" \
   --banner:js="import { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url);" \
@@ -48,7 +49,7 @@ cp node_modules/vega/build/vega.min.js node_modules/vega-lite/build/vega-lite.mi
 mkdir -p dist/hands && cp hands/hands.html hands/hands.css hands/hands.js hands/gestures.cjs hands/console.html hands/console.css hands/console.js dist/hands/
 # The readers and their dependencies, laid out as npm installed them (a nested copy travels with its parent).
 # One that's missing only costs web_fetch its Markdown: it falls back to plain text.
-node - linkedom @mozilla/readability turndown turndown-plugin-gfm unpdf <<'EOF'
+node - linkedom @mozilla/readability turndown turndown-plugin-gfm unpdf sharp mathjs <<'EOF'
 const fs = require('node:fs'), path = require('node:path');
 const done = new Set();
 function copy(name, from) {
@@ -62,7 +63,7 @@ function copy(name, from) {
       for (const dep of Object.keys({ ...pkg.dependencies, ...pkg.optionalDependencies })) copy(dep, src);
       return;
     }
-    if (dir === process.cwd()) return console.error(`bundle: ${name} isn't installed; web_fetch will read pages as plain text`);
+    if (dir === process.cwd()) return console.error(`bundle: ${name} isn't installed (an optional part for another platform, or web_fetch will read pages as plain text)`);
   }
 }
 for (const name of process.argv.slice(2)) copy(name, process.cwd());

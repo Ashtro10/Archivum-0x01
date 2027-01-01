@@ -1,7 +1,7 @@
 // CLU: what this computer has, and which engine build to use on it (docs/hardware/HARDWARE.md).
 //
 // Detected, never assumed from a vendor or a CPU name: the CPU's model, cores and instruction sets (Windows:
-// IsProcessorFeaturePresent through koffi; Linux: /proc/cpuinfo), RAM, each GPU (vendor, model, driver, dedicated
+// IsProcessorFeaturePresent through PowerShell; Linux: /proc/cpuinfo), RAM, each GPU (vendor, model, driver, dedicated
 // memory from the driver's own registry value; shared memory is Windows' default of up to half the RAM, said as an
 // estimate), Vulkan (the loader and a GPU that isn't Microsoft's basic adapter), DirectX 12 (Windows 10 and later
 // have its runtime; the feature level isn't measured here), the ONNX Runtime execution providers the bundled runtime
@@ -21,15 +21,11 @@ import path from 'node:path';
 const run = (cmd, args, ms = 20_000) => new Promise((res) => execFile(cmd, args, { timeout: ms, windowsHide: true, maxBuffer: 4 << 20 }, (e, out) => res(e ? '' : String(out))));
 
 /** CPU instruction sets. Windows: the OS's own answer; Linux: the kernel's flags. */
-export async function cpuFeatures({ platform = process.platform, readFile = fs.readFileSync } = {}) {
+export async function cpuFeatures({ platform = process.platform, readFile = fs.readFileSync, runFn = run } = {}) {
   if (platform === 'win32') {
-    try {
-      const koffi = (await import('koffi')).default;
-      const k32 = koffi.load('kernel32.dll');
-      const has = k32.func('int __stdcall IsProcessorFeaturePresent(uint32_t feature)');
-      // PF_SSE3 13, PF_SSSE3 36, PF_SSE4_1 37, PF_SSE4_2 38, PF_AVX 39, PF_AVX2 40, PF_AVX512F 41
-      return { source: 'IsProcessorFeaturePresent', sse3: !!has(13), ssse3: !!has(36), sse41: !!has(37), sse42: !!has(38), avx: !!has(39), avx2: !!has(40), avx512f: !!has(41) };
-    } catch (e) { return { source: `unknown (${e.message})` }; }
+    // The OS's own answer (IsProcessorFeaturePresent), through Windows PowerShell 5.1's Add-Type: no native module.
+    const ps = "$s='[DllImport(\"kernel32.dll\")] public static extern bool IsProcessorFeaturePresent(uint f);'; $k=Add-Type -MemberDefinition $s -Name CluCpu -Namespace Clu -PassThru; @{sse3=$k::IsProcessorFeaturePresent(13);ssse3=$k::IsProcessorFeaturePresent(36);sse41=$k::IsProcessorFeaturePresent(37);sse42=$k::IsProcessorFeaturePresent(38);avx=$k::IsProcessorFeaturePresent(39);avx2=$k::IsProcessorFeaturePresent(40);avx512f=$k::IsProcessorFeaturePresent(41)} | ConvertTo-Json -Compress";
+    try { const j = JSON.parse(await runFn('powershell', ['-NoProfile', '-NonInteractive', '-Command', ps])); return { source: 'IsProcessorFeaturePresent', ...Object.fromEntries(Object.entries(j).map(([k, v]) => [k, !!v])) }; } catch (e) { return { source: `unknown (${String(e?.message ?? e).slice(0, 80)})` }; }
   }
   try {
     const flags = new Set((/^flags\s*:\s*(.*)$/m.exec(readFile('/proc/cpuinfo', 'utf8'))?.[1] ?? '').split(/\s+/));
@@ -56,7 +52,7 @@ export async function detect({ platform = process.platform, runFn = run, readFil
   const cpus = os.cpus();
   const out = {
     platform, arch: process.arch, detectedAt: new Date().toISOString(),
-    cpu: { model: cpus[0]?.model?.trim() ?? 'unknown', threads: cpus.length, features: await cpuFeatures({ platform, readFile }) },
+    cpu: { model: cpus[0]?.model?.trim() ?? 'unknown', threads: cpus.length, features: await cpuFeatures({ platform, readFile, runFn }) },
     ram: { totalGB: +(os.totalmem() / 2 ** 30).toFixed(1), freeGB: +(os.freemem() / 2 ** 30).toFixed(1) },
     gpus: [], npus: [], vulkan: false, directx12: null, onnx: [], storage: null,
   };

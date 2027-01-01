@@ -12,7 +12,8 @@ import { createImageGen, find, sdArgs } from '../imagegen.mjs';
 
 const ok = (m) => console.log(`  ok ${m}`);
 assert.deepEqual([buildFor({ platform: 'win32', vulkan: true }).variant, buildFor({ platform: 'win32', vulkan: false }).variant, buildFor({ platform: 'linux', arch: 'x64' }).variant], ['vulkan', 'cpu', 'cpu']);
-assert(buildFor({ platform: 'win32', vulkan: true }).re.test('sd-master-400a530-bin-win-vulkan-x64.zip')); assert(!buildFor({ platform: 'win32', vulkan: false }).re.test('sd-master-400a530-bin-win-vulkan-x64.zip'));
+assert(buildFor({ platform: 'win32', vulkan: true }).res.some((re) => re.test('sd-master-400a530-bin-win-vulkan-x64.zip'))); assert(!buildFor({ platform: 'win32', vulkan: false }).res.some((re) => re.test('sd-master-400a530-bin-win-vulkan-x64.zip')));
+assert(buildFor({ platform: 'win32', vulkan: false }).res.some((re) => re.test('sd-master-1352-400a530-bin-win-cpu-x64.zip')), 'other names for the CPU build');
 assert(MODEL_FILES.every((f) => /^[0-9a-f]{64}$/.test(f.sha256) && f.size > 0 && /\/resolve\/[0-9a-f]{12}\//.test(f.url)), 'models pinned by revision and SHA-256');
 ok('the build fits the computer (Vulkan on Windows with a Vulkan graphics chip, else the CPU build); models pinned by revision and SHA-256');
 
@@ -32,6 +33,7 @@ const no = await install({ dataDir: dir, confirm: async (t) => { asked++; assert
 assert.deepEqual(no, { installed: false, why: 'declined' }); assert.equal(asked, 1); assert(!fs.existsSync(path.join(dir, 'imagegen')), 'nothing downloaded on a no');
 ok('the user is asked first, with every file, its size and licence; on a no nothing is downloaded');
 await assert.rejects(plan({ fetchImpl: fetchFor(release('')), platform: 'linux', arch: 'x64' }), /no published SHA-256/);
+await assert.rejects(plan({ fetchImpl: fetchFor({ tag_name: 't', assets: [{ name: 'odd.tar' }] }), platform: 'linux', arch: 'x64' }), /its files: odd\.tar/, 'no matching build: the release\'s files are named');
 const bad = { ...MODEL_FILES[2], sha256: '0'.repeat(64) };
 await assert.rejects(download(bad, path.join(dir, 'x', 't.safetensors'), { fetchImpl: fetchFor(release()) }), /didn't match its published checksum/);
 assert.deepEqual(fs.readdirSync(path.join(dir, 'x')), [], 'nothing half-written left');

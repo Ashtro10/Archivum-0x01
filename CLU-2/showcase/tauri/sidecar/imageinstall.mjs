@@ -23,9 +23,10 @@ export const RELEASES = 'https://api.github.com/repos/leejet/stable-diffusion.cp
 
 /** Which build of sd-cli suits this computer: a release asset's name pattern. */
 export function buildFor({ platform = process.platform, arch = process.arch, vulkan = false } = {}) {
-  if (platform === 'win32') return vulkan ? { variant: 'vulkan', re: /-win-vulkan-x64\.zip$/i } : { variant: 'cpu', re: /-win-avx2-x64\.zip$/i };
-  if (platform === 'darwin') return { variant: 'metal', re: /-Darwin-macOS.*arm64.*\.zip$/i };
-  if (platform === 'linux' && arch === 'x64') return { variant: 'cpu', re: /-Linux-Ubuntu.*x86_64\.zip$/i };
+  // Several names each, best first (release archives have been named differently over time).
+  if (platform === 'win32') return vulkan ? { variant: 'vulkan', res: [/win-vulkan-x64\.zip$/i, /win.*vulkan.*x64.*\.zip$/i] } : { variant: 'cpu', res: [/win-avx2-x64\.zip$/i, /win-cpu-x64\.zip$/i, /win-avx-x64\.zip$/i, /win-noavx-x64\.zip$/i, /win.*(avx2|cpu).*x64.*\.zip$/i] };
+  if (platform === 'darwin') return { variant: 'metal', res: [/Darwin-macOS.*arm64.*\.zip$/i, /macos.*arm64.*\.zip$/i] };
+  if (platform === 'linux' && arch === 'x64') return { variant: 'cpu', res: [/Linux-Ubuntu.*x86_64\.zip$/i, /linux.*x86_64.*\.zip$/i, /linux.*x64.*\.zip$/i] };
   return null;
 }
 const run = (cmd, args, ms = 20_000) => new Promise((res) => execFile(cmd, args, { timeout: ms, windowsHide: true, maxBuffer: 4 << 20 }, (e, out) => res(e ? '' : String(out))));
@@ -44,8 +45,9 @@ export async function plan({ fetchImpl = fetch, platform = process.platform, arc
   if (!b) throw new Error(`There is no stable-diffusion.cpp build for ${platform} ${arch}.`);
   const r = await fetchImpl(RELEASES, { headers: { accept: 'application/vnd.github+json', 'user-agent': 'CLU' } });
   if (!r.ok) throw new Error(`Couldn't read stable-diffusion.cpp's latest release (HTTP ${r.status}).`);
-  const rel = await r.json(), asset = (rel.assets ?? []).find((a) => b.re.test(a.name));
-  if (!asset) throw new Error(`stable-diffusion.cpp's latest release (${rel.tag_name}) has no ${b.variant} build for this computer.`);
+  const rel = await r.json(), names = (rel.assets ?? []).map((a) => a.name);
+  const asset = b.res.map((re) => (rel.assets ?? []).find((a) => re.test(a.name))).find(Boolean);
+  if (!asset) throw new Error(`stable-diffusion.cpp's latest release (${rel.tag_name}) has no ${b.variant} build for this computer (its files: ${names.join(', ').slice(0, 600)}).`);
   const digest = /^sha256:([0-9a-f]{64})$/i.exec(asset.digest ?? '')?.[1];
   if (!digest) throw new Error(`stable-diffusion.cpp's ${asset.name} has no published SHA-256, so it can't be checked: not installed.`);
   const program = { name: `stable-diffusion.cpp ${rel.tag_name} (${b.variant})`, dest: `download/${asset.name}`, size: asset.size, sha256: digest.toLowerCase(), licence: 'MIT', url: asset.browser_download_url, unzip: true };

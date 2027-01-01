@@ -10,6 +10,8 @@ import { createImageGen, find } from '../imagegen.mjs';
 const [dataDir, outDir] = process.argv.slice(2);
 const vulkan = await hasVulkan();
 console.log(`Vulkan graphics on this computer: ${vulkan}`);
+const rel = await (await fetch('https://api.github.com/repos/leejet/stable-diffusion.cpp/releases/latest', { headers: { 'user-agent': 'CLU' } })).json();
+console.log(`release ${rel.tag_name} files: ${(rel.assets ?? []).map((x) => `${x.name} (${x.digest ? 'digest' : 'no digest'})`).join(', ')}`);
 const p = await plan({ vulkan: false });
 console.log(`plan: ${p.variant} build of ${p.release}; ${describe(p)}`);
 const t0 = Date.now();

@@ -109,6 +109,24 @@ const connAsks = events.filter((e) => e.type === 'ask').slice(asksBefore);
 assert.equal(connAsks.length, 1, 'only sending asked');
 assert.match(connAsks[0].agent.ask.question, /^mail: send_email/);
 
+// A researcher that keeps searching past the limit and never finishes: CLU ends it after four refused searches, with
+// what its searches really returned as its result (or, with nothing found, says so), instead of 30 minutes of turns.
+{
+  const { harvest } = await import('../agents.mjs');
+  const text = '1. [Zarya - NASA](https://www.nasa.gov/zarya)\n   The first module, launched 20 November 1998.\n\n2. [ISS - Wikipedia](https://en.wikipedia.org/wiki/ISS)\n   The station.\n\n(2 results from Bing)';
+  assert.deepEqual(harvest('web_search', {}, text).map((h) => [h.url, h.excerpt]), [['https://www.nasa.gov/zarya', 'The first module, launched 20 November 1998.'], ['https://en.wikipedia.org/wiki/ISS', 'The station.']]);
+  assert.equal(harvest('web_fetch', { url: 'https://x.org/a' }, 'Error: 404').length, 0);
+  assert.equal(harvest('web_fetch', { url: 'https://x.org/a' }, '# A page\n' + 'text '.repeat(60))[0].title, 'A page');
+  const t0 = Date.now();
+  const loopEnd = new Promise((resolve, reject) => { const t = setTimeout(() => reject(new Error('the looping researcher was not stopped in 120 s')), 120_000); onEnd = (e) => { clearTimeout(t); onEnd = null; resolve(e); }; });
+  await mgr.start({ type: 'researcher', title: 'ISS module', brief: 'LOOP SEARCH: find out when the first ISS module launched' });
+  const e = await loopEnd;
+  const said = e.type === 'done' ? e.agent.result.outcome : e.agent.reason;
+  assert.match(said, /kept searching past the limit/, `${e.type}: ${said}`);
+  if (e.type === 'done') assert.ok(fs.readFileSync(path.join(e.agent.dir, 'files', 'sources.md'), 'utf8').includes('](http'), 'its sources, saved');
+  console.log(`  ok a researcher looping past the search limit is stopped after 4 refusals (${Math.round((Date.now() - t0) / 1000)} s; ${e.type}: ${said.slice(0, 90)})`);
+}
+
 mgr.stopAll();
 fs.rmSync(tmp, { recursive: true, force: true });
 console.log('agentrun tests: passed');

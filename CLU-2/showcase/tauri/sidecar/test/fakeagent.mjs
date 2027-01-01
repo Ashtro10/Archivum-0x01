@@ -26,6 +26,9 @@ const CONNECTION = [
   ['finish', { outcome: 'One new email, from Ana.', report: 'One new email, from Ana: lunch on Friday?' }],
 ];
 
+// A small model that searches past the limit and never finishes (the real Scout on CI: 63 turns in 30 minutes).
+const LOOP = Array.from({ length: 12 }, (_, i) => ['web_search', { query: `ISS first module ${i}` }]);
+
 export default class FakeAgent {
   constructor(o) { this.o = o; this.running = false; }
   steer() {}
@@ -35,7 +38,9 @@ export default class FakeAgent {
     async function* run() {
       o.running = true;
       let i = 0;
-      for (const [name, args] of /connections \(apps and services/.test(o.o.system) ? CONNECTION : /wants an answer, not a file/.test(o.o.system) ? ANSWER : STEPS) {
+      const text = typeof content === 'string' ? content : content[0].text;
+      for (const [name, args] of /LOOP SEARCH/.test(text) ? LOOP : /connections \(apps and services/.test(o.o.system) ? CONNECTION : /wants an answer, not a file/.test(o.o.system) ? ANSWER : STEPS) {
+        if (o.o.signal?.aborted) { yield { type: 'error', error: new Error('aborted') }; break; }
         const id = `t${++i}`;
         yield { type: 'tool_call_start', toolCallId: id, name, args };
         let isError = false, result;

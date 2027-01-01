@@ -654,3 +654,19 @@ async function listFiles(dir) {
   await walk('');
   return out;
 }
+
+/** The sources in a research tool's answer: web_search's ranked results ("N. [title](url)" and their excerpts) or the
+ *  page web_fetch read. → [{ url, title, excerpt }]. */
+export function harvest(name, args, text) {
+  const t = String(text ?? '');
+  if (name === 'web_fetch') { const url = String(args?.url ?? ''); return /^https?:\/\//.test(url) && t.length > 200 && !/^(Error|Blocked|Failed)/i.test(t) ? [{ url, title: (/^#\s+(.+)$/m.exec(t)?.[1] ?? url).slice(0, 120), excerpt: t.replace(/^#.*$/m, '').trim().slice(0, 400) }] : []; }
+  const out = [], lines = t.split('\n');
+  for (let i = 0; i < lines.length; i++) {
+    const m = /^\d+\. \[(.*)\]\((https?:\/\/\S+)\)\s*$/.exec(lines[i]);
+    if (m) out.push({ url: m[2], title: m[1].slice(0, 120), excerpt: (lines[i + 1] && /^ {3}\S/.test(lines[i + 1]) ? lines[i + 1].trim() : '').slice(0, 300) });
+  }
+  // The excerpts read from the top pages ("Read from the top sources:" then "[n] url" and the passage).
+  const read = t.split('Read from the top sources:')[1];
+  if (read) for (const m of read.matchAll(/^\[[^\]]*\]\s*\(?(https?:\/\/\S+?)\)?\s*\n([\s\S]*?)(?=\n\[[^\]]*\]\s*\(?https?:|$)/gm)) { const hit = out.find((x) => x.url === m[1]); if (hit) hit.excerpt = m[2].trim().slice(0, 400); }
+  return out;
+}

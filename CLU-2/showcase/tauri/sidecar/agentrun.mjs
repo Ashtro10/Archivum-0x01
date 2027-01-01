@@ -6,6 +6,8 @@
 //      {t:'creds', id} {t:'mcp', id, op, server, tool?, query?, args?} {t:'finish', result} {t:'end', ok, error?}
 import { Agent } from '@kenkaiiii/gg-agent';
 import { pointScale, registerRuntimeModels } from '@kenkaiiii/gg-core';
+import fs from 'node:fs';
+import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { z } from 'zod';
 import { ClaudeCodeAgent } from './claudecode.mjs';
@@ -13,7 +15,7 @@ import { agentEvents, modelTransport } from './agentstream.mjs';
 import { gatedFetch, remoteSlots } from './localslot.mjs';
 import { createTools } from './tools.mjs';
 import { leanTools } from './lean.mjs';
-import { agentSystem, checkFinish, toolsFor } from './agents.mjs';
+import { agentSystem, checkFinish, harvest, toolsFor } from './agents.mjs';
 import { describe } from './activity.mjs';
 import { createMcpTools } from './mcp.mjs';
 import { checkMcpCall } from './safety.mjs';
@@ -131,6 +133,21 @@ async function run({ agent: a, model: md, content }) {
       },
     },
   ];
+  // CLU: what the research tools really returned (the sources and their excerpts), kept as the run goes. A small model
+  // can keep calling tools past the search limit without ever finishing (a real Scout: 63 turns in 30 minutes, no
+  // report); then the run is ended with what it found, as its result, so the next step gets the evidence.
+  const found = new Map(); let refused = 0, stalled = null;
+  for (const t of tools) if (t.name === 'web_search' || t.name === 'web_fetch') {
+    const run = t.execute;
+    t.execute = async (args, ctx) => {
+      const out = await run.call(t, args, ctx);
+      const text = typeof out === 'string' ? out : out?.content ?? '';
+      if (/^Not searched:/.test(text)) { if (++refused >= 4 && !stalled) { stalled = 'it kept searching past the limit'; ctl.abort(); } return out; }
+      refused = 0;
+      for (const h of harvest(t.name, args, text)) if (!found.has(h.url)) found.set(h.url, h);
+      return out;
+    };
+  }
   leanTools(tools); // short schemas for the model (lean.mjs)
   if (md.modelInfo) registerRuntimeModels([md.modelInfo]);
   const ctl = new AbortController();
@@ -175,11 +192,30 @@ async function run({ agent: a, model: md, content }) {
       else if (e.type === 'error') throw e.error;
     }
   };
-  await once(content).catch((e) => { if (!toolStopped) throw e; });
+  // CLU: a run that would reach its 30 minutes ends itself at 24 with what it found (the same as a stalled one).
+  const soon = setTimeout(() => { if (!result && !stalled) { stalled = 'it was running out of time'; ctl.abort(); } }, Number(a.stopMs) || 24 * 60_000);
+  soon.unref?.();
+  await once(content).catch((e) => { if (!toolStopped && !stalled) throw e; });
+  clearTimeout(soon);
+  if (stalled && !result) return finishWithFound(stalled);
   if (toolStopped) return end(false, toolStopped);
   // Claude Code has no mid-run steering: what was said meanwhile is the next turn.
   while (queued.length && !outOfTurns) await once(queued.splice(0).join('\n'));
+  if (!result && !outOfTurns && found.size) return finishWithFound('it stopped without reporting');
   if (!result && !outOfTurns) await once('(You stopped without calling finish. Call finish now with what you made. If you couldn\'t make it, finish with an outcome that says so in plain words.)');
   if (result) return end(true);
+  if (found.size) return finishWithFound(outOfTurns ? `it used all its ${common.maxTurns} turns` : 'it ended without reporting');
   end(false, outOfTurns ? `Used all its ${common.maxTurns} turns` : 'Ended without a result');
+
+  // The sources it really read, saved as files/sources.md and given as its result (checked like any finish).
+  function finishWithFound(why) {
+    if (!found.size) return end(false, `Stopped: ${why}, and it had found nothing`);
+    const list = [...found.values()].slice(0, 20);
+    const md = `# Sources found\n\nCLU stopped this run (${why}) and kept what its searches and reads really returned:\n\n${list.map((h, i) => `${i + 1}. [${h.title.replace(/[[\]]/g, '')}](${h.url})${h.excerpt ? `\n   ${h.excerpt.replace(/\s+/g, ' ').slice(0, 400)}` : ''}`).join('\n')}\n`;
+    try { fs.mkdirSync(path.join(a.dir, 'files'), { recursive: true }); fs.writeFileSync(path.join(a.dir, 'files', 'sources.md'), md); } catch { /* reported below */ }
+    const r = checkFinish({ outcome: `Found ${list.length} source${list.length === 1 ? '' : 's'} (stopped: ${why})`, report: list.map((h) => `${h.title}: ${h.url}${h.excerpt ? ` (${h.excerpt.replace(/\s+/g, ' ').slice(0, 140)})` : ''}`).join('\n').slice(0, 1200), files: [{ path: 'files/sources.md', what: 'the sources it found, with excerpts' }] }, { dir: a.dir, deliverTo: a.deliverTo, returns: a.returns });
+    if (r.error) return end(false, `Stopped: ${why}`);
+    result = r.result; send({ t: 'finish', result });
+    return end(true);
+  }
 }

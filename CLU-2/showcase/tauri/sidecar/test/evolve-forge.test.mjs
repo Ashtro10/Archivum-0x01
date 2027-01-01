@@ -84,7 +84,7 @@ if (b.kind === 'none') {
   // 1. A good skill on the first try: verified, its tests run in the sandbox.
   let id = planned();
   let r = await forge({ evolution: evo, attemptId: id, model: scripted([answer(GOOD_SKILL, GOOD_TESTS)]), dir: cands });
-  assert.equal(r.outcome, 'verified', JSON.stringify(r.problems)); assert.equal(r.results.length, 4); assert(r.results.every((x) => x.passed));
+  assert.equal(r.outcome, 'verified', JSON.stringify(r.problems)); assert.equal(r.results.length, 5); assert(r.results.every((x) => x.passed)); assert(r.results.some((x) => x.probe), "CLU's own probe (no parameters, network down) ran and passed");
   assert.deepEqual(evo.get(id).history.map((h) => h.to).slice(-3), ['generating', 'testing', 'verified']);
   assert(fs.existsSync(path.join(cands, id, 'v1', 'manifest.json'))); assert.equal(JSON.parse(fs.readFileSync(path.join(cands, id, 'v1', 'manifest.json'))).permissions.network[0], HOST);
   ok('a correct skill: written, filtered, its 4 tests run in the sandbox against mocks (the failure cases too): verified, not activated');
@@ -136,4 +136,17 @@ ok('a plan that needs a package stops at the gate for your approval (nothing ins
 assert.equal(evo.verify().ok, true);
 await flushWrites();
 fs.rmSync(tmp, { recursive: true, force: true });
+{
+  // CLU's own probe in the judge: a model-written "failure" test that just returned an answer doesn't block a skill that
+  // refuses bad input (the probe); it does when the probe fails; the probe alone never passes a skill.
+  const { judge } = await import('../evolve-forge.mjs');
+  const plan = { tests: [{}, {}, {}] };
+  const normal = (n) => ({ name: n, failureCase: false, passed: true, why: '' });
+  const bad = { name: 'invalid input', failureCase: true, passed: false, why: 'check failed on false', returnedNormally: true };
+  assert.deepEqual(judge([normal('a'), normal('b'), bad, { name: 'CLU probe', failureCase: true, probe: true, passed: true, why: '' }], plan), []);
+  assert.ok(judge([normal('a'), normal('b'), bad, { name: 'CLU probe', failureCase: true, probe: true, passed: false, why: 'returned a result' }], plan).some((x) => /invalid input/.test(x)));
+  assert.ok(judge([{ ...normal('a'), passed: false, why: 'check failed on 10' }, normal('b'), normal('c'), { name: 'CLU probe', failureCase: true, probe: true, passed: true }], plan).some((x) => /check failed on 10/.test(x)), 'a wrong normal answer still blocks');
+  assert.ok(judge([{ name: 'CLU probe', failureCase: true, probe: true, passed: true }], plan).some((x) => /No normal test case passed|Only 0/.test(x)));
+  console.log("  ok CLU's own probe: a model 'failure' test with a normal answer doesn't block a skill that refuses bad input; wrong answers still do");
+}
 console.log('evolve-forge (round 3) tests: passed');

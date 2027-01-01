@@ -108,9 +108,20 @@ export function judge(results, plan, skill = '') {
   // was told only the message).
   const lines = String(skill).split('\n');
   const quote = (why) => String(why).replace(/\[at skill\.mjs line (\d+)\]/, (m, n) => (lines[n - 1] != null ? `[at skill.mjs line ${n}: \`${lines[n - 1].trim().slice(0, 160)}\`]` : m));
-  for (const r of failedCases) { const h = hintFor(r.why); out.push(`Test "${r.name}" failed: ${quote(r.why)}${h ? ` Fix: ${h}` : ''}`); }
-  if (results.length < Math.max(3, plan.tests.length)) out.push(`Only ${results.length} test cases; the plan has ${plan.tests.length} (at least 3 needed).`);
+  // CLU's own probe (no parameters, network down) passing shows the skill refuses bad input. Then a model-written
+  // "failure" test whose input simply had an answer (it returned normally, no error) is the test's mistake, not the
+  // skill's: it doesn't block it (a real Qwen3 4B kept choosing such inputs: "12345" for a vowel counter). Every other
+  // failed test still does.
+  const probeOk = results.some((r) => r.probe && r.passed);
+  const own = results.filter((r) => !r.probe);
+  for (const r of failedCases) {
+    if (r.returnedNormally && probeOk) continue;
+    const h = hintFor(r.why); out.push(`Test "${r.name}" failed: ${quote(r.why)}${h ? ` Fix: ${h}` : ''}`);
+  }
+  if (own.length < Math.max(3, plan.tests.length)) out.push(`Only ${own.length} test cases; the plan has ${plan.tests.length} (at least 3 needed).`);
   if (!results.some((r) => r.failureCase && r.passed)) out.push('No passing failure case (the service down or bad data must give a clear error, not a made-up result).');
+  // At least one of the model's own normal cases must pass: the probe alone proves nothing about the ability.
+  if (!own.some((r) => !r.failureCase && r.passed)) out.push('No normal test case passed.');
   return out;
 }
 
@@ -153,7 +164,7 @@ export async function forge({ evolution, attemptId, model, dir, repairs = 3, sig
       evolution.test(attemptId, { name: `v${version} static checks`, ok: !problems.length, detail: problems.slice(0, 4).join(' ') });
       let results = null;
       if (!problems.length) {
-        const run = await runSandboxed({ dir: vdir, entry: 'harness.mjs', input: { mode: 'test' }, limits, signal });
+        const run = await runSandboxed({ dir: vdir, entry: 'harness.mjs', input: { mode: 'test', probe: true }, limits, signal });
         if (run.refused) { problems = [run.error]; break; }
         if (!run.ok) problems = [`The tests didn't run: ${run.error}`];
         else { results = run.result; problems = judge(results, plan, files.skill); }

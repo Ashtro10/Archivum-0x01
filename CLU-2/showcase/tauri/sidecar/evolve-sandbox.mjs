@@ -160,7 +160,15 @@ try {
       // CLU: the parameters it was called with (names and plain example values), so the tool's description matches the code.
       const ex = (v) => (typeof v === 'string' ? v.slice(0, 40) : typeof v === 'number' || typeof v === 'boolean' ? v : Array.isArray(v) ? 'a list' : v === null ? null : typeof v);
       const params = c.params && typeof c.params === 'object' && !Array.isArray(c.params) ? Object.fromEntries(Object.entries(c.params).slice(0, 12).map(([k, v]) => [String(k).slice(0, 40), ex(v)])) : {};
-      results.push({ name: String(c.name || 'case').slice(0, 120), failureCase: !!c.failure, passed, why: why.slice(0, 300), params });
+      results.push({ name: String(c.name || 'case').slice(0, 120), failureCase: !!c.failure, passed, why: why.slice(0, 300), params, ...(c.failure && !passed && error === null ? { returnedNormally: true } : {}) });
+    }
+    // CLU's own failure probe, not the model's: no parameters at all, and the network down. A skill must refuse that
+    // (throw, or return an error) rather than make up a result.
+    if (input?.probe) {
+      let value, error = null;
+      try { value = await timeout(Promise.resolve(skill({}, clu(mocked('down')))), 5000, 'the skill'); } catch (e) { error = String(e && e.message || e); }
+      const refused = error !== null || (value && typeof value === 'object' && (value.error || value.ok === false));
+      results.push({ name: 'CLU probe: no parameters, network down', failureCase: true, probe: true, passed: !!refused, why: refused ? '' : 'it returned a result with no parameters at all: ' + JSON.stringify(value).slice(0, 120), params: {} });
     }
     out({ type: 'done', ok: true, result: results });
   }

@@ -501,8 +501,11 @@ export function withResearch(searchTool, fetchTool, { budgetMs = READ_BUDGET_MS,
         // answered from the one page left, about capital punishment, with "Australia - Wikipedia" unread.
         const left = budgetMs - (Date.now() - t0Read);
         if (read.length < 2 && left > 2500 && !context?.signal?.aborted) {
-          const tried = new Set(targets.map((r) => hostOf(r.url)));
-          const more = pagesToRead(ranked.filter((r) => !tried.has(hostOf(r.url))), pages - read.length);
+          // Not a page already tried, nor a site that failed (refused or timed out); a site that worked may give another page
+          // (on the live web the right page was a second Wikipedia article, and skipping every tried site lost it).
+          const triedUrls = new Set(targets.map((r) => r.url)), okUrls = new Set(read.map((r) => r.url));
+          const failedHosts = new Set(targets.filter((r) => !okUrls.has(r.url)).map((r) => hostOf(r.url)));
+          const more = pagesToRead(ranked.filter((r) => !triedUrls.has(r.url) && !failedHosts.has(hostOf(r.url))), pages - read.length);
           if (more.length) {
             const all2 = AbortSignal.timeout(left);
             const got2 = await Promise.all(more.map((r) => readPage(fetchTool, r.url, { ...context, signal: context?.signal ? AbortSignal.any([context.signal, all2]) : all2 }, Math.min(pageMs, left), { ...(guard ? { guard } : {}), wikiApi })));

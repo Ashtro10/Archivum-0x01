@@ -64,15 +64,15 @@ ok('no engine results: the wikis answer, and the page read carries the fact and 
     '1. [Canberra, the Seat of Government](https://www.nca.gov.au/canberra)', '   The capital.', '',
     '2. [Australia - Britannica](https://www.britannica.com/place/Australia)', '   Australia.', '',
     '3. [Capital punishment in Australia - Wikipedia](https://en.wikipedia.org/wiki/Capital_punishment_in_Australia)', '   Abolished.', '',
-    '4. [Canberra - Official tourism](https://visitcanberra.com.au/about)', '   Canberra, the capital of Australia.', '', '(4 results from Bing)'].join('\n') };
+    '4. [List of Australian capital cities - Wikipedia](https://en.wikipedia.org/wiki/List_of_Australian_capital_cities)', '   Canberra, the capital of Australia.', '', '(4 results from Bing)'].join('\n') };
   const asked = [];
-  const fetch2 = { name: 'web_fetch', execute: async ({ url }) => { asked.push(url); if (/nca|britannica/.test(url)) throw new Error('HTTP 403 Forbidden'); return /visitcanberra/.test(url) ? `# Canberra\n\nCanberra is the capital city of Australia, chosen in 1908 as a compromise between Sydney and Melbourne. ${'More about the capital. '.repeat(20)}` : `# Capital punishment in Australia\n\nCapital punishment was abolished in 1985. ${'Law history. '.repeat(30)}`; } };
+  const fetch2 = { name: 'web_fetch', execute: async ({ url }) => { asked.push(url); if (/nca|britannica/.test(url)) throw new Error('HTTP 403 Forbidden'); return /List_of_Australian/.test(url) ? `# Canberra\n\nCanberra is the capital city of Australia, chosen in 1908 as a compromise between Sydney and Melbourne. ${'More about the capital. '.repeat(20)}` : `# Capital punishment in Australia\n\nCapital punishment was abolished in 1985. ${'Law history. '.repeat(30)}`; } };
   let timing = null;
   const r = withResearch(search, fetch2, { wikis: async () => [], onTiming: (t) => { timing = t; } });
   const out = String(await r.execute({ query: 'capital of Australia' }, {}));
-  assert.ok(asked.some((u) => /visitcanberra/.test(u)), `the fourth page was read: ${asked.join(', ')}`);
+  assert.ok(asked.some((u) => /List_of_Australian_capital_cities/.test(u)), `the fourth page, a second page of a site that worked, was read: ${asked.join(', ')}`);
   assert.match(out, /Canberra is the capital city of Australia/);
   assert.equal(timing.secondWave, 1);
-  ok('when fewer than two pages could be read, the next best pages from other sites are read too (found on the live web)');
+  ok('when fewer than two pages could be read, the next best pages are read too, from a site that worked but not one that failed (found on the live web)');
 }
 console.log('research round 4 tests: passed');

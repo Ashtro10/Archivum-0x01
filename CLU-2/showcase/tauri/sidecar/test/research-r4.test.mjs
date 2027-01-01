@@ -58,4 +58,21 @@ ok('no engine results: the wikis answer, and the page read carries the fact and 
   assert.match(side, /logLine\('prompt_parts'/); assert.match(side, /mark\('headers'\)/); assert.match(side, /mark\('firstReasoning'\)/);
   ok('GLM counted like local models (unreachable: 6 requests and 26 s before; now 3); prompt parts and headers logged');
 }
+{
+  // Two of the three top sites refused (as on the live web): the next best page, on another site, is read as well.
+  const search = { name: 'web_search', description: 'Search.', execute: async () => [
+    '1. [Canberra, the Seat of Government](https://www.nca.gov.au/canberra)', '   The capital.', '',
+    '2. [Australia - Britannica](https://www.britannica.com/place/Australia)', '   Australia.', '',
+    '3. [Capital punishment in Australia - Wikipedia](https://en.wikipedia.org/wiki/Capital_punishment_in_Australia)', '   Abolished.', '',
+    '4. [Canberra - Official tourism](https://visitcanberra.com.au/about)', '   Canberra, the capital of Australia.', '', '(4 results from Bing)'].join('\n') };
+  const asked = [];
+  const fetch2 = { name: 'web_fetch', execute: async ({ url }) => { asked.push(url); if (/nca|britannica/.test(url)) throw new Error('HTTP 403 Forbidden'); return /visitcanberra/.test(url) ? `# Canberra\n\nCanberra is the capital city of Australia, chosen in 1908 as a compromise between Sydney and Melbourne. ${'More about the capital. '.repeat(20)}` : `# Capital punishment in Australia\n\nCapital punishment was abolished in 1985. ${'Law history. '.repeat(30)}`; } };
+  let timing = null;
+  const r = withResearch(search, fetch2, { wikis: async () => [], onTiming: (t) => { timing = t; } });
+  const out = String(await r.execute({ query: 'capital of Australia' }, {}));
+  assert.ok(asked.some((u) => /visitcanberra/.test(u)), `the fourth page was read: ${asked.join(', ')}`);
+  assert.match(out, /Canberra is the capital city of Australia/);
+  assert.equal(timing.secondWave, 1);
+  ok('when fewer than two pages could be read, the next best pages from other sites are read too (found on the live web)');
+}
 console.log('research round 4 tests: passed');

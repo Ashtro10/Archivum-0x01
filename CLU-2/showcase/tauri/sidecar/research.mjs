@@ -489,13 +489,28 @@ export function withResearch(searchTool, fetchTool, { budgetMs = READ_BUDGET_MS,
       if (targets.length && fetchTool) {
         // Each page on its own, side by side, with its own time limit: one slow page no longer loses the others.
         const all = AbortSignal.timeout(budgetMs);
-        t = Date.now();
+        t = Date.now(); const t0Read = t;
         const got = await Promise.all(targets.map((r) => readPage(fetchTool, r.url, { ...context, signal: context?.signal ? AbortSignal.any([context.signal, all]) : all }, pageMs, { ...(guard ? { guard } : {}), wikiApi })));
         T.readMs = Date.now() - t;
         context?.signal?.throwIfAborted?.();
         t = Date.now();
         read = targets.map((r, i) => ({ ...r, ok: got[i] != null, passages: got[i] != null ? relevantPassages(got[i], query) : [] })).filter((r) => r.ok);
         T.extractMs = Date.now() - t;
+        // Fewer than two pages read (refused, timed out) and time left: the next best pages, from sites not yet tried. On
+        // the live web a government page timed out and two Britannica pages were refused, and "capital of Australia" was
+        // answered from the one page left, about capital punishment, with "Australia - Wikipedia" unread.
+        const left = budgetMs - (Date.now() - t0Read);
+        if (read.length < 2 && left > 2500 && !context?.signal?.aborted) {
+          const tried = new Set(targets.map((r) => hostOf(r.url)));
+          const more = pagesToRead(ranked.filter((r) => !tried.has(hostOf(r.url))), pages - read.length);
+          if (more.length) {
+            const all2 = AbortSignal.timeout(left);
+            const got2 = await Promise.all(more.map((r) => readPage(fetchTool, r.url, { ...context, signal: context?.signal ? AbortSignal.any([context.signal, all2]) : all2 }, Math.min(pageMs, left), { ...(guard ? { guard } : {}), wikiApi })));
+            read = read.concat(more.map((r, i) => ({ ...r, ok: got2[i] != null, passages: got2[i] != null ? relevantPassages(got2[i], query) : [] })).filter((r) => r.ok));
+            T.secondWave = more.length;
+            targets.push(...more);
+          }
+        }
       }
       t = Date.now();
       const figures = ASKS_FOR_FIGURES.test(query) ? hasYearlyFigures(read.flatMap((r) => r.passages)) : null;

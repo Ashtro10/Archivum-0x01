@@ -82,8 +82,8 @@ export function createTeams({ agents, log = () => {}, now = () => Date.now(), ne
     const open = team.steps.some((s) => ['waiting', 'queued', 'working'].includes(s.state));
     if (!open && !team.endedAt) {
       team.endedAt = now();
-      team.state = team.steps.every((s) => s.state === 'done') ? 'done' : team.steps.some((s) => s.state === 'done') ? 'partly done' : 'failed';
-      log('team_end', { team: team.id, state: team.state, steps: team.steps.map((s) => `${s.who}:${s.state}`), ms: team.endedAt - team.startedAt });
+      team.state = team.steps.every((s) => s.state === 'done' && !s.cut) ? 'done' : team.steps.some((s) => s.state === 'done') ? 'partly done' : 'failed';
+      log('team_end', { team: team.id, state: team.state, steps: team.steps.map((s) => `${s.who}:${s.state}${s.cut ? ` (${s.cut})` : ''}`), ms: team.endedAt - team.startedAt });
     }
   }
 
@@ -95,6 +95,9 @@ export function createTeams({ agents, log = () => {}, now = () => Date.now(), ne
         s.state = a.state === 'done' ? 'done' : 'failed';
         s.result = a.state === 'done' ? a.result : null;
         s.reason = a.state === 'done' ? null : a.reason ?? a.state;
+        // Stopped for time (agentrun.mjs: what it found kept, "(stopped: …)"): the next step still gets it, but the
+        // step is said to be cut short and the team isn't "done".
+        s.cut = a.state === 'done' && /\(stopped: /.test(String(a.result?.outcome ?? '')) ? String(/\(stopped: ([^)]*)\)/.exec(a.result.outcome)?.[1] ?? 'cut short') : null;
         s.endedAt = now();
         await advance(team);
       }

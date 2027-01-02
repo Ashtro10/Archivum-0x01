@@ -18,7 +18,7 @@ Nothing here was run on a physical laptop.
 | A | Imperium of Man dossier | **Passed its checks on the second run**, after fixes. Weaknesses remain (below) | real-model, CI |
 | B | AI 1950–2027 dossier | **Passed its checks on the second run**: 14 sources. One off-topic search fixed after it | real-model, CI |
 | C | Mixed document folder | **Passed:** 7 formats, classification, search, duplicates, secrets, folder untouched. OCR: Windows CI | unit (real files) + Windows CI |
-| D | Warden, with Scout → Warden → Reviewer | First live run: **not run**, because the test left agents switched off. Fixed; **re-run pending** | unit; real-model CI |
+| D | Warden, with Scout → Warden → Reviewer | **Not passed.** The handoffs were real, but every step hit the 24-minute agent limit on CI's 4 CPU cores. Warden's "record" was CLU's fallback copy of Scout's source | real-model, CI |
 | E | "Build a new interactive control interface…", then changed | **Passed** with the real model | real-model, container |
 | F | Hardware | Detection, backend order, free memory and the loaded model reported. CI resource sampling fixed (below) | unit + CI |
 | G | Portability | Drive letters and a second folder on Windows CI (earlier milestone). **No second physical computer** | Windows CI only |
@@ -106,6 +106,35 @@ Senatorum Imperialis". Each stands on a sentence of source s3.
 - **Load:** at most 4.24.
 - **Ollama:** the sampler didn't count its model runner (fixed in `4620a9d`), so its memory isn't known for this run.
 
+## Test A and B: the third live run (CI run 53251763885, commit `3724ffb`)
+
+| | A: third | B: third |
+|---|---|---|
+| Sources read | **11** of 30 | 14 of 41 |
+| Relationships | 8 | 28 |
+| Claims | 3 | 11 |
+| Timeline events | 4 | 24 |
+| First findings | 4 s | 4 s |
+| Complete | 779 s | 1872 s |
+| Follow-up | 282 s | 217 s |
+
+**Both passed the driver's checks:** every item has provenance, every quote is in its source, every citation was
+read. The driver now exits 1 when any of these fails.
+
+**B had no legal pages this time.**
+
+**Seen, and fixed after the run (`de1c0ae`):** a Forbes list of AI companies ("CEO: DARIO AMODEI … FOUNDED: 2021")
+became one subject, "CEO", "founded" in four years. That was a false contradiction, and "CEO", "PMC" and "Sec" were
+kept as entities. List records are no longer events, and role words are no entities.
+
+**Seen, not fixed:**
+
+- The model's yield varies a lot from run to run. A had 41 relationships on the second run and 8 on the third.
+- One extraction in B timed out (600 s).
+- The follow-up questions took 3–5 minutes while the model was busy.
+
+**Resources, third run:** Ollama at most 13.3 GB, the sidecar 315 MB, the load 4.99 (4 cores, 15.6 GB).
+
 ## Test C: the document folder (`test/folderimport.test.mjs`)
 
 **The folder:** a real PDF, Word, Excel and PowerPoint file; Markdown notes holding a Wi-Fi password and an API key;
@@ -157,6 +186,30 @@ a text receipt and an exact copy of it; a PNG receipt; a hidden file, `node_modu
   - CLU's refusal now speaks to the user.
 - **Result: re-run pending.**
 
+**Second live run** (CI run 53251763885, commit `3724ffb`):
+
+- **Warden created:** in 0.3 s. It reads "Warden … who organises research evidence", and was still listed after a
+  restart.
+- **The chain:** read in 0.3 s, with no model call. Three real agents ran on qwen3-vl:4b-instruct, each handed the
+  one before's result:
+  - **Scout:** 10 turns, 80,476 tokens read.
+  - **Warden:** 7 turns, 35,388 tokens. Scout's sources were in its inputs.
+  - **Reviewer:** 10 turns, 88,403 tokens.
+  - **The whole team:** 72 minutes.
+- **Warden's memory and record** have the run.
+- **But every step stopped at the agents' 24-minute limit.** What each passed on was CLU's fallback for a run stopped
+  for time, the sources its searches really returned. Scout found one: Wikipedia's ISS page, "The first ISS module
+  was launched in 1998 atop a Proton rocket". Warden didn't write an organised record, and the Reviewer didn't check
+  one.
+- **The driver wrongly passed it:** it counted the fallback file as Warden's record.
+- **Fixed after the run:**
+  - the driver doesn't count fallback files, and fails when a step was stopped for time;
+  - `team.mjs` now says a step stopped for time was cut short, and the team is "partly done", not "done".
+- **Resources:** Ollama peaked at 13.9 GB, the sidecar at 180 MB, the load at 2.52 (4 cores, 15.6 GB).
+- **What this means:** the family's mechanics work end to end on a real model. Getting the work done needs more
+  speed than a 4B model on 4 CI cores gives within the agent limit. On the target laptop, with the Radeon 860M
+  through Vulkan, it should be faster, but that is **not measured**.
+
 ## Test E: self-evolution of an interface (real-model, container, `results/interface-live-container.json`)
 
 The model was qwen3-4b on CPU. The whole run took 781 s.
@@ -200,7 +253,8 @@ The model was qwen3-4b on CPU. The whole run took 781 s.
   - interface self-evolution: real model, approval, rollback, broken pages never active;
   - folder import: real files;
   - family permissions, record and teams: unit.
-- **Completed, live verification pending:** dossier quality after the fixes (A and B re-run); Test D on CI.
+- **Completed, live verification pending:** dossier quality after the list-record fix; Test D with the strict driver.
+- **Not passed:** Test D's work. On CI's CPU, agents run out of time before the work is done.
 - **Incomplete:**
   - maps and faction comparison in the dossier report. The Primarch network is the entity network, not a
     dedicated view;

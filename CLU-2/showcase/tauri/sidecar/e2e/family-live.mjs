@@ -53,17 +53,20 @@ const end = lines.filter((l) => / team_end /.test(l)).pop() ?? '';
 child.kill(); await sleep(2000); start(); await sleep(6000);
 const listed = await ask('Who is in my family?');
 const w2 = family().find((m) => m.id === 'warden');
-const wardenFiles = Object.entries(files).filter(([k]) => /warden/i.test(k) && /files\//.test(k));
+// Warden's own work: a file it wrote, not CLU's fallback when a run is stopped for time ("CLU stopped this run ...",
+// the sources of the run copied); and each step, whether it finished or was stopped for time.
+const wardenFiles = Object.entries(files).filter(([k, v]) => /warden/i.test(k) && /files\//.test(k) && !/CLU stopped this run/.test(v));
+const stoppedForTime = Object.entries(files).filter(([k, v]) => /history\.md$/.test(k) && /stopped: it was running out of time/.test(v)).map(([k]) => k.split('/')[0].replace(/^.*· /, ''));
 const checks = {
   wardenCreated: !!w1, wardenKind: w1?.kind, teamEnded: !!end, steps: /"steps":\[(.*?)\]/.exec(end)?.[1] ?? null,
   scoutDone: /scout:done/.test(end), wardenDone: /warden:done/.test(end), reviewerRan: /reviewer:(done|failed)/.test(end),
   wardenWroteRecord: wardenFiles.length > 0, wardenRecordHasSources: wardenFiles.some(([, v]) => /https?:\/\//.test(v)), wardenRecordHasFacts: wardenFiles.some(([, v]) => /1998/.test(v) && /Zarya/i.test(v)),
-  wardenMemoryHasRun: /team step/.test(memory), wardenRecord: w1?.stats ?? null, afterRestart: { listed: /Warden/.test(listed.reply), stats: w2?.stats ?? null, memoryKept: fs.existsSync(path.join(DATA, 'family', 'warden', 'memory.md')) },
+  wardenMemoryHasRun: /team step/.test(memory), stoppedForTime, wardenRecord: w1?.stats ?? null, afterRestart: { listed: /Warden/.test(listed.reply), stats: w2?.stats ?? null, memoryKept: fs.existsSync(path.join(DATA, 'family', 'warden', 'memory.md')) },
 };
 console.log('FAMILY CHECKS', JSON.stringify(checks), 'in', Math.round((Date.now() - t0) / 1000), 's');
 fs.writeFileSync(OUT, JSON.stringify({ checks, seconds: Math.round((Date.now() - t0) / 1000), create: made.reply, chain: chain.reply, memory }, null, 1));
 child.kill();
 // The job fails when the family didn't do the work (CI then shows it).
-const passed = checks.wardenCreated && checks.teamEnded && checks.scoutDone && checks.wardenDone && checks.reviewerRan && checks.wardenWroteRecord && checks.wardenMemoryHasRun && checks.afterRestart.listed;
+const passed = checks.wardenCreated && checks.teamEnded && checks.scoutDone && checks.wardenDone && checks.reviewerRan && checks.wardenWroteRecord && checks.wardenRecordHasSources && checks.wardenMemoryHasRun && !stoppedForTime.length && checks.afterRestart.listed;
 console.log(passed ? 'FAMILY: PASSED' : 'FAMILY: FAILED');
 process.exit(passed ? 0 : 1);

@@ -126,4 +126,20 @@ function setup(provider) {
   assert.ok(checkTeam([{ who: 'scout', task: 'find' }, { who: 'archivist', task: 'organise', after: [1] }]).ok, 'the Archivist is a specialist');
   console.log('  ok a team can include AI family members and the Archivist');
 }
+{
+  // CI, Test D: each step hit its time limit, its fallback (the sources it found) passed on, and the team said "done".
+  // A step stopped for time is now said to be cut short; the team is "partly done".
+  const logs = []; const ended = [];
+  const fakeAgents = { start: async ({ title }) => ({ id: `a${ended.length + logs.length}`, title }), onEnd: (f) => ended.push(f), running: () => 0 };
+  const T = createTeams({ agents: fakeAgents, log: (k, d) => logs.push([k, d]) });
+  await T.tools.find((x) => x.name === 'send_team').execute({ title: 'ISS', steps: [{ who: 'scout', task: 'find' }, { who: 'writer', task: 'write', after: [1] }] });
+  const a1 = logs.find(([k, d]) => k === 'team_step' && d.step === 1)[1].agent;
+  await ended[0]({ id: a1, state: 'done', result: { outcome: 'Found 1 source (stopped: it was running out of time)', report: 'x' } });
+  const a2 = logs.find(([k, d]) => k === 'team_step' && d.step === 2)?.[1].agent;
+  assert.ok(a2, 'the next step still starts with what it found');
+  await ended[0]({ id: a2, state: 'done', result: { outcome: 'Wrote notes.md', report: 'y' } });
+  const end = logs.find(([k]) => k === 'team_end')[1];
+  assert.equal(end.state, 'partly done'); assert.deepEqual(end.steps, ['scout:done (it was running out of time)', 'writer:done']);
+  ok('a step stopped for time passes on what it found, but is said to be cut short, and the team is "partly done", not "done"');
+}
 console.log('team tests: passed');

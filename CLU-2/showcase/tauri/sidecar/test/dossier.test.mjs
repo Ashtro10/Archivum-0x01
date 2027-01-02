@@ -87,7 +87,10 @@ ok('the page cache: a second investigation reads nothing again; cancelled part-w
 const html = fs.readFileSync(d.report, 'utf8');
 assert.ok(!/<script[^>]+src=|<link[^>]+stylesheet/i.test(html), 'everything inline: no external scripts or stylesheets');
 const { chromium } = await import('playwright');
-const b = await chromium.launch(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : {});
+const { findBrowser } = await import('../render.mjs');
+// Playwright's own browser, else the computer's (Edge on Windows), else the check is skipped (said).
+const b = await chromium.launch(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : {}).catch(() => { const x = findBrowser(); return x ? chromium.launch({ executablePath: x }) : null; }).catch(() => null);
+if (!b) { console.log('  (skipped the report in a browser: none found)'); fs.rmSync(dir, { recursive: true, force: true }); console.log('dossier tests: passed'); process.exit(0); }
 const p = await b.newPage(); const errs = [], net = []; p.on('pageerror', (e) => errs.push(e.message)); p.on('request', (r) => { if (!/^(file|data|blob):/.test(r.url())) net.push(r.url()); });
 await p.goto(`file://${d.report}`); await p.waitForFunction(() => window.__clu?.ok, null, { timeout: 15000 });
 const c = await p.evaluate(() => window.__clu);

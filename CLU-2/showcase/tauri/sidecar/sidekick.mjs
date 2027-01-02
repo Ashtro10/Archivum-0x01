@@ -59,9 +59,10 @@ import { DELEGATE_MODES, SUBAGENTS, activeCrew, crewText, delegateNote, findSuba
 import { UNIVERSES, continuityAsked } from './sourceclass.mjs';
 import { calc, calcAsked, describeResult } from './calc.mjs';
 import { createDossiers } from './dossier.mjs';
+import { createInterfaces, interfaceAsked } from './evolve-interface.mjs';
 import { parseResults, rankResults, readPage, searxngSearch, wikiSearch } from './research.mjs';
 import { dossierHtml } from './dossier-report.mjs';
-import { renderPage } from './render.mjs';
+import { findBrowser, renderPage } from './render.mjs';
 import { EFFECTS, applyEffect } from './effects.mjs';
 import { describeHardware, detect as detectHardware, imageBackends, remember as rememberHardware } from './hardware.mjs';
 import { BODY_STATES, KINDS as FAMILY_KINDS, SHAPES as FAMILY_SHAPES, STYLES as FAMILY_STYLES, createFamily, familyAssignAsked, familyCreateAsked, familyListAsked } from './family.mjs';
@@ -1197,6 +1198,37 @@ tools.push({
     return `From dossier ${id} (${r.dossier.subject}, ${r.dossier.sources} sources, ${r.dossier.status}). Answer only from these, citing [source id] and saying where sources disagree or nothing was found:\n${r.passages.map((p) => `[${p.source}] ${p.title} (${p.evidence}${p.canon ? `; canon: ${p.canon}` : ''}) ${p.url}\n${p.text}`).join('\n\n')}${r.claims.length ? `\n\nClaims: ${r.claims.map((c) => `${c.status}: ${c.versions.map((v) => `${v.when} "${v.text.slice(0, 160)}" [${v.sources.join(', ')}]`).join(' vs ')}`).join('\n')}` : ''}`;
   },
 });
+// CLU Project Evolve: interfaces CLU builds for itself (evolve-interface.mjs), checked in the computer's own browser
+// (Edge on Windows) before they are switched on, shown in the panel's Built page in a sandboxed frame.
+const interfaces = createInterfaces({
+  dir: path.join(DATA_DIR, 'evolution', 'interfaces'),
+  model: (args) => backgroundModel(undefined, 'interface_call')(args),
+  launch: async () => { try { const { chromium } = await import('playwright-core'); const exe = findBrowser(); if (!exe) return null; return await chromium.launch({ executablePath: exe, headless: true, args: process.platform === 'linux' ? ['--no-sandbox', '--disable-site-isolation-trials'] : [] }); } catch (e) { logLine('interface_browser', { error: String(e?.message ?? e).slice(0, 160) }); return null; } },
+  log: (k, d) => logLine(k, d),
+});
+// What an interface may ask CLU for (evolve-interface.mjs BRIDGE_ACTIONS), answered here.
+const memberView = (m) => ({ id: m.id, name: m.name, purpose: m.purpose, role: m.role, kind: m.kind, state: m.state, running: m.running ? { title: m.running.title } : null, pending: m.pending, stats: { done: m.stats?.done ?? 0, failed: m.stats?.failed ?? 0 }, body: { style: m.body.style, palette: m.body.palette } });
+const bridge = {
+  'family.list': () => family.list({ all: true }).map(memberView),
+  'family.get': ({ id }) => { const m = family.get(String(id)); if (!m) throw new Error('no such member'); return { ...memberView(m), queue: m.queue.slice(-10).map((t) => ({ title: t.title, status: t.status })), memory: family.readMemory(m.id).slice(-1500) }; },
+  'dossier.list': () => dossiers.list().map((d) => ({ id: d.id, subject: d.subject, status: d.status, sources: d.sources, claims: d.claims, contradictions: d.contradictions, summary: d.summary })),
+  'family.assign': ({ id, brief }) => { const r = family.assign(String(id), { brief: String(brief ?? ''), from: 'interface' }); panel(); return { queued: r.member.id, title: r.task.title }; },
+  'family.pause': ({ id }) => { const m = family.pause(String(id)); panel(); return { id: m.id, state: m.state }; },
+  'family.resume': ({ id }) => { const m = family.resume(String(id)); panel(); return { id: m.id, state: m.state }; },
+};
+let interfaceJob = null;
+async function interfaceTurn(k, text) {
+  familyTurn({ kind: 'say', text: k.kind === 'new' ? `Building that: I'll write the ${k.what}, check it in a browser against a stand-in of me (it must load, show real content, ask me for data and have working buttons), and switch it on if it passes. It shows on the Built page.` : `Changing the ${k.what}: a new version from the current one, checked the same way; the old one stays, to go back to.` }, text);
+  if (interfaceJob) { say("One interface is being built already; I'll do this one after it."); await interfaceJob.catch(() => {}); }
+  interfaceJob = (async () => {
+    try {
+      while (busy) await new Promise((r) => setTimeout(r, 500));
+      const r = await interfaces.build(k.request, { what: k.what, change: k.kind === 'change' ? k.change || k.request : null });
+      say(r.active ? `The ${k.what} is ready (${r.version}, checked in ${Math.round(r.ms / 1000)} s): open it on the Built page.` : r.needsApproval ? `The ${k.what} (${r.version}) passed its checks, and it can change things (${(r.calls ?? []).join(', ')}), so it waits for your approval on the Built page.` : `I couldn't make a ${k.what} that passes its checks (${r.tries} tries): ${r.problems.slice(0, 2).join(' ')} Nothing was switched on.`, r.active || r.needsApproval ? undefined : 'concerned');
+    } catch (e) { say(`The interface couldn't be built: ${e.message}`, 'concerned'); }
+    finally { panel(); }
+  })();
+}
 // CLU: local image effects (effects.mjs) on a picture the user has or CLU made: a new file, the original untouched.
 tools.push({
   name: 'image_effect',
@@ -3057,6 +3089,8 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     const d = dossiers.get(lastDossier);
     return familyTurn({ kind: 'say', text: `Investigating ${d.subject}${d.universe ? ` (canon rules: ${UNIVERSES[d.universe].name})` : ''}. I'm searching ${d.questions.length} angles side by side and reading the best sources, not just their snippets; first findings in a few seconds, the full dossier in the background. You can keep talking to me meanwhile.` }, text);
   }
+  // CLU Project Evolve: "Build a new control interface for my AI family", "change the control interface so …".
+  { const k = turnWords && !news && !intro && !image && !companionOn() && persona() === 'clu' ? interfaceAsked(turnWords) : null; if (k) return interfaceTurn(k, text); }
   // CLU: the continuity for a fictional universe ("use Star Wars Legends"), kept in settings (sourceclass.mjs).
   { const k = turnWords && !news && !intro && !image ? continuityAsked(turnWords) : null;
     if (k) { config.canon = { ...(config.canon ?? {}), [k.universe]: k.continuity }; saveConfig(); const u = UNIVERSES[k.universe]; return familyTurn({ kind: 'say', text: `From now on, for ${u.name} I'll go by ${u.continuities[k.continuity].split(':')[0]}, and label anything from another continuity.` }, text); } }
@@ -4230,6 +4264,7 @@ function panelState() {
     // CLU: working notes (all that haven't expired, newest first) and their settings.
     diary: diaryState(),
     family: familyState(),
+    built: interfaces.list(),
     archive: archiveState(),
     personality: personaState(),
     appearance: appearanceNow(),
@@ -4984,6 +5019,19 @@ createInterface({ input: process.stdin }).on('line', (line) => {
         .then((d) => { logLine('documents', { imported: d.type, chars: d.chars }); panelNote(`${d.name}: imported (${d.chars.toLocaleString()} characters searchable).`); panel(); })
         .catch((e) => { if (!(e instanceof ImportError)) console.error('panel_doc', e); panelNote(`${u.name}: ${e instanceof ImportError ? e.message : "it couldn't be imported."}`, true); panel(); });
     }
+  } else if (m.type === 'panel_iface') { // CLU: an interface CLU built: its page, the owner's approve or rollback, a bridge request
+    const name = String(m.name ?? '');
+    const reply = (msg) => send({ type: 'panel', msg: { kind: 'iface', ...msg } });
+    try {
+      if (m.op === 'open') { const p = interfaces.page(name); reply({ op: 'page', name, ...(p ? { html: p.html, version: p.version, title: p.title } : { error: 'Not available (not switched on, or its file changed after it was checked).' }) }); }
+      else if (m.op === 'approve') { interfaces.approve(name, { by: 'owner' }); logLine('evolve_owner', { interface_approve: name }); panel(); }
+      else if (m.op === 'rollback') { const r = interfaces.rollback(name, { by: 'owner' }); logLine('evolve_owner', { interface_rollback: name, to: r.to }); panelNote(r.to ? `Back to ${r.to}.` : 'Switched off (no earlier version).'); panel(); }
+      else if (m.op === 'request') {
+        const action = String(m.action ?? '');
+        if (!interfaces.allowed(name, action)) reply({ op: 'reply', id: m.id, error: bridge[action] ? 'This interface needs your approval (Built page) before it can change things.' : `There's no action "${action}".` });
+        else { Promise.resolve().then(() => bridge[action](m.args ?? {})).then((value) => reply({ op: 'reply', id: m.id, value }), (e) => reply({ op: 'reply', id: m.id, error: String(e.message ?? e) })); logLine('interface_request', { name, action }); }
+      }
+    } catch (e) { panelNote(e.message, true); }
   } else if (m.type === 'panel_family') { // CLU: the Family page's forms: create, change, give a task
     try {
       const f = m.op === 'create' ? family.create({ ...(m.spec ?? {}), createdBy: 'user' }) : m.op === 'update' ? family.update(String(m.id), m.patch ?? {}) : m.op === 'assign' ? family.assign(String(m.id), { brief: String(m.brief ?? ''), title: m.title, then: m.then || null, from: 'user' }).member : m.op === 'reference' ? family.setReference(String(m.id), String(m.file ?? '')) : null;

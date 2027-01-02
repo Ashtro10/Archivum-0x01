@@ -13,8 +13,9 @@ fi
 rm -rf dist && mkdir -p dist/node_modules
 # web_fetch (GG Coder's) loads its page and PDF readers by dynamic import, which a bundler can't follow: they stay
 # external and are copied below. linkedom is also bundled, because web_search imports it directly.
-# CLU: sharp (native: libvips) and mathjs (calc.mjs loads it into a worker by path) stay external and are copied too.
-WEB_EXT=(--external:@mozilla/readability --external:turndown --external:turndown-plugin-gfm --external:unpdf --external:sharp --external:mathjs)
+# CLU: sharp (native: libvips), mathjs (calc.mjs loads it into a worker by path) and playwright-core (Project Evolve
+# checks the interfaces it builds in the computer's own browser; it downloads no browser) stay external and are copied.
+WEB_EXT=(--external:@mozilla/readability --external:turndown --external:turndown-plugin-gfm --external:unpdf --external:sharp --external:mathjs --external:playwright-core)
 "$ES" sidekick.mjs --bundle --platform=node --format=esm --target=node22 --outfile=dist/sidekick.mjs \
   --external:@huggingface/transformers --external:ogg-opus-decoder --external:onnxruntime-node "${WEB_EXT[@]}" \
   --banner:js="import { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url);" \
@@ -49,7 +50,7 @@ cp node_modules/vega/build/vega.min.js node_modules/vega-lite/build/vega-lite.mi
 mkdir -p dist/hands && cp hands/hands.html hands/hands.css hands/hands.js hands/gestures.cjs hands/console.html hands/console.css hands/console.js dist/hands/
 # The readers and their dependencies, laid out as npm installed them (a nested copy travels with its parent).
 # One that's missing only costs web_fetch its Markdown: it falls back to plain text.
-node - linkedom @mozilla/readability turndown turndown-plugin-gfm unpdf sharp mathjs <<'EOF'
+node - linkedom @mozilla/readability turndown turndown-plugin-gfm unpdf sharp mathjs playwright-core <<'EOF'
 const fs = require('node:fs'), path = require('node:path');
 const done = new Set();
 function copy(name, from) {

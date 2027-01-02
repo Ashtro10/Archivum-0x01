@@ -763,6 +763,43 @@
     }
     return [head, tabPanel('arch-panel', t, ...body.filter(Boolean))];
   }
+  // CLU Project Evolve: interfaces CLU built (evolve-interface.mjs): each with its versions and how their checks went;
+  // open one (in a sandboxed frame over the panel: scripts only, no network), approve one that changes things, roll
+  // back. The frame's requests go to CLU, which answers only what the interface is allowed.
+  function openInterface(name, html, title, version) {
+    closeInterface();
+    const wrap = document.createElement('div'); wrap.id = 'iface-wrap'; wrap.className = 'iface-wrap';
+    const bar = document.createElement('div'); bar.className = 'iface-bar'; bar.textContent = `${title} (${version}) · built by CLU`;
+    const x = document.createElement('button'); x.type = 'button'; x.className = 'px'; x.textContent = 'Close'; x.dataset.k = 'iface-close'; x.onclick = closeInterface; bar.append(x);
+    const f = document.createElement('iframe'); f.id = 'iface-frame'; f.setAttribute('sandbox', 'allow-scripts'); f.setAttribute('referrerpolicy', 'no-referrer'); f.srcdoc = html;
+    wrap.append(bar, f); document.body.append(wrap);
+    ui.iface = { name, frame: f };
+  }
+  function closeInterface() { document.getElementById('iface-wrap')?.remove(); ui.iface = null; }
+  addEventListener('message', (e) => {
+    const m = e.data; const f = ui.iface?.frame;
+    if (!f || e.source !== f.contentWindow || !m || m.clu !== 'request') return;
+    send({ type: 'panel_iface', op: 'request', name: ui.iface.name, id: m.id, action: String(m.action ?? ''), args: m.args ?? {} });
+  });
+  function ifaceMessage(m) {
+    if (m.op === 'page') { if (m.error) note(m.error, true); else openInterface(m.name, m.html, m.title, m.version); }
+    else if (m.op === 'reply') ui.iface?.frame.contentWindow?.postMessage({ clu: 'reply', id: m.id, ...(m.error ? { error: m.error } : { value: m.value }) }, '*');
+  }
+  function builtPage() {
+    const B = state.built ?? [];
+    const row = (it) => el('li', { className: 'item mem', id: `built-${it.name}` },
+      el('span', { className: 'text', dir: 'auto' }, it.title, el('small', { textContent: [it.active ? `on: ${it.active}` : 'not switched on', it.approved ? 'may change things' : 'reads only (changes need your approval)'].join(' · ') }),
+        el('ul', { className: 'list' }, ...it.versions.slice().reverse().map((v) => el('li', { className: 'item mem' }, el('span', { className: 'text' }, `${v.version} ${v.verified ? 'passed its checks' : 'failed its checks'}: ${v.request}`, el('small', { textContent: v.problems.join(' ') })))))),
+      el('span', { className: 'row-btns' },
+        it.active ? link('Open', () => send({ type: 'panel_iface', op: 'open', name: it.name }), { k: `bopen:${it.name}` }) : null,
+        !it.approved && it.versions.some((v) => v.verified) ? link('Approve', () => send({ type: 'panel_iface', op: 'approve', name: it.name }), { k: `bapprove:${it.name}`, aria: `Let ${it.title} change things` }) : null,
+        it.active ? link('Roll back', () => send({ type: 'panel_iface', op: 'rollback', name: it.name }), { k: `brollback:${it.name}` }) : null));
+    return [
+      el('div', { className: 'mhead' }, el('h2', { textContent: 'Built' })),
+      el('p', { className: 'why wrap', textContent: 'Interfaces I built for myself when you asked ("Build a new control interface for my AI family"). Each was checked in a browser before it was switched on; every version is kept. One that can change things waits for your approval.' }),
+      B.length ? el('ul', { className: 'list', id: 'built-list' }, ...B.map(row)) : el('p', { className: 'empty', textContent: 'Nothing built yet.' }),
+    ];
+  }
   // CLU: the AI family (family.mjs): each member with its body (family-body.js) in the state it's in, what it's for,
   // its task queue and what it remembers; create one, change one, give one a task, pause, resume, retire (kept).
   function familyPage() {
@@ -1718,7 +1755,7 @@
   }
 
   // ---------------------------------------------------------------- render
-  const PANES = { home, memory, archive: archivePage, family: familyPage, abilities: abilitiesPage, model: modelPage, personality: personalityPage, appearance: appearancePage, speaking: speakingPage, listening: listeningPage, shortcuts: shortcutsPage, general: generalPage, about: aboutPage, whatsnew: whatsNewPage };
+  const PANES = { home, memory, archive: archivePage, family: familyPage, built: builtPage, abilities: abilitiesPage, model: modelPage, personality: personalityPage, appearance: appearancePage, speaking: speakingPage, listening: listeningPage, shortcuts: shortcutsPage, general: generalPage, about: aboutPage, whatsnew: whatsNewPage };
   // Pages by tab name, in a Map so no name can reach an object's built-in methods.
   const PAGES = new Map(Object.entries(PANES));
   // focusKey: what to focus after (a data-k, or an element id); otherwise whatever had focus keeps it.
@@ -1881,6 +1918,7 @@
       render(null, first);
       if (m.state.tab) show(m.state.tab, true); // opened for a reason (asked with nothing signed in: the Model page)
     }
+    else if (m.kind === 'iface') ifaceMessage(m);
     else if (m.kind === 'note') { note(m.text, m.bad, m.copy); if (ui.memSaved) { if (m.bad) { ui.memEdit = ui.memSaved.id; ui.memDraft = ui.memSaved.draft; render(); } ui.memSaved = null; } }
     else if (m.kind === 'copied' && m.which === 'problem') note(m.ok ? 'Copied the error details. Paste them into your report.' : "Couldn't copy the error details. Try Save diagnostics.", !m.ok);
     else if (m.kind === 'copied') {
@@ -1949,6 +1987,9 @@
       })(),
       memoryOpen: null,
       // CLU: the archive, as the sidecar sends it (archiveState).
+      // CLU: interfaces CLU built (the sidecar's interfaces.list()).
+      built: [{ name: 'family-control', title: 'family control interface', active: 'v2', approved: false, versions: [{ version: 'v1', verified: true, request: 'Build a new interactive control interface for managing my AI family.', at: at - 9e6, problems: [] }, { version: 'v2', verified: true, request: 'Make the cards bigger', at: at - 3e6, problems: [] }] },
+        { name: 'broken-dashboard', title: 'broken dashboard', active: null, approved: false, versions: [{ version: 'v1', verified: false, request: 'Build a broken dashboard', at: at - 1e6, problems: ['Page error: Unexpected token'] }] }],
       // CLU: the family, as the sidecar sends it (familyState).
       family: { styles: ['particles', 'mono', 'dither', 'ascii', 'pointillist', 'pixels', 'halftone'], shapes: ['hooded', 'orb', 'head', 'figure', 'glyph'], kinds: ['researcher', 'maker', 'organizer'], states: ['idle', 'speaking', 'thinking', 'working'],
         members: [

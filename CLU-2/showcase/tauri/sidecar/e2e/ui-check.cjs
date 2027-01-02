@@ -8,7 +8,7 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 const { chromium } = require('playwright');
 const ROOT = `file://${path.resolve(__dirname, '../../..')}`;
-const PAGES = ['home', 'memory', 'archive', 'family', 'abilities', 'model', 'personality', 'appearance', 'speaking', 'listening', 'shortcuts', 'general', 'about', 'whatsnew'];
+const PAGES = ['home', 'memory', 'archive', 'family', 'built', 'abilities', 'model', 'personality', 'appearance', 'speaking', 'listening', 'shortcuts', 'general', 'about', 'whatsnew'];
 const OLD = /Fish Audio|Gemini TTS|VoiceStudio|Voice provider|Fish|S2\.1|Drama 3/i;
 const ok = (m) => console.log(`  ok ${m}`);
 
@@ -167,6 +167,15 @@ const ok = (m) => console.log(`  ok ${m}`);
     assert.equal(made?.spec.name, 'Sentinel'); assert.equal(made.spec.body.style, 'halftone'); assert.equal(made.spec.purpose, 'guard the backups');
     assert.match(await m.innerText('#pane-family'), /Retired[\s\S]*Mira \(retired\)/);
     ok('family: bodies drawn in every style and state; queue and memory shown; a task and a new member sent; retired kept apart');
+    // Built (Project Evolve's interfaces): versions and their checks listed; open, approve, roll back sent to CLU.
+    await m.click('#nav-built'); await m.waitForTimeout(400);
+    assert.match(await m.innerText('#built-family-control'), /family control interface[\s\S]*on: v2[\s\S]*v2 passed its checks: Make the cards bigger[\s\S]*v1 passed its checks/);
+    assert.match(await m.innerText('#built-broken-dashboard'), /not switched on[\s\S]*v1 failed its checks[\s\S]*Unexpected token/);
+    assert.equal(await m.$('[data-k="bopen:broken-dashboard"]'), null, 'a broken one has no Open');
+    msent.length = 0;
+    for (const k of ['bopen:family-control', 'bapprove:family-control', 'brollback:family-control']) { await m.click(`[data-k="${k}"]`); await m.waitForTimeout(150); }
+    assert.deepEqual(msent.filter((x) => x.type === 'panel_iface').map((x) => [x.op, x.name]), [['open', 'family-control'], ['approve', 'family-control'], ['rollback', 'family-control']]);
+    ok('built: each interface with its versions and checks; a broken one never openable; open, approve and roll back sent to CLU');
     // The archive (Archive: the original CLU's People, Timeline and Documents views).
     await m.click('#nav-archive'); await m.waitForTimeout(400);
     await m.click('[data-k="popen:p1"]'); await m.waitForTimeout(300);

@@ -38,6 +38,7 @@ const FIRST = [
   'render.test.mjs',
   'library.test.mjs',
   'dossier.test.mjs',
+  'evolve-interface.test.mjs',
   'diagram.test.mjs',
   'chem.test.mjs',
   'science.test.mjs',

@@ -177,6 +177,15 @@ jobs:
           node e2e/team-research.mjs --out "$RUNNER_TEMP/team.json"
           python3 -c "import json; d=json.load(open('$RUNNER_TEMP/team.json')); print('TEAM CHECKS', json.dumps(d['checks']), 'in', d['seconds'], 's')"
 
+      - name: Intelligence dossiers on the live web (real model)
+        if: matrix.part == 'dossier'
+        working-directory: CLU-2/showcase/tauri/sidecar
+        run: |
+          ( while true; do echo "$(date -u +%H:%M:%S) $(ps -eo rss,args --no-headers | awk '/ollama (serve|runner)/ && !/awk/ {o+=$1} /sidekick.mjs/ && !/awk/ {s+=$1} END {printf "ollama=%d sidecar=%d", o/1024, s/1024}') load=$(cut -d' ' -f1 /proc/loadavg)"; sleep 15; done ) > "$RUNNER_TEMP/dossier-memory.log" &
+          node e2e/dossier-live.mjs --out "$RUNNER_TEMP/dossier.json"
+          echo "== memory (MB) and load, max:"; awk '{for(i=2;i<=NF;i++){split($i,a,"="); if(a[2]+0>m[a[1]]) m[a[1]]=a[2]+0}} END {for(k in m) print k, m[k]}' "$RUNNER_TEMP/dossier-memory.log"
+          echo "cpu: $(nproc) cores, $(awk '/MemTotal/ {printf "%.1f GB", $2/1048576}' /proc/meminfo) RAM"
+
       - name: Latency of the local model (Ollama directly and through FCC)
         if: matrix.part == 'bench'
         working-directory: CLU-2/showcase/tauri/sidecar

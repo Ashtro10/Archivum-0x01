@@ -3043,6 +3043,13 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     const b = imageBackends(h);
     return familyTurn({ kind: 'say', text: `${describeHardware(h)}\nFor pictures I'd use, best first: ${b.map((x) => `${x.build}${x.measured != null ? ` (${x.measured} s measured)` : ' (not measured here)'}`).join(', ')}.${hardwareMove ? ' (This is a different computer from the last one I ran on.)' : ''}` }, text);
   }
+  // CLU: a question about "the dossier": its evidence, looked up here, goes to the model with the question (a small
+  // model doesn't reliably pick the dossier tool), to be answered only from it, with the source ids.
+  let dossierNote = '';
+  if (turnWords && !news && !intro && !companionOn() && /\b(?:the|my|this|that|your|our) (?:intelligence )?dossier\b/i.test(turnWords)) {
+    const did = lastDossier || dossiers.list().find((x) => x.status === 'complete')?.id || dossiers.list()[0]?.id;
+    if (did) { try { const r = dossiers.ask(did, turnWords); dossierNote = `(Evidence from dossier ${did} on "${r.dossier.subject}" (${r.dossier.sources} sources, ${r.dossier.status}). Answer only from it, citing [source ids]; say where sources disagree, and say so if it doesn't cover the question.\n${r.passages.map((p) => `[${p.source}] ${p.title} (${p.evidence}${p.canon ? `; canon: ${p.canon}` : ''}) ${p.url}\n${p.text.slice(0, 700)}`).join('\n\n')}${r.claims.length ? `\nClaims: ${r.claims.map((c) => `${c.status}: ${c.versions.map((v) => `${v.when} [${v.sources.join(', ')}]`).join(' vs ')}`).join('; ')}` : ''})`; logLine('dossier_ask', { id: did, passages: r.passages.length }); } catch (e) { console.error('dossier', e); } }
+  }
   // CLU: "Investigate …", "build a dossier on …": started at once in the background (dossier.mjs), no model call.
   if (turnWords && !news && !intro && !image && !companionOn() && persona() === 'clu' && /^(?:please\s+)?(?:investigate|build (?:me )?an? (?:intelligence )?dossier (?:on|about)|compile (?:an? )?(?:intelligence )?(?:dossier|report) (?:on|about)|do an? (?:deep|full) investigation (?:of|into))\b/i.test(turnWords.trim())) {
     lastDossier = dossiers.investigate(turnWords);
@@ -3202,7 +3209,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     lastLookup = plan ? plan.query : '';
     const factNote = plan ? await researchFirst(plan, research, controller.signal, turn) : '';
     if (plan) mark('research');
-    const sent = `${brief ? `${asked}\n(${brief.note})` : asked}${factNote ? `\n${factNote}` : ''}`;
+    const sent = `${brief ? `${asked}\n(${brief.note})` : asked}${factNote ? `\n${factNote}` : ''}${dossierNote ? `\n${dossierNote}` : ''}`;
     // An area snap rides along as an image in the same message.
     const content = image ? [{ type: 'text', text: `${sent}\n(Attached: the area of the screen I ${note ? 'marked' : 'selected'}.${note ? ` ${note}` : ''})` }, image] : sent;
     // CLU 2: Conversation Mode (convo.mjs): a request that needs no tools is answered on a short, tool-free prompt;

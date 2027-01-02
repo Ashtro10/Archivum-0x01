@@ -149,3 +149,41 @@ export function continuityAsked(text) {
   for (const [re, universe, continuity] of CHOICE) if (re.test(t)) return { universe, continuity };
   return null;
 }
+
+// ---------------------------------------------------------------- evidence classes for dossiers
+const PEER = ['doi.org', 'nature.com', 'science.org', 'sciencedirect.com', 'springer.com', 'link.springer.com', 'wiley.com', 'onlinelibrary.wiley.com', 'ncbi.nlm.nih.gov', 'pubmed.ncbi.nlm.nih.gov', 'jstor.org', 'acm.org', 'dl.acm.org', 'ieee.org', 'ieeexplore.ieee.org', 'pnas.org', 'cell.com', 'thelancet.com', 'nejm.org', 'plos.org', 'journals.plos.org'];
+const PREPRINT = ['arxiv.org', 'biorxiv.org', 'medrxiv.org', 'ssrn.com', 'openreview.net'];
+const NEWS = ['reuters.com', 'apnews.com', 'bbc.co.uk', 'bbc.com', 'nytimes.com', 'theguardian.com', 'washingtonpost.com', 'wsj.com', 'ft.com', 'economist.com', 'bloomberg.com', 'cnn.com', 'npr.org', 'aljazeera.com', 'theverge.com', 'wired.com', 'arstechnica.com', 'techcrunch.com', 'nature.com/news'];
+const SECONDARY = ['wikipedia.org', 'britannica.com', 'history.com', 'smithsonianmag.com', 'nationalgeographic.com', 'computerhistory.org', 'stanford.edu', 'plato.stanford.edu'];
+/**
+ * A dossier source's evidence class. Real world: primary source, official institutional source, peer-reviewed
+ * research, preprint (not yet peer-reviewed), reputable secondary source, news report, community discussion,
+ * unverified claim, speculation. Fiction (a universe profile): official canon (the rights holder or publisher),
+ * official supplementary material, licensed adaptation, community reference (not canon), fan theory or community
+ * speculation, fan fiction, unverified; and the text's own flags (Legends, retcon, alternate continuity, non-canon).
+ * → { label, canon?, flags? }
+ */
+export function evidenceClass(url, { tier = 5, universe = null, text = '' } = {}) {
+  const h = host(url);
+  if (String(url).startsWith('document:')) return { label: 'your document' };
+  const flags = [];
+  const t = String(text).slice(0, 20000);
+  if (/\bLegends\b[^.]{0,60}\b(continuity|non-canon|expanded universe)|\bnon-canon(ical)?\b/i.test(t)) flags.push('non-canon or Legends material mentioned');
+  if (/\bretcon(ned|s)?\b/i.test(t)) flags.push('retcon mentioned');
+  if (/\balternate (universe|continuity|timeline)|\bwhat if\b|\belseworlds?\b/i.test(t)) flags.push('alternate continuity mentioned');
+  if (universe) {
+    const c = classify(url, { universe, reliabilityTier: tier });
+    const label = { 1: 'official canon (rights holder)', 2: 'official canon (creator or publisher)', 3: 'licensed adaptation (its own continuity)', 4: 'official supplementary material', 5: 'secondary source about the fiction', 6: 'community reference (not canon; check what it cites)', 7: 'fan theory or community speculation', 8: 'fan fiction or fan-made', 9: 'unverified' }[c.level];
+    return { label, canon: c.level <= 2 ? 'canon' : c.level === 3 ? 'licensed' : c.level === 4 ? 'supplementary' : c.level <= 6 ? 'reference' : c.level === 8 ? 'fan-made' : 'unverified', ...(flags.length ? { flags } : {}) };
+  }
+  if (FANFIC.some((d) => on(h, d))) return { label: 'speculation or fan-created' };
+  if (PEER.some((d) => on(h, d))) return { label: 'peer-reviewed research' };
+  if (PREPRINT.some((d) => on(h, d))) return { label: 'preprint (not yet peer-reviewed)' };
+  if (NEWS.some((d) => on(h, d.split('/')[0]))) return { label: 'news report' };
+  if (/(^|\.)(gov|mil)(\.[a-z]{2})?$|(^|\.)europa\.eu$|(^|\.)un\.org$|(^|\.)who\.int$|(^|\.)edu$|(^|\.)ac\.[a-z]{2}$/.test(h)) return { label: 'official institutional source' };
+  if (SECONDARY.some((d) => on(h, d))) return { label: 'reputable secondary source' };
+  if (DISCUSSION.some((d) => (d.endsWith('.') ? h.startsWith(d) : on(h, d))) || /(^|\.)(fandom\.com|stackexchange\.com|stackoverflow\.com|medium\.com|substack\.com)$/.test(h)) return { label: 'community discussion' };
+  if (tier === 1) return { label: 'primary source' };
+  if (tier <= 3) return { label: 'reputable secondary source' };
+  return { label: 'unverified claim' };
+}

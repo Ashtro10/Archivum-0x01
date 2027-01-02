@@ -316,6 +316,11 @@ export function searchCap(tool, turnNow, max = SEARCHES_PER_REQUEST) {
 
 export function createTools({ allowActions, ui, ask, openUrl, onCommitments, focus = null, firedReminders = () => [], showList, fmtWhen, commitmentsText, userName, onPlan = () => {}, speak = () => false, onHandoff = () => {}, watchClicks = () => {}, onInkGone = () => {}, askShell = async () => ({ ok: false, error: 'Roamies isn\'t running.' }), workdir = HOME, own = null, sideSearch = async () => null, pointScale = () => 'pixels', shotMax = () => 1568, onResearchTiming = () => {}, skipAllow = () => false, jobs = null, skills = null, saveAvatarPin = () => {}, editBackupDir = null, onToolStop = () => {}, saveScene = null, saveDiagram = null, chem = null, saveInteractive = null, searxngUrl = () => process.env.CLU_SEARXNG_URL || null , canon = () => ({})}) {
   const webFetch = createWebFetchTool(undefined, { guardUrl: guardFetch });
+  // CLU: the search engines themselves, before research's ranking and reading (dossier.mjs runs its own).
+  const rawWebSearch = createWebSearchTool(undefined, async (req) => {
+    const side = sideSearchFor(await Promise.resolve().then(sideSearch).catch(() => null));
+    return side ? side(req) : null;
+  });
   // Relative paths (and run_command) start in workdir: ~/Roamies for the chat, its own folder for an agent.
   const at = (p) => { const s = String(p ?? ''); return /^~(?=$|\/|\\)/.test(s) || path.isAbsolute(s) || /^[a-z]:[\\/]/i.test(s) ? s : path.join(workdir, s); };
   const where = workdir === HOME ? "the user's home folder" : `its working folder (${workdir})`;
@@ -1243,10 +1248,7 @@ A drawing stays until it's cleared, the window changes or the next one replaces 
     // CLU 2: search results ranked by source and read (research.mjs), with the same fetch tool and its safety checks.
     // CLU 2: at most SEARCHES_PER_REQUEST searches in one request (the app's own lookup search counts): a small model
     // otherwise searches again and again for minutes instead of answering from what it found.
-    searchCap(withResearch(createWebSearchTool(undefined, async (req) => {
-      const side = sideSearchFor(await Promise.resolve().then(sideSearch).catch(() => null));
-      return side ? side(req) : null;
-    }), webFetch, { guard: guardFetch, wikiApi: true, onTiming: (t) => onResearchTiming(t), searxng: () => searxngUrl(), canon: () => canon(), render: (url, o) => renderPage(url, { ...o, guard: guardFetch }) }), () => turn),
+    searchCap(withResearch(rawWebSearch, webFetch, { guard: guardFetch, wikiApi: true, onTiming: (t) => onResearchTiming(t), searxng: () => searxngUrl(), canon: () => canon(), render: (url, o) => renderPage(url, { ...o, guard: guardFetch }) }), () => turn),
     // CLU 2: the model's own web_fetch reads Wikimedia pages through their API too (their robot policy refuses it otherwise).
     withWikimediaFetch(webFetch, { guard: guardFetch }),
     {
@@ -1479,7 +1481,7 @@ A drawing stays until it's cleared, the window changes or the next one replaces 
     exists: (p) => existsSync(p),
     onStop: (reason) => onToolStop(reason),
   });
-  return { tools: tools.map(guard.wrap), hands, whereNow, frontNow, frontBounds, ink: inkEvents, nextTurn: () => ++turn, guard,
+  return { rawWebSearch, webFetch, tools: tools.map(guard.wrap), hands, whereNow, frontNow, frontBounds, ink: inkEvents, nextTurn: () => ++turn, guard,
     // A new conversation: no file counts as looked at yet.
     forgetSeen: () => seen.clear() };
 }

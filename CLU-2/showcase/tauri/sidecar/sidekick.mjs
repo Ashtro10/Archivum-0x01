@@ -58,6 +58,10 @@ import { handoffNote } from './quote.mjs';
 import { DELEGATE_MODES, SUBAGENTS, activeCrew, crewText, delegateNote, findSubagent } from './subagents.mjs';
 import { UNIVERSES, continuityAsked } from './sourceclass.mjs';
 import { calc, calcAsked, describeResult } from './calc.mjs';
+import { createDossiers } from './dossier.mjs';
+import { parseResults, rankResults, readPage, searxngSearch, wikiSearch } from './research.mjs';
+import { dossierHtml } from './dossier-report.mjs';
+import { renderPage } from './render.mjs';
 import { EFFECTS, applyEffect } from './effects.mjs';
 import { describeHardware, detect as detectHardware, imageBackends, remember as rememberHardware } from './hardware.mjs';
 import { BODY_STATES, KINDS as FAMILY_KINDS, SHAPES as FAMILY_SHAPES, STYLES as FAMILY_STYLES, createFamily, familyAssignAsked, familyCreateAsked, familyListAsked } from './family.mjs';
@@ -961,7 +965,7 @@ const userName = (() => {
 // The open request's voice, if replies are spoken: draw's beat lines are said on it, in order with the reply.
 let turnVoice = null;
 let onToolStop = null; // set for the request under way: the tool guard (toolguard.mjs) ended it
-const { tools, hands, whereNow, frontNow: frontData, frontBounds, ink, nextTurn, forgetSeen } = createTools({
+const { rawWebSearch, webFetch: rawWebFetch, tools, hands, whereNow, frontNow: frontData, frontBounds, ink, nextTurn, forgetSeen } = createTools({
   saveScene: ({ title, parts }) => saveScene({ dir: path.join(STORE_DIR, 'scenes'), title, parts }), // CLU Stage 5
   saveDiagram: ({ mark }) => saveDiagram({ dir: path.join(STORE_DIR, 'diagrams'), mark }), // CLU: editable flowcharts
   canon: () => config.canon ?? {}, // CLU: the continuity chosen for each fictional universe (sourceclass.mjs)
@@ -1148,6 +1152,51 @@ agents.loaded.then(() => {
   }
   family.pump();
 }).catch((e) => console.error('family', e));
+// CLU: intelligence dossiers (dossier.mjs): investigations in the background, with the research pipeline's own
+// search (the engines, the reference wikis, SearXNG when set up), page reading (the browser for pages that need
+// JavaScript), the user's imported documents, and the background model for entities and relationships.
+const dossierSearch = async (q, { signal } = {}) => {
+  const [raw, wikis, sx] = await Promise.all([
+    Promise.resolve(rawWebSearch.execute({ query: q, max_results: 8 }, { signal, toolCallId: `dossier-${Date.now()}` })).catch(() => ''),
+    wikiSearch(q, { signal, guard: guardFetch }).catch(() => []),
+    (config.searxngUrl || process.env.CLU_SEARXNG_URL) ? searxngSearch(q, { base: config.searxngUrl || process.env.CLU_SEARXNG_URL, signal }).catch(() => []) : [],
+  ]);
+  const parsed = parseResults(typeof raw === 'string' ? raw : raw?.content ?? '');
+  return rankResults([...parsed, ...wikis, ...sx].map((r, i) => ({ ...r, rank: r.rank ?? i + 1 })), q).map((r) => ({ url: r.url, title: r.title, snippet: r.snippet, tier: r.tier, rank: r.rank }));
+};
+const dossiers = createDossiers({
+  dir: path.join(DATA_DIR, 'dossiers'), search: dossierSearch,
+  read: (url, { signal } = {}) => readPage(rawWebFetch, url, { signal, toolCallId: `dossier-read-${Date.now()}` }, 15_000, { guard: guardFetch, wikiApi: true, render: (u, o) => renderPage(u, { ...o, guard: guardFetch }) }),
+  model: (args) => backgroundModel(undefined, 'dossier_call')(args),
+  docs: (subject) => documents.search(subject, { limit: 4 }),
+  log: (k, d) => logLine(k, d),
+  onProgress: (id, e) => {
+    logLine('dossier_progress', { id, kind: e.kind, ms: e.ms ?? null, n: e.dossier?.sources ?? e.candidates ?? e.done ?? null });
+    if (e.kind === 'first-findings') say(`First findings on ${e.dossier.subject}: ${e.dossier.sources} sources read so far (${Math.round(e.ms / 1000)} s). I'm carrying on in the background.`);
+    else if (e.kind === 'complete') say(`The dossier on ${e.dossier.subject} is ready: ${e.dossier.summary} Ask me anything about it.${e.dossier.report ? ` The interactive report: ${e.dossier.report}` : ''}`);
+    else if (e.kind === 'failed') say(`The investigation of ${e.dossier.subject} stopped: it's kept, and I can carry on with it.`, 'concerned');
+    panel();
+  },
+});
+dossiers.setReportWriter(dossierHtml);
+setTimeout(() => { try { dossiers.resumeAll(); } catch (e) { console.error('dossier', e); } }, 8000).unref?.();
+let lastDossier = null;
+tools.push({
+  name: 'dossier',
+  description: 'Intelligence dossiers: investigate a subject in depth (many sources read, not snippets; claims with their evidence and status; contradictions kept; entities, relationships, a timeline; an interactive report), in the background. Actions: start (topic: the whole request in the user\'s words); status (id, or the latest); ask (question, id optional: answered from the collected evidence, each passage with its source: cite them); list; cancel. Use it when they ask to investigate, research in depth, compile or build a dossier, not for a quick fact.',
+  parameters: z.object({ action: z.enum(['start', 'status', 'ask', 'list', 'cancel']), topic: z.string().max(1200).optional(), question: z.string().max(600).optional(), id: z.string().max(40).optional() }),
+  async execute(a) {
+    if (companionOn()) throw new Error(COMPANION_REFUSAL);
+    const id = a.id || lastDossier || dossiers.list()[0]?.id;
+    if (a.action === 'start') { if (!a.topic) throw new Error('topic is needed.'); lastDossier = dossiers.investigate(a.topic); const d = dossiers.get(lastDossier); return `Started dossier ${lastDossier} on "${d.subject}" (in the background). Questions: ${d.questions.join('; ')}. The first findings come in a few seconds; tell them it's under way.`; }
+    if (a.action === 'list') return dossiers.list().map((d) => `${d.id}: ${d.subject} (${d.status}, ${d.sources} sources)`).join('\n') || 'No dossiers yet.';
+    if (!id) throw new Error('No dossier yet: start one.');
+    if (a.action === 'cancel') { dossiers.cancel(id); return `Stopped ${id}; what it has is kept.`; }
+    if (a.action === 'status') return JSON.stringify(dossiers.summary(id));
+    const r = dossiers.ask(id, a.question ?? '');
+    return `From dossier ${id} (${r.dossier.subject}, ${r.dossier.sources} sources, ${r.dossier.status}). Answer only from these, citing [source id] and saying where sources disagree or nothing was found:\n${r.passages.map((p) => `[${p.source}] ${p.title} (${p.evidence}${p.canon ? `; canon: ${p.canon}` : ''}) ${p.url}\n${p.text}`).join('\n\n')}${r.claims.length ? `\n\nClaims: ${r.claims.map((c) => `${c.status}: ${c.versions.map((v) => `${v.when} "${v.text.slice(0, 160)}" [${v.sources.join(', ')}]`).join(' vs ')}`).join('\n')}` : ''}`;
+  },
+});
 // CLU: local image effects (effects.mjs) on a picture the user has or CLU made: a new file, the original untouched.
 tools.push({
   name: 'image_effect',
@@ -2697,6 +2746,13 @@ async function coreChange(r, model, ctl) {
   if (m) say(m);
   menu();
 }
+// CLU: a one-off call on the background route, for work that wants JSON back (Evolve, dossiers): thinking off on a
+// model on this computer (noThinkFetch, as Conversation Mode), the local time allowance.
+function backgroundModel(signal, tag = 'evolve_call') {
+  return async ({ system, text }) => { const r = await sideRoute(); const quick = onThisComputer() && serverFor(servers(), config.model)?.id !== FCC.id;
+    const seen = (inner) => async (url, init = {}) => { try { const j = JSON.parse(init.body); logLine(tag, { reasoning: j.reasoning_effort ?? null }); } catch { /* not JSON */ } return inner(url, init); };
+    return (await oneShot({ ...r, ...(quick ? { chatThinking: null, fetch: seen(noThinkFetch(r.fetch ?? plainTransport, { log: (k, d) => logLine(k, d) })) } : {}), system, text, signal, timeoutMs: onThisComputer() ? LOCAL_STALL_MS : 120_000 })).text; };
+}
 async function evolveInBackground(task) {
   const ctl = new AbortController(), job = evolveJob = { ctl, task }, t0 = Date.now();
   try {
@@ -2986,6 +3042,12 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     const h = hardwareNow ?? await detectHardware({ dataDir: DATA_DIR });
     const b = imageBackends(h);
     return familyTurn({ kind: 'say', text: `${describeHardware(h)}\nFor pictures I'd use, best first: ${b.map((x) => `${x.build}${x.measured != null ? ` (${x.measured} s measured)` : ' (not measured here)'}`).join(', ')}.${hardwareMove ? ' (This is a different computer from the last one I ran on.)' : ''}` }, text);
+  }
+  // CLU: "Investigate …", "build a dossier on …": started at once in the background (dossier.mjs), no model call.
+  if (turnWords && !news && !intro && !image && !companionOn() && persona() === 'clu' && /^(?:please\s+)?(?:investigate|build (?:me )?an? (?:intelligence )?dossier (?:on|about)|compile (?:an? )?(?:intelligence )?(?:dossier|report) (?:on|about)|do an? (?:deep|full) investigation (?:of|into))\b/i.test(turnWords.trim())) {
+    lastDossier = dossiers.investigate(turnWords);
+    const d = dossiers.get(lastDossier);
+    return familyTurn({ kind: 'say', text: `Investigating ${d.subject}${d.universe ? ` (canon rules: ${UNIVERSES[d.universe].name})` : ''}. I'm searching ${d.questions.length} angles side by side and reading the best sources, not just their snippets; first findings in a few seconds, the full dossier in the background. You can keep talking to me meanwhile.` }, text);
   }
   // CLU: the continuity for a fictional universe ("use Star Wars Legends"), kept in settings (sourceclass.mjs).
   { const k = turnWords && !news && !intro && !image ? continuityAsked(turnWords) : null;

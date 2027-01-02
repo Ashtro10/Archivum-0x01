@@ -116,7 +116,8 @@ assert.match(side, /hidden: \(name, words = '', msgs = \[\]\) => [^\n]*\|\| !too
 assert.match(side, /LITE_TOOLS\.has\(t\.name\) && toolRecord\.isOn\(t\.name\)/);
 assert.match(side, /const toolsShown = \(\) => `[^`]*toolRecord\.off\(\)/, 'a switch change rebuilds the cached agent');
 assert.match(src('agentrun.mjs'), /\.filter\(\(t\) => !off\.has\(t\.name\)\)/);
-assert.match(src('agents.mjs'), /off: config\.toolsOff\?\.\(\) \?\? \[\]/);
+// The owner's turned-off tools reach every agent; a family member's own limits are added to them, never instead.
+assert.match(src('agents.mjs'), /off: \[\.\.\.\(config\.toolsOff\?\.\(\) \?\? \[\]\), \.\.\.\(a\.toolsOff \?\? \[\]\)\]/);
 ok('switched off: hidden from every tool list (full, local, lite), refused at run time, withheld from agents');
 
 // 9. The record never reaches a prompt: only the panel and about_roamies (counts and names) read it.

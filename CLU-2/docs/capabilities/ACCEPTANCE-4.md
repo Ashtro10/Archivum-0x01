@@ -15,10 +15,10 @@ Nothing here was run on a physical laptop.
 
 | Test | What | Result | Kind |
 | ---- | ---- | ------ | ---- |
-| A | Imperium of Man dossier | Ran to completion, with faults found and fixed (below). **Re-run pending** | real-model, CI |
-| B | AI 1950–2027 dossier | Ran to completion, with faults found and fixed (below). **Re-run pending** | real-model, CI |
+| A | Imperium of Man dossier | **Passed its checks on the second run**, after fixes. Weaknesses remain (below) | real-model, CI |
+| B | AI 1950–2027 dossier | **Passed its checks on the second run**: 14 sources. One off-topic search fixed after it | real-model, CI |
 | C | Mixed document folder | **Passed:** 7 formats, classification, search, duplicates, secrets, folder untouched. OCR: Windows CI | unit (real files) + Windows CI |
-| D | Warden, with Scout → Warden → Reviewer | Built and unit-tested. **Live run pending** (`e2e/family-live.mjs`, the family part) | unit; real-model CI pending |
+| D | Warden, with Scout → Warden → Reviewer | First live run: **not run**, because the test left agents switched off. Fixed; **re-run pending** | unit; real-model CI |
 | E | "Build a new interactive control interface…", then changed | **Passed** with the real model | real-model, container |
 | F | Hardware | Detection, backend order, free memory and the loaded model reported. CI resource sampling fixed (below) | unit + CI |
 | G | Portability | Drive letters and a second folder on Windows CI (earlier milestone). **No second physical computer** | Windows CI only |
@@ -56,8 +56,55 @@ Nothing here was run on a physical laptop.
      before (an exact quote); it is still never the model's words alone.
 4. **Junk entities** (Human, Imperial, Roman, American). **Fix:** common words and demonyms are filtered.
 
-**Not met:** B read 7 sources. The brief's earlier milestone asked for ten or more independent sources. The top-up
-reading is meant to help. It's not verified until the re-run.
+## Test A and B: the second live run (CI run 53236062809, commit `ad3ac5c`)
+
+| | A: first run | A: second | B: first run | B: second |
+|---|---|---|---|---|
+| Sources read | 9 of 18 | 9 of 30 | 7 of 10 | **14 of 36** |
+| Relationships | 0 | **41** | 5 | **104** |
+| Claims | 10 | 6 | 2 | **13** |
+| Timeline events | 11 | 7 | 13 | **31** (1950–2026) |
+| False contradictions | 1 | **0** | 0 | 0 |
+| First findings | 3 s | 3 s | 3 s | 3 s |
+| Complete | 870 s | 662 s | 851 s | 993 s |
+| Follow-up | 141 s | 88 s | — | 53 s |
+
+**Provenance, real quotes and read citations:** all yes, both runs.
+
+**A's sources are now all about the fiction:**
+
+- Wikipedia;
+- the Warhammer 40k Fandom wiki;
+- Wargamer;
+- Hammerlore;
+- Warhammer Guild.
+
+**A's main entities:** the Imperium, the Emperor of Mankind, Primarch Roboute Guilliman, the Great Crusade, the Horus
+Heresy, Terra. **Sample relationships:** "Emperor of Mankind founded Imperium of Man", "Roboute Guilliman leads
+Senatorum Imperialis". Each stands on a sentence of source s3.
+
+**B:**
+
+- **Sources** include PubMed Central, Stanford, the BBC, NPR and IBM.
+- **Main entities:** John McCarthy, Marvin Minsky, the MIT AI Lab, Alan Turing, the Dartmouth Conference, Shakey the
+  Robot.
+
+**Still weak, said plainly:**
+
+- **B's "disputed claims" search** brought in legal arbitration pages ("JAMS Artificial Intelligence Dispute Rules").
+  It is now "controversies and debates" (`4620a9d`) and hasn't been re-run since.
+- **Lexicanum, the main canon reference wiki, couldn't be read** (three pages). So A stands on Fandom, Wikipedia and
+  fan sites. Its claims are all "unverified": there are no two reliable sites, and no official Games Workshop page was
+  read.
+- **A's timeline has few in-universe dates** (7 events), and its summary's year range shows only the real-world
+  dates of publication.
+- **No second verified claim on either run.** Verification needs two independent reliable sites to agree.
+
+**Resources during the second run** (4 cores, 15.6 GB, Linux CI):
+
+- **The sidecar:** at most 263 MB.
+- **Load:** at most 4.24.
+- **Ollama:** the sampler didn't count its model runner (fixed in `4620a9d`), so its memory isn't known for this run.
 
 ## Test C: the document folder (`test/folderimport.test.mjs`)
 
@@ -96,7 +143,19 @@ a text receipt and an exact copy of it; a PNG receipt; a hidden file, `node_modu
 3. prints each handoff, each agent's files, and Warden's memory and record;
 4. restarts CLU and checks that Warden is still there.
 
-**Result: pending.**
+**First live run** (CI run 53236062809):
+
+- **What worked:**
+  - Warden was created in the chat in 0.3 s, as a "maker", and listed after a restart;
+  - the chain was read as three steps (scout, warden, reviewer) with no model call.
+- **What failed:** the first step didn't start. The test's settings left "Allow File Edits & Commands" off, which
+  agents need, and CLU refused, rightly. The driver then waited 150 minutes and exited 0.
+- **The fix** (`3724ffb`):
+  - the setting is on;
+  - the driver stops waiting when the team can't start;
+  - it exits 1 when the work wasn't done;
+  - CLU's refusal now speaks to the user.
+- **Result: re-run pending.**
 
 ## Test E: self-evolution of an interface (real-model, container, `results/interface-live-container.json`)
 

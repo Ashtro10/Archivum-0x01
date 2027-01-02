@@ -200,7 +200,7 @@ export function createDossiers({ dir, search, read, model = null, docs = null, n
     const subject = t.split(/[.;:]|\b(?:distinguish|separate|compare|and build|build)\b/i)[0].trim() || t;
     const c = coreOf(subject), u = UNIVERSE_WORDS[universeOf(topic)]?.[0];
     const q = (x) => (u && !x.toLowerCase().includes(u.toLowerCase()) ? `${x} ${u}` : x);
-    return { subject, core: c, questions: [q(c), q(`history of ${c}`), q(`${c} timeline`), q(`${c} key events`), q(`${c} key people and organisations`), q(`${c} milestones`), q(`${c} disputed claims`)] };
+    return { subject, core: c, questions: [q(c), q(`history of ${c}`), q(`${c} timeline`), q(`${c} key events`), q(`${c} key people and organisations`), q(`${c} milestones`), q(`${c} controversies and debates`)] };
   }
 
   /** Is this page about the subject? Its core words in it more than in passing, and (fiction) its universe named. */

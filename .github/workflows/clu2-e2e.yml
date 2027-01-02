@@ -180,14 +180,19 @@ jobs:
       - name: The AI family at work on the live web (real model)
         if: matrix.part == 'family'
         working-directory: CLU-2/showcase/tauri/sidecar
-        run: node e2e/family-live.mjs --out "$RUNNER_TEMP/family.json"
+        run: |
+          ( set +e +o pipefail; while true; do echo "$(date -u +%H:%M:%S) $(ps -eo rss,args --no-headers | awk '/ollama (serve|runner)/ && !/awk/ {o+=$1} /sidekick.mjs/ && !/awk/ {s+=$1} END {printf "ollama=%d sidecar=%d", o/1024, s/1024}') load=$(cut -d' ' -f1 /proc/loadavg)"; sleep 15; done ) > "$RUNNER_TEMP/family-memory.log" &
+          node e2e/family-live.mjs --out "$RUNNER_TEMP/family.json"
+          echo "== samples: $(wc -l < "$RUNNER_TEMP/family-memory.log")"
+          echo "== memory (MB) and load, max:"; awk '{for(i=2;i<=NF;i++){split($i,a,"="); if(a[2]+0>m[a[1]]) m[a[1]]=a[2]+0}} END {for(k in m) print k, m[k]}' "$RUNNER_TEMP/family-memory.log"
 
       - name: Intelligence dossiers on the live web (real model)
         if: matrix.part == 'dossier'
         working-directory: CLU-2/showcase/tauri/sidecar
         run: |
-          ( while true; do echo "$(date -u +%H:%M:%S) $(ps -eo rss,args --no-headers | awk '/ollama (serve|runner)/ && !/awk/ {o+=$1} /sidekick.mjs/ && !/awk/ {s+=$1} END {printf "ollama=%d sidecar=%d", o/1024, s/1024}') load=$(cut -d' ' -f1 /proc/loadavg)"; sleep 15; done ) > "$RUNNER_TEMP/dossier-memory.log" &
+          ( set +e +o pipefail; while true; do echo "$(date -u +%H:%M:%S) $(ps -eo rss,args --no-headers | awk '/ollama (serve|runner)/ && !/awk/ {o+=$1} /sidekick.mjs/ && !/awk/ {s+=$1} END {printf "ollama=%d sidecar=%d", o/1024, s/1024}') load=$(cut -d' ' -f1 /proc/loadavg)"; sleep 15; done ) > "$RUNNER_TEMP/dossier-memory.log" &
           node e2e/dossier-live.mjs --out "$RUNNER_TEMP/dossier.json"
+          echo "== samples: $(wc -l < "$RUNNER_TEMP/dossier-memory.log")"; tail -3 "$RUNNER_TEMP/dossier-memory.log"
           echo "== memory (MB) and load, max:"; awk '{for(i=2;i<=NF;i++){split($i,a,"="); if(a[2]+0>m[a[1]]) m[a[1]]=a[2]+0}} END {for(k in m) print k, m[k]}' "$RUNNER_TEMP/dossier-memory.log"
           echo "cpu: $(nproc) cores, $(awk '/MemTotal/ {printf "%.1f GB", $2/1048576}' /proc/meminfo) RAM"
 
@@ -195,7 +200,7 @@ jobs:
         if: matrix.part == 'bench'
         working-directory: CLU-2/showcase/tauri/sidecar
         run: |
-          ( while true; do echo "$(date -u +%H:%M:%S) $(ps -eo rss,args --no-headers | awk '/ollama (serve|runner)/ && !/awk/ {o+=$1} /free_claude_code/ && !/awk/ {f+=$1} END {printf "ollama=%d fcc=%d", o/1024, f/1024}') used=$(free -m | awk '/Mem:/ {print $3}')"; sleep 2; done ) > "$RUNNER_TEMP/memory.log" 2>&1 &
+          ( set +e +o pipefail; while true; do echo "$(date -u +%H:%M:%S) $(ps -eo rss,args --no-headers | awk '/ollama (serve|runner)/ && !/awk/ {o+=$1} /free_claude_code/ && !/awk/ {f+=$1} END {printf "ollama=%d fcc=%d", o/1024, f/1024}') used=$(free -m | awk '/Mem:/ {print $3}')"; sleep 2; done ) > "$RUNNER_TEMP/memory.log" 2>&1 &
           node e2e/bench.mjs --model "$MODEL" --fcc-model "${E2E_PRIMARY#local/fcc/}" --out "$RUNNER_TEMP/bench.json"
           ollama ps
           echo "== memory (MB), max:"; awk '{for(i=2;i<=NF;i++){split($i,a,"="); if(a[2]+0>m[a[1]]) m[a[1]]=a[2]+0}} END {for(k in m) print k, m[k]}' "$RUNNER_TEMP/memory.log"
@@ -215,7 +220,7 @@ jobs:
           # no_slot: the control run, without the chat-first slot (localslot.mjs), to show what it prevents.
           CLU2_NO_SLOT: ${{ matrix.no_slot && '1' || '' }}
         run: |
-          ( while true; do echo "$(date -u +%H:%M:%S) $(ps -eo rss,args --no-headers | awk '/ollama (serve|runner)/ && !/awk/ {o+=$1} /free_claude_code/ && !/awk/ {f+=$1} /sidekick.mjs/ && !/awk/ {n+=$1} END {printf "ollama=%d fcc=%d sidecar=%d", o/1024, f/1024, n/1024}') used=$(free -m | awk '/Mem:/ {print $3}')"; sleep 5; done ) > "$RUNNER_TEMP/memory.log" 2>&1 &
+          ( set +e +o pipefail; while true; do echo "$(date -u +%H:%M:%S) $(ps -eo rss,args --no-headers | awk '/ollama (serve|runner)/ && !/awk/ {o+=$1} /free_claude_code/ && !/awk/ {f+=$1} /sidekick.mjs/ && !/awk/ {n+=$1} END {printf "ollama=%d fcc=%d sidecar=%d", o/1024, f/1024, n/1024}') used=$(free -m | awk '/Mem:/ {print $3}')"; sleep 5; done ) > "$RUNNER_TEMP/memory.log" 2>&1 &
           export E2E_FCC_PID="$FCC_PID" E2E_OLLAMA_LOG="$RUNNER_TEMP/ollama.log"
           # route: FCC (the app's default) or the same model straight from Ollama.
           if [ "${{ matrix.route }}" = "direct" ]; then export E2E_PRIMARY="local/ollama/$MODEL"; fi

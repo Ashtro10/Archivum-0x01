@@ -339,9 +339,9 @@ for (;;) {
   const all = ['read_file', 'list_files', 'search_files', 'write_file', 'run_command', 'web_search', 'web_fetch', 'find_files', 'edit_file', 'draw', 'take_screenshot'].map((name) => ({ name }));
   const names = (type) => toolsFor(type, all).map((t) => t.name);
   const by = Object.fromEntries(SUBAGENTS.map((s) => [s.id, names(s.type)]));
-  for (const id of ['builder', 'writer']) { assert.ok(by[id].includes('edit_file')); assert.ok(by[id].includes('find_files')); }
+  for (const id of ['builder', 'writer', 'archivist']) { assert.ok(by[id].includes('edit_file')); assert.ok(by[id].includes('find_files')); }
   for (const id of ['scout', 'reviewer', 'tidier']) { assert.ok(!by[id].includes('edit_file'), `${id} has no edit_file`); assert.ok(by[id].includes('find_files')); }
-  assert.equal(SUBAGENTS.length, 5);
+  assert.equal(SUBAGENTS.length, 6);
   assert.deepEqual(Object.keys(TYPE_TOOLS).sort(), ['maker', 'organizer', 'researcher']);
   const { tools } = createTools({ ...base, allowActions: () => true, ask: noop });
   assert.ok(tools.some((t) => t.name === 'edit_file') && tools.some((t) => t.name === 'find_files'), 'the chat (primary agent) has both');

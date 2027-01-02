@@ -1,0 +1,87 @@
+{
+ "model": "local/ollama/qwen3-4b-clu:latest",
+ "totalS": 781,
+ "build": {
+  "reply": "Building that: I'll write the interactive control interface, check it in a browser against a stand-in of me (it must load, show real content, ask me for data and have working buttons), and switch it on if it passes. It shows on the Built page.",
+  "s": 405,
+  "name": "interactive-control-interface",
+  "versions": [
+   {
+    "version": "v1",
+    "verified": true,
+    "tries": 2,
+    "ms": 404624,
+    "writes": [
+     "family.assign"
+    ],
+    "problems": []
+   }
+  ],
+  "active": null,
+  "checks": [
+   "evolve_interface_check {\"name\":\"interactive-control-interface\",\"version\":\"v1\",\"round\":1,\"ok\":false,\"problems\":[\"Page error: warden is not defined\",\"Page error: warden is not defined\",\"Page error: warden is not defined\"],\"calls\":[\"family.list\"]}",
+   "evolve_interface_check {\"name\":\"interactive-control-interface\",\"version\":\"v1\",\"round\":2,\"ok\":true,\"problems\":[],\"calls\":[\"family.list\",\"dossier.list\",\"family.assign\"]}"
+  ],
+  "saidAfter": [
+   "The interactive control interface (v1) passed its checks, and it can change things (family.list, dossier.list, family.assign), so it waits for your approval on the Built page.",
+   "One interface is being built already; I'll do this one after it.",
+   "The interactive control interface is ready (v2, checked in 369 s): open it on the Built page."
+  ]
+ },
+ "opened": {
+  "version": "v1",
+  "hasBridge": true,
+  "hasCsp": true,
+  "bytes": 6895
+ },
+ "bridge": {
+  "readOk": true,
+  "readMembers": [
+   "Warden"
+  ],
+  "writeRefusedBeforeApproval": true,
+  "writeReply": {
+   "kind": "iface",
+   "op": "reply",
+   "id": 485170318,
+   "error": "This interface needs your approval (Built page) before it can change things."
+  },
+  "writeAfterApproval": {
+   "kind": "iface",
+   "op": "reply",
+   "id": 444470330,
+   "value": {
+    "id": "warden",
+    "state": "paused"
+   }
+  },
+  "wardenStateAfter": "paused"
+ },
+ "change": {
+  "reply": "Changing the interactive control interface: a new version from the current one, checked the same way; the old one stays, to go back to.",
+  "s": 370,
+  "versions": [
+   {
+    "version": "v1",
+    "verified": true,
+    "tries": 2,
+    "problems": []
+   },
+   {
+    "version": "v2",
+    "verified": true,
+    "tries": 1,
+    "problems": []
+   }
+  ],
+  "activeBefore": "v2"
+ },
+ "rollback": {
+  "activeAfter": "v1",
+  "from": "v2"
+ },
+ "files": [
+  "v1",
+  "v2"
+ ]
+}

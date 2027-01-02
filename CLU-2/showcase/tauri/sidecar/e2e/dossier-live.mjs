@@ -69,4 +69,8 @@ for (const c of CASES) {
 }
 fs.writeFileSync(OUT, JSON.stringify(results, null, 1));
 child.kill();
-process.exit(0);
+// The job fails when a dossier didn't complete, or any item lacks its source, a quote isn't in its source, or a citation
+// names a source that wasn't read.
+const bad = results.filter((r) => r.status !== 'complete' || !r.allHaveProvenance || !r.quotesAllReal || !r.citationsAllRead);
+console.log(bad.length ? `DOSSIERS: FAILED (${bad.map((r) => r.id).join(', ')})` : 'DOSSIERS: PASSED');
+process.exit(bad.length ? 1 : 0);

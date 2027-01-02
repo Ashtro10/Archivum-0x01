@@ -15,7 +15,7 @@ const MODEL = process.env.MODEL;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'clu-family-')), DATA = path.join(tmp, 'CLU 2', 'Data');
 fs.mkdirSync(DATA, { recursive: true }); fs.mkdirSync(path.join(tmp, '.gg'), { recursive: true });
-fs.writeFileSync(path.join(DATA, 'settings.json'), JSON.stringify({ onboarded: true, setupVersion: 2, voice: false, sound: false, fccOff: true, provider: 'local', model: `local/ollama/${MODEL}`, routing: 'manual', hybrid: false,
+fs.writeFileSync(path.join(DATA, 'settings.json'), JSON.stringify({ onboarded: true, setupVersion: 2, voice: false, sound: false, fccOff: true, provider: 'local', model: `local/ollama/${MODEL}`, routing: 'manual', hybrid: false, allowActions: true,
   localServers: [{ id: 'ollama', label: 'Ollama', baseUrl: 'http://127.0.0.1:11434/v1' }] }));
 let child = null, buf = '', turn = null;
 const send = (o) => child.stdin.write(`${JSON.stringify(o)}\n`);
@@ -39,7 +39,8 @@ const made = await ask('Create a new AI family member called Warden who organise
 console.log(`create (${made.ms} ms): ${made.reply}`);
 const chain = await ask("Have Scout find out when the International Space Station's first module was launched and what it was, reading real sources, then Warden organise Scout's evidence into a structured record with the source of each fact, then Reviewer check Warden's record against the sources and report any mistakes.");
 console.log(`chain (${chain.ms} ms): ${chain.reply}`);
-while (Date.now() - t0 < 150 * 60_000 && !logs().some((l) => / team_end /.test(l))) await sleep(10_000);
+// Until the team ends, or it couldn't start (a first step that failed at once ends nothing).
+while (Date.now() - t0 < 150 * 60_000 && !logs().some((l) => / team_end /.test(l)) && !logs().some((l) => / team_step /.test(l) && /"step":1/.test(l) && /"failed"/.test(l))) await sleep(10_000);
 const lines = logs().filter((l) => / (team_[a-z]+|agent_(start|end)) /.test(l));
 console.log('== handoffs (log):'); for (const l of lines) console.log(l.slice(0, 300));
 const agentsDir = path.join(tmp, 'CLU 2', 'Agents'), files = {};
@@ -61,4 +62,8 @@ const checks = {
 };
 console.log('FAMILY CHECKS', JSON.stringify(checks), 'in', Math.round((Date.now() - t0) / 1000), 's');
 fs.writeFileSync(OUT, JSON.stringify({ checks, seconds: Math.round((Date.now() - t0) / 1000), create: made.reply, chain: chain.reply, memory }, null, 1));
-child.kill(); process.exit(0);
+child.kill();
+// The job fails when the family didn't do the work (CI then shows it).
+const passed = checks.wardenCreated && checks.teamEnded && checks.scoutDone && checks.wardenDone && checks.reviewerRan && checks.wardenWroteRecord && checks.wardenMemoryHasRun && checks.afterRestart.listed;
+console.log(passed ? 'FAMILY: PASSED' : 'FAMILY: FAILED');
+process.exit(passed ? 0 : 1);

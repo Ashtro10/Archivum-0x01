@@ -3025,7 +3025,8 @@ function familyTurn(f, text) {
     if (f.kind === 'create') {
       const m = family.create({ name: f.name, purpose: f.purpose, createdBy: 'user' });
       const missing = [!m.purpose && 'what they are for', 'their personality and rules', 'how they should look (a style: particles, dither, ASCII, pointillist, pixels or halftone; a shape; colours; or a reference image)'].filter(Boolean);
-      answer = `${m.name} is now part of the family${m.purpose ? `, to ${m.purpose.replace(/^to\s+/i, '')}` : ''}. They have a body (${m.body.style}, ${m.body.shape}) on the Family page, their own memory, and a task queue. Tell me ${missing.join(', ')}, and I'll set them up. Give them work with "Ask ${m.name} to …".`;
+      const purp = m.purpose?.replace(/^(?:to|who)\s+/i, '') ?? '';
+      answer = `${m.name} is now part of the family${purp ? (/^\w+s\b/.test(purp) && !/^(?:news|analysis|research)\b/i.test(purp) ? `, ${m.name === 'I' ? '' : 'who '}${purp}` : `, to ${purp}`) : ''}. They have a body (${m.body.style}, ${m.body.shape}) on the Family page, their own memory, and a task queue. Tell me ${missing.join(', ')}, and I'll set them up. Give them work with "Ask ${m.name} to …".`;
     } else if (f.kind === 'say') { answer = f.text;
     } else if (f.kind === 'list') {
       const l = family.list();
@@ -3132,7 +3133,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
         try {
           const out = await send.execute({ title: steps[0].task.slice(0, 48), steps: steps.map((st, i) => ({ who: st.who, task: `${st.task}\n\n(Asked by ${userName || 'the user'}: "${String(text).slice(0, 600)}")`, after: i ? [i] : [] })) });
           return familyTurn({ kind: 'say', text: `On it: ${steps.map((st) => `${who.find(([id]) => id === st.who)[1]} will ${st.task}`).join(', then ')}. Each hands its result to the next; I'll tell you when it's done.` }, text);
-        } catch (e) { return familyTurn({ kind: 'say', text: `I couldn't set that up: ${e.message}` }, text); }
+        } catch (e) { const off = /switched off/i.test(e.message); return familyTurn({ kind: 'say', text: off ? 'I can\'t start that: the family and the specialists work with files and commands, and those are switched off. Turn on "Allow File Edits & Commands" in the tray menu, then ask again.' : `I couldn't set that up: ${e.message}` }, text); }
       }
     }
   }

@@ -33,6 +33,8 @@ export function toolsOffFor(p = {}) {
 export function kindFromPurpose(purpose = '') {
   const t = String(purpose).toLowerCase();
   if (/\b(build|code|program|write|draft|design|create|make|generate)\w*/.test(t)) return 'maker';
+  // Organising evidence, notes or records means writing them (a maker); organising files is moving them (an organizer).
+  if (/\b(organi[sz]e|sort|compile|record|summari[sz]e)\w*\b[^.]{0,40}\b(evidence|notes?|records?|research|information|findings|reports?|sources)\b/.test(t)) return 'maker';
   if (/\b(organi[sz]e|sort|tidy|file|archive|catalog|index|guard|protect|keep order)\w*/.test(t)) return 'organizer';
   return 'researcher';
 }

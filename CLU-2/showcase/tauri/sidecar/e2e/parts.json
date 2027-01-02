@@ -3,5 +3,6 @@
   {"part": "facts-lite", "model": "qwen3-vl:4b-instruct", "tests": "W1,W2,W3", "mode": "lite"},
   {"part": "facts-full", "model": "qwen3-vl:4b-instruct", "tests": "W1,W2,W3", "mode": "full", "slow": true},
   {"part": "team", "model": "qwen3-vl:4b-instruct"},
-  {"part": "dossier", "model": "qwen3-vl:4b-instruct"}
+  {"part": "dossier", "model": "qwen3-vl:4b-instruct"},
+  {"part": "family", "model": "qwen3-vl:4b-instruct"}
 ]

@@ -177,6 +177,11 @@ jobs:
           node e2e/team-research.mjs --out "$RUNNER_TEMP/team.json"
           python3 -c "import json; d=json.load(open('$RUNNER_TEMP/team.json')); print('TEAM CHECKS', json.dumps(d['checks']), 'in', d['seconds'], 's')"
 
+      - name: The AI family at work on the live web (real model)
+        if: matrix.part == 'family'
+        working-directory: CLU-2/showcase/tauri/sidecar
+        run: node e2e/family-live.mjs --out "$RUNNER_TEMP/family.json"
+
       - name: Intelligence dossiers on the live web (real model)
         if: matrix.part == 'dossier'
         working-directory: CLU-2/showcase/tauri/sidecar

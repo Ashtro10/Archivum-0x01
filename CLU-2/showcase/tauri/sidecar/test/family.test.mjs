@@ -96,7 +96,7 @@ ok('create, assign and list, in the user\'s words, without a model call (and not
 {
   // Boundaries, responsibilities, reliability; a team step run as a member.
   const { kindFromPurpose, toolsOffFor } = await import('../family.mjs');
-  assert.equal(kindFromPurpose('organise research evidence'), 'organizer'); assert.equal(kindFromPurpose('build small tools'), 'maker'); assert.equal(kindFromPurpose('watch the news'), 'researcher');
+  assert.equal(kindFromPurpose('organise research evidence'), 'maker'); assert.equal(kindFromPurpose('tidy my downloads folder'), 'organizer'); assert.equal(kindFromPurpose('build small tools'), 'maker'); assert.equal(kindFromPurpose('watch the news'), 'researcher');
   assert.deepEqual(toolsOffFor({ network: false, files: 'read', commands: false }).sort(), ['delete_file', 'edit_file', 'move_file', 'open', 'run_command', 'web_fetch', 'web_search', 'write_file']);
   const g = again.create({ name: 'Gate', purpose: 'keep the archive in order', responsibilities: ['File every report'], permissions: { network: false, files: 'read' } });
   assert.equal(g.kind, 'organizer');

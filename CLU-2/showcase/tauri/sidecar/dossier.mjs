@@ -355,6 +355,20 @@ export function createDossiers({ dir, search, read, model = null, docs = null, n
     d.timeline = d.events.filter((e) => e.year || e.era).sort((a, b) => (a.year ?? 0) - (b.year ?? 0)).slice(0, 200);
     const stats = []; for (const s of d.sources) for (const p of s.passages) for (const m of p.matchAll(/([^.]{0,80}?\b(\d[\d,.]*\s?(?:%|per cent|million|billion|thousand|km|kg|years?|soldiers|legions?|worlds|people))\b[^.]{0,60})/gi)) if (stats.length < 40) stats.push({ text: clean(m[1], 200), source: s.id });
     d.statistics = stats;
+    // A comparison of the main organisations and groups (factions, companies, institutions), from the evidence alone:
+    // how much the sources say about each, their dated events, their connections, and a claim with its source.
+    const groupish = entities.filter((e) => ['organisation', 'group'].includes(e.type)).slice(0, 8);
+    d.comparison = groupish.map((e) => {
+      const cs = claims.filter((c) => c.entities.includes(e.id));
+      const whens = cs.flatMap((c) => c.versions.map((v) => v.when)).filter(Boolean);
+      const years = whens.filter((w) => typeof w === 'number' || /^-?\d+$/.test(String(w))).map(Number);
+      const links = d.edges.filter((x) => x.a === e.id || x.b === e.id);
+      const top = cs.find((c) => c.status === 'verified') ?? cs[0];
+      return { id: e.id, name: e.name, type: e.type, mentions: e.count, sources: e.sources.length, claims: cs.length,
+        span: years.length ? [Math.min(...years), Math.max(...years)] : whens.length ? [whens[0], whens[whens.length - 1]] : null,
+        connected: links.map((x) => (x.a === e.id ? x.b : x.a)).map((id) => entities.find((y) => y.id === id)?.name).filter(Boolean).slice(0, 6),
+        claim: top ? { text: top.versions[0].text.slice(0, 220), source: top.versions[0].sources[0], status: top.status } : null };
+    });
     const types = new Set(entities.map((e) => e.type).filter(Boolean));
     d.missing = [...(d.sources.length < 5 ? [`Only ${d.sources.length} sources could be read: the picture is thin.`] : []), ...(!d.timeline.length ? ['No dated events found.'] : []), ...(['person', 'organisation', 'place'].filter((t) => model && !types.has(t)).map((t) => `No ${t === 'person' ? 'people' : `${t}s`} identified.`)), ...(d.sources.every((s) => s.reliability > 3) ? ['No reliable (official, reference or established) source was read.'] : []), ...(d.universe && !d.sources.some((s) => s.authority === 2) ? ["No source from the rights holder or publisher was read: nothing here is confirmed canon."] : [])];
     const verified = claims.filter((c) => c.status === 'verified').length;

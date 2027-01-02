@@ -85,6 +85,11 @@ assert.equal(D2.get(id3).status, 'complete'); assert.equal(D2.get(id3).sources.l
 ok('the page cache: a second investigation reads nothing again; cancelled part-way, then resumed after a restart, it completes');
 // The report, in a real browser
 const html = fs.readFileSync(d.report, 'utf8');
+// The comparison of organisations and groups: every row from sources that were read (the stand-in has the University
+// of Toronto and IBM typed as organisations by the model).
+assert.ok(d.comparison.length >= 1, JSON.stringify(d.entities.filter((e) => e.type === 'organisation').map((e) => e.name)));
+assert.ok(d.comparison.every((c) => c.sources >= 1 && (!c.claim || d.sources.some((x) => x.id === c.claim.source))), 'each row backed by sources that were read');
+assert.match(html, /id="compare"/);
 assert.ok(!/<script[^>]+src=|<link[^>]+stylesheet/i.test(html), 'everything inline: no external scripts or stylesheets');
 const { chromium } = await import('playwright');
 const { findBrowser } = await import('../render.mjs');

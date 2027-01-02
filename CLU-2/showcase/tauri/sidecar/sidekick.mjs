@@ -60,6 +60,7 @@ import { UNIVERSES, continuityAsked } from './sourceclass.mjs';
 import { calc, calcAsked, describeResult } from './calc.mjs';
 import { createDossiers } from './dossier.mjs';
 import { createInterfaces, interfaceAsked } from './evolve-interface.mjs';
+import { folderAllowed, folderAsked, importFolder } from './folderimport.mjs';
 import { parseResults, rankResults, readPage, searxngSearch, wikiSearch } from './research.mjs';
 import { dossierHtml } from './dossier-report.mjs';
 import { findBrowser, renderPage } from './render.mjs';
@@ -1224,9 +1225,9 @@ async function interfaceTurn(k, text) {
     try {
       while (busy) await new Promise((r) => setTimeout(r, 500));
       const r = await interfaces.build(k.request, { what: k.what, change: k.kind === 'change' ? k.change || k.request : null });
-      say(r.active ? `The ${k.what} is ready (${r.version}, checked in ${Math.round(r.ms / 1000)} s): open it on the Built page.` : r.needsApproval ? `The ${k.what} (${r.version}) passed its checks, and it can change things (${(r.calls ?? []).join(', ')}), so it waits for your approval on the Built page.` : `I couldn't make a ${k.what} that passes its checks (${r.tries} tries): ${r.problems.slice(0, 2).join(' ')} Nothing was switched on.`, r.active || r.needsApproval ? undefined : 'concerned');
+      say(r.active ? `The ${k.what} is ready (${r.version}, checked in ${Math.round(r.ms / 1000)} s): open it on the Built page.` : r.needsApproval ? `The ${k.what} (${r.version}) passed its checks, and it can change things (${(r.writes ?? []).join(', ')}), so it waits for your approval on the Built page.` : `I couldn't make a ${k.what} that passes its checks (${r.tries} tries): ${r.problems.slice(0, 2).join(' ')} Nothing was switched on.`, r.active || r.needsApproval ? undefined : 'concerned');
     } catch (e) { say(`The interface couldn't be built: ${e.message}`, 'concerned'); }
-    finally { panel(); }
+    finally { interfaceJob = null; panel(); }
   })();
 }
 // CLU: local image effects (effects.mjs) on a picture the user has or CLU made: a new file, the original untouched.
@@ -3074,7 +3075,11 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
   if (turnWords && !news && !intro && !image && /^(?:what|which)\b[^.?!]{0,30}\b(?:hardware|gpu|graphics|specs?|npu|processor|cpu)\b[^.?!]{0,40}\b(?:computer|pc|laptop|machine|this|have|got|running on)\b|^(?:what|which) (?:is|are) (?:my|this|your) (?:computer|pc|laptop|machine)'?s? (?:hardware|specs?)/i.test(turnWords.trim())) {
     const h = hardwareNow ?? await detectHardware({ dataDir: DATA_DIR });
     const b = imageBackends(h);
-    return familyTurn({ kind: 'say', text: `${describeHardware(h)}\nFor pictures I'd use, best first: ${b.map((x) => `${x.build}${x.measured != null ? ` (${x.measured} s measured)` : ' (not measured here)'}`).join(', ')}.${hardwareMove ? ' (This is a different computer from the last one I ran on.)' : ''}` }, text);
+    // What's in use now: free memory, CLU's own, and the models the local model server has loaded (its own status).
+    let loaded = '';
+    try { const base = (servers().find((x) => /11434/.test(x.baseUrl ?? '')) ?? servers()[0])?.baseUrl?.replace(/\/v1\/?$/, ''); if (base) { const ps = await fetch(`${base}/api/ps`, { signal: AbortSignal.timeout(1500) }).then((r) => r.json()); loaded = (ps.models ?? []).map((m) => `${m.name} (${(m.size / 2 ** 30).toFixed(1)} GB${m.size_vram ? `, ${(m.size_vram / 2 ** 30).toFixed(1)} GB on the GPU` : ', on the CPU'})`).join(', '); } } catch { /* not an Ollama server, or not running */ }
+    const now = `Now: ${(os.freemem() / 2 ** 30).toFixed(1)} GB of ${(os.totalmem() / 2 ** 30).toFixed(1)} GB free; CLU itself uses ${Math.round(process.memoryUsage().rss / 2 ** 20)} MB; ${loaded ? `the model server has loaded ${loaded}` : 'no local model is loaded'}; ${agents.running()} background agent${agents.running() === 1 ? '' : 's'} working.`;
+    return familyTurn({ kind: 'say', text: `${describeHardware(h)}\n${now}\nFor pictures I'd use, best first: ${b.map((x) => `${x.build}${x.measured != null ? ` (${x.measured} s measured)` : ' (not measured here)'}`).join(', ')}.${hardwareMove ? ' (This is a different computer from the last one I ran on.)' : ''}` }, text);
   }
   // CLU: a question about "the dossier": its evidence, looked up here, goes to the model with the question (a small
   // model doesn't reliably pick the dossier tool), to be answered only from it, with the source ids.
@@ -3089,6 +3094,25 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     const d = dossiers.get(lastDossier);
     return familyTurn({ kind: 'say', text: `Investigating ${d.subject}${d.universe ? ` (canon rules: ${UNIVERSES[d.universe].name})` : ''}. I'm searching ${d.questions.length} angles side by side and reading the best sources, not just their snippets; first findings in a few seconds, the full dossier in the background. You can keep talking to me meanwhile.` }, text);
   }
+  // CLU: "Import the folder C:\Users\me\Receipts": every supported file in it into the documents library, read,
+  // classified, secrets removed; duplicates noticed; the folder itself only read (folderimport.mjs).
+  { const dirAsked = turnWords && !companionOn() && persona() === 'clu' ? folderAsked(turnWords) : null;
+    if (dirAsked) {
+      const p = dirAsked.replace(/^~(?=[\\/])/, os.homedir());
+      const a = folderAllowed(p);
+      if (!a.ok) return familyTurn({ kind: 'say', text: a.why }, text);
+      familyTurn({ kind: 'say', text: `Importing the documents in ${a.path}: each is read, classified and made searchable, with passwords and keys removed first. The folder itself isn't changed.` }, text);
+      importFolder(documents, a.path).then((r) => {
+        logLine('folder_import', { files: r.imported.length, duplicates: r.duplicates.length, skipped: r.skipped.length, unsupported: r.unsupported, ms: r.ms });
+        const cats = {}; for (const x of r.imported) cats[x.category ?? 'other'] = (cats[x.category ?? 'other'] ?? 0) + 1;
+        const secrets = r.imported.filter((x) => x.removed).length;
+        say([`${r.imported.length} document${r.imported.length === 1 ? '' : 's'} imported from ${path.basename(a.path)}${r.imported.length ? ` (${Object.entries(cats).map(([k, n]) => `${n} ${k}`).join(', ')})` : ''}.`,
+          r.duplicates.length ? `${r.duplicates.length} already there.` : '', secrets ? `Passwords or keys were removed from ${secrets} before indexing.` : '',
+          r.skipped.length ? `Not imported: ${r.skipped.slice(0, 3).map((x) => `${path.basename(x.rel)} (${x.why})`).join('; ')}.` : '', r.unsupported ? `${r.unsupported} file${r.unsupported === 1 ? ' is' : 's are'} of a kind I can't read.` : ''].filter(Boolean).join(' '));
+        panel();
+      }).catch((e) => say(`The folder couldn't be imported: ${e.message}`, 'concerned'));
+      return;
+    } }
   // CLU Project Evolve: "Build a new control interface for my AI family", "change the control interface so …".
   { const k = turnWords && !news && !intro && !image && !companionOn() && persona() === 'clu' ? interfaceAsked(turnWords) : null; if (k) return interfaceTurn(k, text); }
   // CLU: the continuity for a fictional universe ("use Star Wars Legends"), kept in settings (sourceclass.mjs).

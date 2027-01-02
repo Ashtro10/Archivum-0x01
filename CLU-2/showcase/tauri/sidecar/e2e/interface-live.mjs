@@ -43,10 +43,15 @@ const r1 = await ask('Build a new interactive control interface for managing my 
 const ms1 = await waitBuilt(1);
 const reg1 = registry(); const name = reg1 ? Object.keys(reg1.interfaces)[0] : null; const rec1 = name ? reg1.interfaces[name] : null;
 const checks1 = logs().filter((l) => / evolve_interface_check /.test(l)).map((l) => l.slice(25, 400));
+// A change through the bridge before the owner approves: refused. Then the owner approves (as the Built page does).
+const verifiedV1 = !!rec1?.versions?.some((v) => v.verified);
+const write = verifiedV1 ? await bridge(name, 'family.pause', { id: 'warden' }) : null;
+if (verifiedV1 && !rec1.active) { send({ type: 'panel_iface', op: 'approve', name }); await sleep(1500); }
 let v1Page = null;
-if (rec1?.active) { send({ type: 'panel_iface', op: 'open', name }); await sleep(1500); v1Page = replies.get(`page:${name}`); }
-const read = rec1?.active ? await bridge(name, 'family.list') : null;
-const write = rec1?.active ? await bridge(name, 'family.pause', { id: 'warden' }) : null;
+if (verifiedV1) { send({ type: 'panel_iface', op: 'open', name }); await sleep(1500); v1Page = replies.get(`page:${name}`); }
+const read = verifiedV1 ? await bridge(name, 'family.list') : null;
+const writeAfter = verifiedV1 ? await bridge(name, 'family.pause', { id: 'warden' }) : null;
+const wardenPaused = (() => { try { return JSON.parse(fs.readFileSync(path.join(DATA, 'family', 'members.json'), 'utf8')).members.find((m) => m.id === 'warden')?.state; } catch { return null; } })();
 const r2 = rec1 ? await ask(`Change the ${rec1.title} so that each member also shows how many tasks it has done.`) : null;
 const ms2 = rec1 ? await waitBuilt(2) : null;
 const reg2 = registry(); const rec2 = name ? reg2?.interfaces[name] : null;
@@ -58,7 +63,7 @@ const result = {
   model: MODEL, totalS: Math.round((Date.now() - T0) / 1000),
   build: { reply: r1.reply.slice(0, 300), s: Math.round(ms1 / 1000), name, versions: rec1?.versions.map((v) => ({ version: v.version, verified: v.verified, tries: v.tries, ms: v.ms, writes: v.writes, problems: v.problems })), active: rec1?.active ?? null, checks: checks1, saidAfter: says.filter((s) => /ready|passed its checks|couldn't make/i.test(s.text)).map((s) => s.text) },
   opened: v1Page ? { version: v1Page.version, hasBridge: /window, 'CLU'/.test(v1Page.html ?? ''), hasCsp: /Content-Security-Policy/.test(v1Page.html ?? ''), bytes: (v1Page.html ?? '').length } : null,
-  bridge: { readOk: !!read && !read.error && Array.isArray(read.value), readMembers: read?.value?.map?.((m) => m.name) ?? null, writeRefusedBeforeApproval: !!write?.error && /approval/.test(write.error), writeReply: write ?? null },
+  bridge: { readOk: !!read && !read.error && Array.isArray(read.value), readMembers: read?.value?.map?.((m) => m.name) ?? null, writeRefusedBeforeApproval: !!write?.error && /approval/.test(write.error), writeReply: write ?? null, writeAfterApproval: writeAfter ?? null, wardenStateAfter: wardenPaused },
   change: rec2 ? { reply: r2?.reply.slice(0, 300), s: Math.round((ms2 ?? 0) / 1000), versions: rec2.versions.map((v) => ({ version: v.version, verified: v.verified, tries: v.tries, problems: v.problems })), activeBefore } : null,
   rollback: rec3 ? { activeAfter: rec3.active, from: activeBefore } : null,
   files: name ? fs.readdirSync(path.join(DATA, 'evolution', 'interfaces', name)) : [],

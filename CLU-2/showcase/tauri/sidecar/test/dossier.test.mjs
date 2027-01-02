@@ -13,7 +13,7 @@ const PAGES = {
   'https://en.wikipedia.org/wiki/History_of_artificial_intelligence': '# History of artificial intelligence\n\nAlan Turing published "Computing Machinery and Intelligence" in 1950, which proposed the imitation game.\n\nThe Dartmouth workshop, organised by John McCarthy and Marvin Minsky, was held in 1956 and founded the field of AI research.\n\nIn 1997 IBM\'s Deep Blue defeated Garry Kasparov at chess.\n\nTuring also worked at Bletchley Park during the war.',
   'https://www.britannica.com/technology/artificial-intelligence': '# Artificial intelligence\n\nThe Dartmouth workshop of 1956, led by John McCarthy, is often said to have founded artificial intelligence as a discipline. Marvin Minsky and Claude Shannon attended.\n\nDeep Blue, built by IBM, defeated Garry Kasparov in 1997.',
   'https://someblog.example/ai-history': '# My AI history notes\n\nThe Dartmouth workshop founded AI in 1955, according to my notes from an old lecture I attended years ago. John McCarthy coined the term artificial intelligence for it.\n\nAdam Smith wrote about markets long before computers existed. John Smith blogs about AI every week.',
-  'https://www.nature.com/articles/ai-review': '# A review of deep learning\n\nIn 2012 AlexNet, built by Alex Krizhevsky and Geoffrey Hinton at the University of Toronto, won the ImageNet challenge.\n\nDeep learning was introduced into mainstream use after 2012.',
+  'https://www.nature.com/articles/ai-review': '# A review of deep learning\n\nDeep learning is the branch of artificial intelligence (AI) behind most recent progress.\n\nIn 2012 AlexNet, built by Alex Krizhevsky and Geoffrey Hinton at the University of Toronto, won the ImageNet challenge.\n\nDeep learning was introduced into mainstream use after 2012.',
 };
 let reads = 0, slow = false;
 const search = async (q) => Object.keys(PAGES).map((url, i) => ({ url, title: /^#\s+(.+)$/m.exec(PAGES[url])[1], snippet: 'a snippet', tier: /wikipedia|britannica/.test(url) ? 3 : /nature/.test(url) ? 2 : 5, rank: i + 1 }));
@@ -70,7 +70,7 @@ while (D.summary(id2).status === 'running') await new Promise((r) => setTimeout(
 assert.equal(reads, before, 'nothing read twice (the cache)'); assert.ok(D.get(id2).sources.every((s) => s.cached));
 fs.rmSync(path.join(dir, 'cache'), { recursive: true, force: true }); fs.mkdirSync(path.join(dir, 'cache'));
 slow = true;
-const id3 = D.investigate('Investigate machine learning history');
+const id3 = D.investigate('Investigate artificial intelligence history');
 await new Promise((r) => setTimeout(r, 500));
 D.cancel(id3);
 await new Promise((r) => setTimeout(r, 1500));
@@ -99,4 +99,39 @@ assert.match(await p.innerText('body'), /Contradictions \(1\)[\s\S]*1956[\s\S]*v
 await b.close();
 ok(`the report in Chromium: ${c.items} timeline events, a network of ${c.nodes} entities and ${c.links} links, the contradiction with both dates, no page errors`);
 fs.rmSync(dir, { recursive: true, force: true });
+{
+  // The faults seen on the live web (CI, case A): a real-world book called "Imperium" and Roman history read for the
+  // Imperium of Man; a dictionary page. Off-topic pages are dropped (and said), dictionaries never read.
+  const P = {
+    'https://warhammer40k.fandom.com/wiki/Imperium_of_Man': '# Imperium of Man\n\nThe Imperium of Man is the galactic empire of humanity in Warhammer 40,000, ruled by the Emperor of Mankind from Terra. During the Great Crusade the Emperor and his Primarchs reunited the scattered worlds of humanity. The Imperium of Man endured the Horus Heresy.',
+    'https://en.wikipedia.org/wiki/Imperium_(Yockey_book)': '# Imperium (Yockey book)\n\nImperium: The Philosophy of History and Politics is a book by Francis Parker Yockey, published in 1948. Willis Carto later promoted the book. The book argues for an imperium of the West. Critics described the imperium it imagined.',
+    'https://dictionary.cambridge.org/dictionary/english/imperium': '# imperium\n\nImperium of man: absolute power. The imperium of man over nature.',
+  };
+  let readsX = 0;
+  const DX = createDossiers({ dir: fs.mkdtempSync(path.join(os.tmpdir(), 'clu-dossier-x-')), search: async () => Object.keys(P).map((url, i) => ({ url, title: url, snippet: '', tier: 3, rank: i + 1 })), read: async (u) => { readsX++; return P[u] ?? null; }, concurrency: 2 });
+  const idx = DX.investigate('Investigate the history of the Imperium of Man. Distinguish official canon from fan-made information.');
+  for (let i = 0; i < 100 && DX.get(idx).status !== 'complete'; i++) await new Promise((r) => setTimeout(r, 50));
+  const dx = DX.get(idx);
+  assert.equal(dx.core, 'Imperium of Man'); assert.ok(dx.questions.every((q) => /Warhammer 40,000/.test(q)), dx.questions.join(' | '));
+  assert.deepEqual(dx.sources.map((x) => x.host), ['warhammer40k.fandom.com']);
+  assert.deepEqual(dx.offTopic, ['https://en.wikipedia.org/wiki/Imperium_(Yockey_book)']);
+  assert.equal(readsX, 2, 'the dictionary page is never read');
+  assert.ok(!dx.entities.some((e) => /Yockey|Carto/.test(e.name)));
+  ok('searches use the subject\'s core and its universe ("Imperium of Man Warhammer 40,000"); a real-world book called "Imperium" dropped as off topic; a dictionary never read');
+}
+{
+  // Two different events by the same subject are two claims, not one with two dates (CI, case A: Abaddon's 2nd and
+  // 5th Black Crusades were reported as a contradiction).
+  const { claimsFrom, resolveEntities, eventsIn } = await import('../dossier.mjs');
+  const ents = resolveEntities([{ name: 'Abaddon the Despoiler', count: 3 }, { name: 'Black Crusade', count: 3 }, { name: 'Eye of Terror', count: 2 }]);
+  const evs = [...eventsIn('In 597.M32, the Warmaster of Chaos, Abaddon the Despoiler, launched his 2nd Black Crusade against the Imperium.'), ...eventsIn('Abaddon the Despoiler launched his 5th Black Crusade out of the Eye of Terror in 723.M36, one of his largest.')].map((e, i) => ({ ...e, source: `s${i + 1}` }));
+  const cs = claimsFrom(evs, ents);
+  assert.equal(cs.length, 2, JSON.stringify(cs.map((c) => [c.verb, c.object])));
+  assert.ok(cs.every((c) => c.versions.length === 1), 'no contradiction');
+  const { groundQuote } = await import('../dossier.mjs');
+  const pass = ['Leman Russ was the Primarch of the Space Wolves. He fought beside Horus during the Great Crusade.'];
+  assert.equal(groundQuote({ a: 'Leman Russ', b: 'Space Wolves', quote: 'Leman Russ was Primarch of the Space Wolves' }, pass), 'Leman Russ was the Primarch of the Space Wolves.');
+  assert.equal(groundQuote({ a: 'Leman Russ', b: 'Ultramarines', quote: 'Leman Russ led the Ultramarines' }, pass), null);
+  ok('the 2nd and the 5th Black Crusade are two claims (no false contradiction); a relationship stands on a real sentence holding both names (the model\'s near-quote replaced by it), never on the model\'s words alone');
+}
 console.log('dossier tests: passed');

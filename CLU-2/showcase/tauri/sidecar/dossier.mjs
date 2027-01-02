@@ -19,9 +19,42 @@ export const normUrl = (u) => { try { const x = new URL(u); x.hash = ''; for (co
 const hostOf = (u) => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch { return ''; } };
 function writeAtomic(file, text) { const tmp = `${file}.${process.pid}.${randomBytes(3).toString('hex')}.tmp`; fs.writeFileSync(tmp, text); fs.renameSync(tmp, file); }
 
+// ---------------------------------------------------------------- relevance
+const STOP = new Set(['the', 'and', 'for', 'from', 'with', 'into', 'its', 'their', 'what', 'who', 'how']);
+const DICTIONARY = /(^|\.)(dictionary\.[a-z.]+|merriam-webster\.com|thesaurus\.com|wiktionary\.org|vocabulary\.com|collinsdictionary\.com|dictionary\.com|britannica\.com\/dictionary)$/i;
+/** Words that show a page is about a fictional universe (sourceclass.mjs's continuities), the first used in searches. */
+export const UNIVERSE_WORDS = {
+  warhammer40k: ['Warhammer 40,000', 'Warhammer', '40k', 'Primarch', 'Astartes', 'Games Workshop', 'Horus Heresy'],
+  starwars: ['Star Wars', 'Jedi', 'Sith', 'Lucasfilm'],
+  tolkien: ['Tolkien', 'Middle-earth', 'Silmarillion'],
+  marvel: ['Marvel'],
+  dc: ['DC Comics', 'DC Universe', 'Batman', 'Superman'],
+};
+/** The core of a subject, for searches and the relevance check: "the history of the Imperium of Man" → "Imperium of
+ *  Man"; "the development of artificial intelligence from 1950 to 2027" → "artificial intelligence". */
+export function coreOf(subject) {
+  return String(subject).replace(/^(?:the\s+)?(?:history|development|evolution|story|origins?|rise|timeline|background)\s+of\s+/i, '').replace(/^the\s+/i, '')
+    .replace(/\s+(?:from|between|since|in)\s+\d{3,4}(?:\s*(?:to|and|-|–)\s*\d{3,4})?\s*$/i, '').replace(/\s+\d{3,4}\s*(?:-|–|to)\s*\d{3,4}\s*$/, '').replace(/\s+(?:history|timeline|overview|background)$/i, '').trim() || String(subject).trim();
+}
+/** A relationship's evidence: the model's quote when it is in the passages, or else the one real sentence that holds
+ *  both names and most of the quote's words; never the model's words alone. → the real text, or null. */
+export function groundQuote(r, passages) {
+  const norm = (x) => String(x ?? '').toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, ' ').replace(/\s+/g, ' ').trim();
+  const all = passages.join(' ').replace(/\s+/g, ' '), q = String(r.quote ?? '').replace(/\s+/g, ' ').trim();
+  if (q.length > 8 && all.includes(q)) return q.slice(0, 300);
+  const a = norm(r.a), b = norm(r.b); if (!a || !b) return null;
+  const words = norm(q).split(' ').filter((w) => w.length > 3);
+  for (const sen of sentences(all)) {
+    const n = norm(sen);
+    if (!n.includes(a.split(' ').pop()) || !n.includes(b.split(' ').pop())) continue;
+    if (!words.length || words.filter((w) => n.includes(w)).length / words.length >= 0.6) return sen.slice(0, 300);
+  }
+  return null;
+}
+
 // ---------------------------------------------------------------- extraction (no model needed)
 const MONTHS = 'january|february|march|april|may|june|july|august|september|october|november|december';
-const EVENT_WORDS = /\b(founded|established|created|formed|born|died|killed|launched|released|published|invented|introduced|discovered|began|started|ended|won|defeated|signed|announced|acquired|merged|elected|appointed|declared|built|opened|closed|destroyed|betrayed|returned|arrived|invaded|captured)\b/i;
+const EVENT_WORDS = /\b(founded|established|created|formed|born|died|killed|launched|released|published|invented|introduced|discovered|began|started|ended|won|defeated|signed|announced|acquired|merged|elected|appointed|declared|built|opened|closed|destroyed|betrayed|returned|arrived|invaded|captured|developed|proposed|coined|demonstrated|held|organi[sz]ed|beat|became|led|wrote|described|achieved|unveiled|funded|trained|fought|waged|conquered|ruled|united|fell|crowned|ascended|rebelled|reunited|reorgani[sz]ed|split)\b/i;
 /** Sentences of a passage. */
 export const sentences = (text) => String(text ?? '').replace(/\s+/g, ' ').split(/(?<=[.!?])\s+(?=[A-Z0-9"“(])/).map((s) => s.trim()).filter((s) => s.length > 20 && s.length < 600);
 /** Dated events: a sentence with a year (or a full date) and something that happened. → [{ when, year, text }] */
@@ -111,14 +144,20 @@ export function claimsFrom(events, entities) {
     const subj = pos.find((p) => !/^['’]s\b/.test(ev.text.slice(p.end, p.end + 2)) && !/\b(?:by|of|with|from|to|for|against)\s+(?:the\s+)?$/i.test(ev.text.slice(Math.max(0, p.index - 12), p.index)));
     const subject = subj?.e.id ?? ents[0] ?? null;
     if (!subject) continue;
-    const k = `${subject}|${verb}`;
-    const c = claims.get(k) ?? { id: `c${sha(k).slice(0, 8)}`, subject, verb, entities: new Set(), versions: new Map() };
+    // What it was done to: the first name after the verb, with an ordinal or number before it ("his 2nd Black
+    // Crusade" and "his 5th Black Crusade" are different events, not one event with two dates).
+    const vAt = verbs[0]?.index ?? -1;
+    const objP = vAt >= 0 ? pos.find((p) => p.index > vAt && p.e.id !== subject) : null;
+    const ord = objP ? /\b(\d+(?:st|nd|rd|th)|first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|last|final)\s+(?:\w+\s+)?$/i.exec(ev.text.slice(Math.max(0, objP.index - 24), objP.index))?.[1]?.toLowerCase() : null;
+    const object = objP ? `${ord ? `${ord} ` : ''}${objP.e.id}` : '';
+    const k = `${subject}|${verb}|${object}`;
+    const c = claims.get(k) ?? { id: `c${sha(k).slice(0, 8)}`, subject, verb, object: object || null, entities: new Set(), versions: new Map() };
     ents.forEach((x) => c.entities.add(x));
     const when = ev.year ?? ev.era ?? ev.when;
     const v = c.versions.get(when) ?? { when, text: ev.text, sources: new Set() };
     v.sources.add(ev.source); c.versions.set(when, v); claims.set(k, c);
   }
-  return [...claims.values()].map((c) => ({ id: c.id, subject: c.subject, verb: c.verb, entities: [...c.entities], versions: [...c.versions.values()].map((v) => ({ ...v, sources: [...v.sources] })) }));
+  return [...claims.values()].map((c) => ({ id: c.id, subject: c.subject, verb: c.verb, object: c.object, entities: [...c.entities], versions: [...c.versions.values()].map((v) => ({ ...v, sources: [...v.sources] })) }));
 }
 
 /** A claim's standing from its sources' classes and hosts: verified needs two independent reliable sites agreeing. */
@@ -159,15 +198,32 @@ export function createDossiers({ dir, search, read, model = null, docs = null, n
   function questionsFor(topic) {
     const t = clean(topic, 200).replace(/^(?:investigate|research|look into|find out about|compile|build a dossier on)\s+/i, '').replace(/[.?!]+$/, '');
     const subject = t.split(/[.;:]|\b(?:distinguish|separate|compare|and build|build)\b/i)[0].trim() || t;
-    return { subject, questions: [subject, `${subject} timeline`, `${subject} history key events`, `${subject} key people and organisations`, `${subject} disputed OR controversy`] };
+    const c = coreOf(subject), u = UNIVERSE_WORDS[universeOf(topic)]?.[0];
+    const q = (x) => (u && !x.toLowerCase().includes(u.toLowerCase()) ? `${x} ${u}` : x);
+    return { subject, core: c, questions: [q(c), q(`history of ${c}`), q(`${c} timeline`), q(`${c} key events`), q(`${c} key people and organisations`), q(`${c} milestones`), q(`${c} disputed claims`)] };
   }
 
+  /** Is this page about the subject? Its core words in it more than in passing, and (fiction) its universe named. */
+  function onTopic(text, d) {
+    const t = String(text).toLowerCase().replace(/\s+/g, ' ');
+    const core = keyOf(d.core ?? coreOf(d.subject)), terms = core.split(' ').filter((w) => w.length > 2 && !STOP.has(w));
+    const count = (w) => t.split(w).length - 1;
+    // The phrase (or its acronym: "AI") at least twice, or in the page's title; or every word of it twice.
+    const acro = terms.length > 1 ? terms.map((w) => w[0]).join('').toUpperCase() : null;
+    const acroN = acro ? (String(text).match(new RegExp(`\\b${acro}\\b`, 'g')) ?? []).length : 0;
+    const title = String(text).split('\n').find((l) => l.trim())?.toLowerCase() ?? '';
+    const phrase = core.length > 3 && (count(core) + acroN >= 2 || title.includes(core));
+    const allTerms = terms.length > 0 && terms.every((w) => count(w) >= 2);
+    const uw = UNIVERSE_WORDS[d.universe];
+    const universeOk = !uw || uw.some((w) => t.includes(w.toLowerCase()));
+    return (phrase || allTerms) && universeOk;
+  }
   /** Starts (or resumes) an investigation. → the dossier's id at once; the work continues in the background. */
   function investigate(topic, { maxSources = 14, id = null } = {}) {
     let d = id ? load(id) : null;
     if (!d) {
       const q = questionsFor(topic);
-      d = { id: `d${now().toString(36)}${randomBytes(2).toString('hex')}`, topic: clean(topic, 600), subject: q.subject, universe: universeOf(topic), questions: q.questions,
+      d = { id: `d${now().toString(36)}${randomBytes(2).toString('hex')}`, topic: clean(topic, 600), subject: q.subject, core: q.core, universe: universeOf(topic), questions: q.questions,
         status: 'running', stage: 'searching', createdAt: now(), startedAt: now(), maxSources, candidates: [], sources: [], events: [], mentions: {}, aliases: [], relations: [], timings: {}, errors: [] };
       save(d);
     }
@@ -199,15 +255,23 @@ export function createDossiers({ dir, search, read, model = null, docs = null, n
     if (d.stage === 'reading') {
       const done = new Set(d.sources.map((s) => normUrl(s.url)));
       const perHost = new Map(); for (const s of d.sources) perHost.set(s.host, (perHost.get(s.host) ?? 0) + 1);
-      const todo = d.candidates.filter((c) => !done.has(normUrl(c.url)) && !c.failed).filter((c) => { const h = hostOf(c.url) || 'documents'; const n = perHost.get(h) ?? 0; if (n >= 2) return false; perHost.set(h, n + 1); return true; }).slice(0, Math.max(0, d.maxSources - d.sources.length));
+      const todo = d.candidates.filter((c) => !done.has(normUrl(c.url)) && !c.failed && !DICTIONARY.test(hostOf(c.url))).filter((c) => { const h = hostOf(c.url) || 'documents'; const n = perHost.get(h) ?? 0; if (n >= 2) return false; perHost.set(h, n + 1); return true; }).slice(0, Math.max(0, d.maxSources - d.sources.length));
       await pool(todo, concurrency, async (c) => {
         if (signal.aborted) return;
         const rec = c.local ? { text: c.local.text, retrieved: new Date(now()).toISOString(), cached: true } : await readCached(c.url, signal);
         if (!rec.text || rec.text.length < 200) { c.failed = true; d.errors.push(`couldn't read ${c.url}`); return; }
+        if (!c.local && !onTopic(rec.text, d)) { c.failed = true; (d.offTopic ??= []).push(c.url); return; }
         addSource(d, c, rec);
         save(d);
         if (d.sources.length === 3 || (d.sources.length === 1 && todo.length === 1)) { d.timings.firstFindingsMs = now() - t0; onProgress(d.id, { kind: 'first-findings', dossier: summary(d), ms: d.timings.firstFindingsMs }); }
       });
+      // Pages that failed or were off topic: the next candidates, until the dossier has its sources or none are left.
+      for (let round = 0; round < 3 && d.sources.length < d.maxSources && !signal.aborted; round++) {
+        const have = new Set(d.sources.map((s) => normUrl(s.url))); const ph = new Map(); for (const s of d.sources) ph.set(s.host, (ph.get(s.host) ?? 0) + 1);
+        const more = d.candidates.filter((c) => !have.has(normUrl(c.url)) && !c.failed && !c.tried && !DICTIONARY.test(hostOf(c.url))).filter((c) => { const h = hostOf(c.url) || 'documents'; const n = ph.get(h) ?? 0; if (n >= 2) return false; ph.set(h, n + 1); return true; }).slice(0, d.maxSources - d.sources.length);
+        if (!more.length) break;
+        await pool(more, concurrency, async (c) => { c.tried = true; if (signal.aborted) return; const rec = await readCached(c.url, signal); if (!rec.text || rec.text.length < 200) { c.failed = true; d.errors.push(`couldn't read ${c.url}`); return; } if (!onTopic(rec.text, d)) { c.failed = true; (d.offTopic ??= []).push(c.url); return; } addSource(d, c, rec); save(d); });
+      }
       if (signal.aborted) throw new Error('cancelled');
       d.stage = 'compiling'; d.timings.readMs = now() - t0; save(d);
     }
@@ -222,7 +286,7 @@ export function createDossiers({ dir, search, read, model = null, docs = null, n
             const j = JSON.parse(String(txt).replace(/^[^{]*/, '').replace(/[^}]*$/, ''));
             for (const e of (j.entities ?? []).slice(0, 25)) { const n = clean(e.name, 80); if (!n) continue; const m = d.mentions[n] ?? { count: 0, sources: [] }; m.type = m.type ?? ({ person: 'person', organisation: 'organisation', organization: 'organisation', place: 'place', event: 'event', object: 'object', work: 'work', group: 'organisation' }[String(e.type).toLowerCase()] ?? null); m.count += 1; if (!m.sources.includes(s.id)) m.sources.push(s.id); d.mentions[n] = m; for (const a of (e.aliases ?? []).slice(0, 6)) d.aliases.push([n, clean(a, 80)]); }
             // A relationship is kept only with words that are really in the source (no invented evidence).
-            for (const r of (j.relations ?? []).slice(0, 20)) { const q = clean(r.quote, 300); if (q.length > 8 && s.passages.join(' ').replace(/\s+/g, ' ').includes(q)) d.relations.push({ a: clean(r.a, 80), rel: clean(r.rel, 60), b: clean(r.b, 80), quote: q, source: s.id }); }
+            for (const r of (j.relations ?? []).slice(0, 20)) { const q = groundQuote(r, s.passages); if (q) d.relations.push({ a: clean(r.a, 80), rel: clean(r.rel, 60), b: clean(r.b, 80), quote: q, source: s.id }); }
           } catch (e) { d.errors.push(`extraction from ${s.host}: ${clean(e?.message, 120)}`); }
           s.modelDone = true; save(d);
           onProgress(d.id, { kind: 'compiling', done: d.sources.filter((x) => x.modelDone).length, of: d.sources.length });
@@ -243,7 +307,7 @@ export function createDossiers({ dir, search, read, model = null, docs = null, n
     const cls = classify(c.url, { universe: d.universe, reliabilityTier: c.tier });
     const ev = evidenceClass(c.url, { tier: c.tier, universe: d.universe, text: text.slice(0, 20000) });
     // The passages that bear on the subject (research.mjs's picker, given by the caller's read) or the opening.
-    const passages = relevant(text, d.subject);
+    const passages = relevant(text, d.core ?? coreOf(d.subject));
     const published = publishedDate(text);
     const src = { id, url: c.url, title: c.title || (/^#\s+(.+)$/m.exec(text)?.[1] ?? host), host, publisher: host, published, retrieved: rec.retrieved, query: c.query,
       reliability: c.tier, authority: cls.level, authorityLabel: cls.label, evidence: ev.label, canon: ev.canon ?? null, passages, chars: text.length, cached: !!rec.cached };
@@ -267,7 +331,11 @@ export function createDossiers({ dir, search, read, model = null, docs = null, n
   /** The compiled picture: entities, claims with status, contradictions, relationships, timeline, gaps. */
   function compile(d) {
     const mentions = Object.entries(d.mentions).filter(([, m]) => m.sources.length >= 1 && m.count >= 2).map(([name, m]) => ({ name, type: m.type ?? null, count: m.count }));
-    const entities = resolveEntities(mentions, { aliases: d.aliases }).slice(0, 80);
+    // A single capitalised word that the sources also use in lower case ("Human", "Imperial", "Millennium") or a
+    // demonym ("Roman", "American") is not an entity, unless the model typed it as one.
+    const lower = new Set(d.sources.flatMap((x) => x.passages.join(' ').match(/\b[a-z][a-z-]{3,}\b/g) ?? []));
+    const common = (m) => !m.type && !/\s/.test(m.name) && (lower.has(m.name.toLowerCase()) || /^[A-Z][a-z]+(?:an|ian|ean|ese|ish)$/.test(m.name));
+    const entities = resolveEntities(mentions.filter((m) => !common(m)), { aliases: d.aliases }).slice(0, 80);
     const keyIndex = new Map(entities.flatMap((e) => e.keys.map((k) => [k, e])));
     for (const e of entities) e.sources = [...new Set(e.keys.flatMap((k) => Object.entries(d.mentions).filter(([n]) => keyOf(n) === k).flatMap(([, m]) => m.sources)))];
     const byId = new Map(d.sources.map((s) => [s.id, s]));

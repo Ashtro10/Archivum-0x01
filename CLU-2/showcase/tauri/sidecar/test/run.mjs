@@ -39,6 +39,7 @@ const FIRST = [
   'library.test.mjs',
   'dossier.test.mjs',
   'evolve-interface.test.mjs',
+  'folderimport.test.mjs',
   'diagram.test.mjs',
   'chem.test.mjs',
   'science.test.mjs',

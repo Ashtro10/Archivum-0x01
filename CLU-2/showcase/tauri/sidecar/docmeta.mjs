@@ -50,13 +50,15 @@ export const CATEGORIES = {
 export function classify(text, { learned = {} } = {}) {
   const t = String(text ?? '').slice(0, 60_000), words = Math.max(50, (t.match(/\S+/g) ?? []).length);
   const scores = {};
-  for (const [k, re] of Object.entries(CATEGORIES)) scores[k] = ((t.match(re) ?? []).length / words) * 100;
+  const hits = {};
+  for (const [k, re] of Object.entries(CATEGORIES)) { hits[k] = (t.match(re) ?? []).length; scores[k] = (hits[k] / words) * 100; }
   // Corrections: each learned word for a category that is in this document adds to it.
   const toks = new Set((t.toLowerCase().match(/\p{L}{4,}/gu) ?? []));
   for (const [k, ws] of Object.entries(learned)) for (const [w, n] of Object.entries(ws)) if (toks.has(w)) scores[k] = (scores[k] ?? 0) + Math.min(3, n) * 1.5;
   const ranked = Object.entries(scores).sort((a, b) => b[1] - a[1]);
   const [best, s1] = ranked[0] ?? ['other', 0], s2 = ranked[1]?.[1] ?? 0;
-  if (s1 < 0.8) return { category: 'other', confidence: 0, scores };
+  // One matching word is not enough (a budget's "Item" column is no receipt), unless corrections taught it.
+  if (s1 < 0.8 || ((hits[best] ?? 0) < 2 && !learned[best])) return { category: 'other', confidence: 0, scores };
   return { category: best, confidence: +Math.min(1, (s1 - s2) / s1 + 0.2).toFixed(2), scores };
 }
 /** What a correction teaches: the document's distinctive words, for its corrected category. */

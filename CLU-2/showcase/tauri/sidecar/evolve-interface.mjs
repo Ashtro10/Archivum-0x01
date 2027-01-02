@@ -177,7 +177,7 @@ export function createInterfaces({ dir, model, launch, now = () => Date.now(), l
     if (result.ok && (!entry.writes.length || rec.approved)) rec.active = v;
     db.interfaces[name] = rec; save();
     log('evolve_interface', { name, version: v, verified: entry.verified, active: rec.active, writes: entry.writes, ms: entry.ms, tries });
-    return { name, version: v, verified: entry.verified, active: rec.active === v, needsApproval: entry.verified && rec.active !== v, problems, calls: result.calls, ms: entry.ms, tries };
+    return { name, version: v, verified: entry.verified, active: rec.active === v, needsApproval: entry.verified && rec.active !== v, problems, calls: result.calls, writes: entry.writes, ms: entry.ms, tries };
   }
   function approve(name, { by }) {
     if (by !== 'owner') throw new Error('Only you can approve an interface that changes things.');

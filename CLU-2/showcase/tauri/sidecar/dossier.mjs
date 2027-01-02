@@ -61,6 +61,8 @@ export const sentences = (text) => String(text ?? '').replace(/\s+/g, ' ').split
 export function eventsIn(text) {
   const out = [];
   for (const s of sentences(text)) {
+    // A record in a list ("- CEO: DARIO AMODEI - HQ: SAN FRANCISCO - FOUNDED: 2021") is not a sentence about an event.
+    if ((s.match(/\b[A-Z][A-Za-z]{1,12}(?: [A-Z][A-Za-z]{1,12})?:\s/g) ?? []).length >= 2) continue;
     const full = new RegExp(`\\b(\\d{1,2})\\s+(${MONTHS})\\s+(\\d{3,4})\\b|\\b(${MONTHS})\\s+(\\d{1,2}),?\\s+(\\d{3,4})\\b`, 'i').exec(s);
     const m40k = /\b(\d{3})\.?(M\d{2})\b|\b(M\d{2})\b/.exec(s); // Warhammer's millennia (e.g. M31, 005.M31)
     const y = /\b(1[0-9]{3}|20[0-9]{2})\b/.exec(s);
@@ -334,7 +336,8 @@ export function createDossiers({ dir, search, read, model = null, docs = null, n
     // A single capitalised word that the sources also use in lower case ("Human", "Imperial", "Millennium") or a
     // demonym ("Roman", "American") is not an entity, unless the model typed it as one.
     const lower = new Set(d.sources.flatMap((x) => x.passages.join(' ').match(/\b[a-z][a-z-]{3,}\b/g) ?? []));
-    const common = (m) => !m.type && !/\s/.test(m.name) && (lower.has(m.name.toLowerCase()) || /^[A-Z][a-z]+(?:an|ian|ean|ese|ish)$/.test(m.name));
+    const ROLES = /^(?:ceo|cto|cfo|coo|cio|hq|inc|ltd|llc|plc|pmc|sec|usd|eur|gbp|ph\.?d|vp|svp|md|dr|mr|mrs|ms|founder|president|chairman|director)$/i;
+    const common = (m) => !m.type && !/\s/.test(m.name) && (lower.has(m.name.toLowerCase()) || ROLES.test(m.name) || /^[A-Z][a-z]+(?:an|ian|ean|ese|ish)$/.test(m.name));
     const entities = resolveEntities(mentions.filter((m) => !common(m)), { aliases: d.aliases }).slice(0, 80);
     const keyIndex = new Map(entities.flatMap((e) => e.keys.map((k) => [k, e])));
     for (const e of entities) e.sources = [...new Set(e.keys.flatMap((k) => Object.entries(d.mentions).filter(([n]) => keyOf(n) === k).flatMap(([, m]) => m.sources)))];

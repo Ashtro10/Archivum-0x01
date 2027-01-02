@@ -139,4 +139,14 @@ fs.rmSync(dir, { recursive: true, force: true });
   assert.equal(groundQuote({ a: 'Leman Russ', b: 'Ultramarines', quote: 'Leman Russ led the Ultramarines' }, pass), null);
   ok('the 2nd and the 5th Black Crusade are two claims (no false contradiction); a relationship stands on a real sentence holding both names (the model\'s near-quote replaced by it), never on the model\'s words alone');
 }
+{
+  // CI, third run, case B: a list of companies ("- CEO: DARIO AMODEI - HQ: SAN FRANCISCO - FOUNDED: 2021", four rows)
+  // became one subject "CEO" founded in four years: a false contradiction. Records in a list aren't event sentences.
+  const { eventsIn } = await import('../dossier.mjs');
+  const rows = 'Top AI startups. - CEO: DARIO AMODEI - HQ: SAN FRANCISCO - FUNDING: $60 BIL - FOUNDED: 2021. - CEO: MINNA SONG - HQ: NEW YORK - FUNDING: $392 MIL - FOUNDED: 2017. Anthropic was founded in 2021 by former OpenAI staff.';
+  const evs = eventsIn(rows);
+  assert.deepEqual(evs.map((e) => e.year), [2021], JSON.stringify(evs));
+  assert.match(evs[0].text, /^Anthropic was founded/);
+  ok('records in a list ("CEO: … FOUNDED: 2021") are not events (no false contradiction from a table of companies); the sentence beside them still is');
+}
 console.log('dossier tests: passed');

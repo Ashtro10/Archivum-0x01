@@ -19,7 +19,7 @@ const tick = () => new Promise((r) => setTimeout(r, 120));
 const crew = activeCrew({}, () => true, null, { chatModel: true });
 assert.deepEqual(crew.map((s) => [s.id, s.via]), SUBAGENTS.map((s) => [s.id, 'chat']));
 assert.deepEqual(activeCrew({}, () => true, null), [], 'before: nobody without a model of their own');
-assert.deepEqual(activeCrew({ scout: 'openai:gpt-x' }, () => true, null, { chatModel: true }).map((s) => s.via), ['own', 'chat', 'chat', 'chat', 'chat'], 'a picked model still wins');
+assert.deepEqual(activeCrew({ scout: 'openai:gpt-x' }, () => true, null, { chatModel: true }).map((s) => s.via), ['own', ...SUBAGENTS.slice(1).map(() => 'chat')], 'a picked model still wins');
 assert.match(crewText(crew), /- scout: Web research\. \(on your own model\)/); assert.match(crewText(crew), /use send_team/);
 ok('Scout, Builder, Writer, Reviewer and Tidier are on the crew with only the chat\'s model (before: none); a model picked for one still applies');
 
@@ -117,5 +117,13 @@ function setup(provider) {
   assert.equal(t.teams.list()[0].state, 'done');
   ok('on a local model (one agent at a time) the next step waits its turn and starts by itself');
   fs.rmSync(t.home, { recursive: true, force: true });
+}
+{
+  // CLU: a team step can be an active AI family member (by id), and only then.
+  const { checkTeam } = await import('../team.mjs');
+  assert.ok(checkTeam([{ who: 'scout', task: 'find' }, { who: 'warden', task: 'organise', after: [1] }], { members: ['warden'] }).ok);
+  assert.ok(!checkTeam([{ who: 'scout', task: 'find' }, { who: 'warden', task: 'organise', after: [1] }]).ok, 'not a member: refused');
+  assert.ok(checkTeam([{ who: 'scout', task: 'find' }, { who: 'archivist', task: 'organise', after: [1] }]).ok, 'the Archivist is a specialist');
+  console.log('  ok a team can include AI family members and the Archivist');
 }
 console.log('team tests: passed');

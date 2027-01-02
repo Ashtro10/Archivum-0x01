@@ -308,6 +308,7 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
     const sub = subagent ? config.subagent?.(String(subagent)) : null;
     if (subagent && !sub && !inherited) throw new Error(`There's no subagent "${subagent}" on the crew. Use one of the subagents listed in your instructions, or leave subagent out.`);
     if (sub) { type = type ?? sub.type; brief = withRole(sub, String(brief ?? '')); }
+    const subOff = Array.isArray(sub?.toolsOff) ? sub.toolsOff.map(String) : []; // CLU: a family member's boundaries
     if (!config.allowActions()) throw new Error(actionsOff);
     if (!AGENT_TYPES.includes(type)) throw new Error(`type must be one of ${AGENT_TYPES.join(', ')}.`);
     if (returns != null && !RETURNS.includes(returns)) throw new Error(`returns must be one of ${RETURNS.join(', ')}.`);
@@ -340,6 +341,7 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
       for (const sub of ['files', 'work', 'inputs']) await fs.promises.mkdir(path.join(a.dir, sub), { recursive: true });
     }
     a.returns = returnsOf(a);
+    a.toolsOff = subOff;
     Object.assign(a, { state: 'working', told: true, started: now(), workMs: 0, workFrom: now(), turns: 0, tokens: { in: 0, out: 0 }, ask: null, model: { provider: md.provider, model: md.model, route: md.route } });
     // A model that can't see images (a text-only subagent) gets the pictures as files only.
     const images = [], given = [], sees = md.images !== false;
@@ -375,7 +377,7 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
     const content = images.length ? [{ type: 'text', text }, ...images] : text;
     await saveState(a);
     agents.set(a.id, a);
-    spawn(a, { t: 'start', agent: { id: a.id, type: a.type, dir: a.dir, deliverTo: a.deliverTo, returns: a.returns, userName, allow: config.allowActions(), off: config.toolsOff?.() ?? [], maxTurns: LIMITS.turns, connections: config.connections?.names() ?? [] }, model: md, content });
+    spawn(a, { t: 'start', agent: { id: a.id, type: a.type, dir: a.dir, deliverTo: a.deliverTo, returns: a.returns, userName, allow: config.allowActions(), off: [...(config.toolsOff?.() ?? []), ...(a.toolsOff ?? [])], maxTurns: LIMITS.turns, connections: config.connections?.names() ?? [] }, model: md, content });
     tell('launch', a);
     log('agent_start', { id: a.id, type: a.type, provider: md.provider, model: md.model, route: md.route, run: a.runs });
     return a;

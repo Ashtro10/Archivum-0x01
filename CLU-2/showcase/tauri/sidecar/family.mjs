@@ -24,6 +24,18 @@ export const BODY_STATES = ['idle', 'speaking', 'thinking', 'working'];
 export const KINDS = ['researcher', 'maker', 'organizer'];
 const NAME = /^[\p{L}][\p{L}\p{N} '\-]{0,30}$/u;
 const MEMORY_IN_BRIEF = 1500; // the tail of its memory that goes into each task's brief
+// A member's permission boundaries as the tools its agents can't use (agents.mjs turns them off for its runs).
+export const PERMISSION_TOOLS = { network: ['web_search', 'web_fetch', 'open'], write: ['write_file', 'edit_file', 'move_file', 'delete_file'], commands: ['run_command'] };
+export function toolsOffFor(p = {}) {
+  return [...(p.network === false ? PERMISSION_TOOLS.network : []), ...(p.files === 'read' ? PERMISSION_TOOLS.write : []), ...(p.commands === false ? PERMISSION_TOOLS.commands : [])];
+}
+/** A member's kind of work from what it's for, when not said: finding out, making, or putting things in order. */
+export function kindFromPurpose(purpose = '') {
+  const t = String(purpose).toLowerCase();
+  if (/\b(build|code|program|write|draft|design|create|make|generate)\w*/.test(t)) return 'maker';
+  if (/\b(organi[sz]e|sort|tidy|file|archive|catalog|index|guard|protect|keep order)\w*/.test(t)) return 'organizer';
+  return 'researcher';
+}
 
 const clean = (s, n) => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, n);
 const idOf = (name) => clean(name, 40).toLowerCase().normalize('NFKD').replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '');
@@ -89,7 +101,10 @@ export function createFamily({ dir, now = () => Date.now(), start = null, reserv
       rules: (Array.isArray(spec.rules) ? spec.rules : spec.rules ? [spec.rules] : []).map((r) => clean(r, 200)).filter(Boolean).slice(0, 12),
       role: clean(spec.role, 200),
       relationships: (Array.isArray(spec.relationships) ? spec.relationships : []).map((r) => ({ with: clean(r?.with, 31), kind: clean(r?.kind, 80) })).filter((r) => r.with).slice(0, 12),
-      kind: KINDS.includes(spec.kind) ? spec.kind : 'researcher',
+      kind: KINDS.includes(spec.kind) ? spec.kind : kindFromPurpose(spec.purpose),
+      responsibilities: (Array.isArray(spec.responsibilities) ? spec.responsibilities : spec.responsibilities ? [spec.responsibilities] : []).map((r) => clean(r, 200)).filter(Boolean).slice(0, 12),
+      permissions: { network: spec.permissions?.network !== false, files: spec.permissions?.files === 'read' ? 'read' : 'write', commands: spec.permissions?.commands === true },
+      stats: { done: 0, failed: 0, totalMs: 0, lastAt: null, lastOutcome: null },
       toolsOff: (Array.isArray(spec.toolsOff) ? spec.toolsOff : []).map((t) => clean(t, 40)).filter(Boolean),
       body: normaliseBody(spec.body, name),
       state: 'active', createdBy: spec.createdBy === 'user' ? 'user' : 'clu', created: now(), updated: now(), version: 0, history: [], queue: [],
@@ -102,7 +117,7 @@ export function createFamily({ dir, now = () => Date.now(), start = null, reserv
     return public_(m);
   }
 
-  const EDITABLE = ['description', 'purpose', 'personality', 'rules', 'role', 'relationships', 'kind', 'toolsOff', 'body'];
+  const EDITABLE = ['description', 'purpose', 'personality', 'rules', 'role', 'relationships', 'kind', 'toolsOff', 'body', 'responsibilities', 'permissions'];
   function update(ref, patch = {}) {
     const m = must(ref);
     const changed = [];
@@ -110,7 +125,8 @@ export function createFamily({ dir, now = () => Date.now(), start = null, reserv
       if (!(k in patch)) continue;
       if (k === 'body') m.body = normaliseBody({ ...m.body, ...patch.body }, m.name);
       else if (k === 'kind') { if (!KINDS.includes(patch.kind)) throw new Error(`kind must be one of ${KINDS.join(', ')}.`); m.kind = patch.kind; }
-      else if (k === 'rules' || k === 'toolsOff') m[k] = (Array.isArray(patch[k]) ? patch[k] : [patch[k]]).map((r) => clean(r, 200)).filter(Boolean);
+      else if (k === 'rules' || k === 'toolsOff' || k === 'responsibilities') m[k] = (Array.isArray(patch[k]) ? patch[k] : [patch[k]]).map((r) => clean(r, 200)).filter(Boolean);
+      else if (k === 'permissions') m.permissions = { network: patch.permissions?.network ?? m.permissions?.network ?? true, files: (patch.permissions?.files ?? m.permissions?.files) === 'read' ? 'read' : 'write', commands: patch.permissions?.commands ?? m.permissions?.commands ?? false };
       else if (k === 'relationships') m.relationships = (patch.relationships ?? []).map((r) => ({ with: clean(r?.with, 31), kind: clean(r?.kind, 80) })).filter((r) => r.with);
       else m[k] = clean(patch[k], k === 'personality' ? 600 : 400);
       changed.push(k);
@@ -135,7 +151,9 @@ export function createFamily({ dir, now = () => Date.now(), start = null, reserv
       m.purpose && `Your purpose: ${m.purpose}`,
       m.description && `About you: ${m.description}`,
       m.personality && `Your personality: ${m.personality}`,
+      m.responsibilities?.length && `Your responsibilities:\n${m.responsibilities.map((r) => `- ${r}`).join('\n')}`,
       m.rules.length && `Your rules:\n${m.rules.map((r) => `- ${r}`).join('\n')}`,
+      m.permissions && (m.permissions.network === false || m.permissions.files === 'read') && `Your limits: ${[m.permissions.network === false && 'no web access', m.permissions.files === 'read' && 'you may read files but not change them', m.permissions.commands !== true && 'no commands'].filter(Boolean).join('; ')}.`,
       m.relationships.length && `The family around you: ${m.relationships.map((r) => `${r.with} (${r.kind || 'family'})`).join('; ')}.`,
       mem && `What you remember from earlier tasks (most recent last):\n${mem.slice(-MEMORY_IN_BRIEF)}`,
       'Report only what you did or found, with where it came from. Say plainly what you could not do.',
@@ -146,7 +164,7 @@ export function createFamily({ dir, now = () => Date.now(), start = null, reserv
   function asSubagent(ref) {
     const m = find(ref);
     if (!m || m.state !== 'active') return null;
-    return { id: m.id, label: m.name, type: m.kind, role: roleText(m), spec: null, slot: null, family: true };
+    return { id: m.id, label: m.name, type: m.kind, role: roleText(m), spec: null, slot: null, family: true, toolsOff: [...new Set([...(m.toolsOff ?? []), ...toolsOffFor(m.permissions)])] };
   }
 
   function assign(ref, { brief, title, then = null, from = 'clu', inputs = [] } = {}) {
@@ -190,13 +208,27 @@ export function createFamily({ dir, now = () => Date.now(), start = null, reserv
 
   /** An agent ended (agents.mjs ui event: done or fail): its member's task, memory and any handoff. */
   function agentEnded(agent, ok) {
+    // A member working as a step of a team (not from its own queue): its record and memory still get the run.
+    const inQueue = store.members.some((m) => m.queue.some((x) => x.agentId === agent?.id));
+    const asSub = !inQueue && agent?.sub ? find(agent.sub) : null;
+    if (asSub) {
+      const r = agent.result ?? {};
+      asSub.stats ??= { done: 0, failed: 0, totalMs: 0, lastAt: null, lastOutcome: null };
+      asSub.stats[ok ? 'done' : 'failed'] += 1; asSub.stats.totalMs += Math.max(0, (agent.ended ?? now()) - (agent.started ?? now())); asSub.stats.lastAt = now(); asSub.stats.lastOutcome = clean(r.outcome ?? agent.reason, 200);
+      appendMemory(asSub.id, `${new Date(now()).toISOString().slice(0, 16).replace('T', ' ')} · ${clean(agent.title, 80)} (a team step) · ${ok ? 'done' : 'failed'}: ${asSub.stats.lastOutcome}${r.report ? `\n${String(r.report).slice(0, 500)}` : ''}`);
+      stamp(asSub, `team step ${ok ? 'done' : 'failed'}: ${clean(agent.title, 60)}`); save();
+    }
     for (const m of store.members) {
       const t = m.queue.find((x) => x.agentId === agent?.id && x.status === 'running');
       if (!t) continue;
       const r = agent.result ?? {};
       t.status = ok ? 'done' : 'failed';
       t.ended = now();
+      // Its record: tasks done and failed, time spent, the last outcome.
+      m.stats ??= { done: 0, failed: 0, totalMs: 0, lastAt: null, lastOutcome: null };
+      m.stats[ok ? 'done' : 'failed'] += 1; m.stats.totalMs += Math.max(0, t.ended - (t.started ?? t.ended)); m.stats.lastAt = t.ended;
       t.result = { outcome: clean(r.outcome ?? agent.reason, 200), report: String(r.report ?? '').slice(0, 2000), files: (r.files ?? []).map((f) => f.rel ?? f.name).slice(0, 20), dir: agent.dir ?? null };
+      m.stats.lastOutcome = t.result.outcome;
       appendMemory(m.id, `${new Date(now()).toISOString().slice(0, 16).replace('T', ' ')} · ${t.title} · ${t.status}: ${t.result.outcome}${t.result.report ? `\n${t.result.report.slice(0, 500)}` : ''}`);
       stamp(m, `task ${t.status}: ${t.title}`); save();
       if (ok && t.then) {

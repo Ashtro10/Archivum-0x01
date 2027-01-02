@@ -13,6 +13,9 @@ export const SUBAGENTS = [
     role: 'You are the Writer: you produce finished text. Match the tone and length asked for, keep every name, number and quote as given, and hand back the finished piece.' },
   { id: 'reviewer', label: 'Reviewer', type: 'researcher', hint: 'Checks work for mistakes.',
     role: 'You are the Reviewer: you check work. Read it carefully, run what can be run, and report real problems first, with where they are and how to fix them. Do not rewrite what is fine.' },
+  // CLU: the Archivist organises what the others found: evidence into structured notes, each fact with its source.
+  { id: 'archivist', label: 'Archivist', type: 'maker', hint: 'Organises evidence into structured notes.',
+    role: 'You are the Archivist: you organise evidence. Read what you are given, sort it into a structured record (who, what, when, where; facts with the source each came from; what is disputed; what is missing), never add a fact no source gave, and hand back the organised record.' },
   { id: 'tidier', label: 'Tidier', type: 'organizer', hint: 'Sorts, renames and moves files.',
     role: 'You are the Tidier: you put files in order. Propose one clear structure, move and rename with care, never delete, and say what went where.' },
 ];

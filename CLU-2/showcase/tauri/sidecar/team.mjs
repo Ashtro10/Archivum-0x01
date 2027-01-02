@@ -11,12 +11,13 @@ export const TEAM_LIMITS = { steps: 6, inputs: 10, resultChars: 2500 };
 const label = (id) => SUBAGENTS.find((s) => s.id === id)?.label ?? id;
 
 /** Checks a plan: { ok, problems }. Steps refer to earlier steps only (so there's no cycle). */
-export function checkTeam(steps) {
+export function checkTeam(steps, { members = [] } = {}) {
   const out = [];
   if (!Array.isArray(steps) || steps.length < 2) out.push('A team needs at least 2 steps (for one specialist, use send_agent).');
   if (steps?.length > TEAM_LIMITS.steps) out.push(`At most ${TEAM_LIMITS.steps} steps.`);
   (steps ?? []).forEach((s, i) => {
-    if (!SUBAGENT_IDS.includes(s.who)) out.push(`Step ${i + 1}: who must be one of ${SUBAGENT_IDS.join(', ')}.`);
+    // CLU: a step can also be an active AI family member (by id).
+    if (!SUBAGENT_IDS.includes(s.who) && !members.includes(s.who)) out.push(`Step ${i + 1}: who must be one of ${[...SUBAGENT_IDS, ...members].join(', ')}.`);
     if (!String(s.task ?? '').trim()) out.push(`Step ${i + 1}: needs a task.`);
     for (const d of s.after ?? []) if (!Number.isInteger(d) || d < 1 || d > i) out.push(`Step ${i + 1}: after can only name earlier steps (1 to ${i}).`);
   });
@@ -46,7 +47,7 @@ export const stepInputs = (team, k) => (team.steps[k].after ?? []).flatMap((d) =
  * The team runner over the agent manager: start({ subagent, title, brief, inputs }) → agent, onEnd(fn(agent)).
  * log(kind, data). → { tools, list, get }.
  */
-export function createTeams({ agents, log = () => {}, now = () => Date.now(), newId = () => `T${Math.random().toString(36).slice(2, 7)}` }) {
+export function createTeams({ agents, log = () => {}, now = () => Date.now(), newId = () => `T${Math.random().toString(36).slice(2, 7)}`, members = () => [] }) {
   const teams = new Map();
   const byAgent = new Map(); // agent id → [team id, step index]
 
@@ -110,13 +111,13 @@ export function createTeams({ agents, log = () => {}, now = () => Date.now(), ne
       description: 'Split one job into steps for specialists that build on each other: research then writing, building then reviewing. Each step is a background agent with its own tools; it starts when the steps it needs are done and gets their results and files. Steps that need nothing run at once. review: true adds the Reviewer at the end, checking all of it. For one specialist alone, use send_agent.',
       parameters: z.object({
         title: z.string().min(1).max(50),
-        steps: z.array(z.object({ who: z.enum(SUBAGENT_IDS), task: z.string().min(1).max(4000), after: z.array(z.number().int()).max(5).optional() })).min(2).max(TEAM_LIMITS.steps),
+        steps: z.array(z.object({ who: z.string().min(2).max(40).describe(`a specialist (${SUBAGENT_IDS.join(', ')}) or an AI family member's id`), task: z.string().min(1).max(4000), after: z.array(z.number().int()).max(5).optional() })).min(2).max(TEAM_LIMITS.steps),
         review: z.boolean().optional(),
       }),
       execute: async ({ title, steps, review = false }) => {
-        const all = steps.map((s) => ({ who: s.who, task: s.task, after: [...new Set(s.after ?? [])].sort((x, y) => x - y) }));
+        const all = steps.map((s) => ({ who: String(s.who).toLowerCase(), task: s.task, after: [...new Set(s.after ?? [])].sort((x, y) => x - y) }));
         if (review && all.at(-1)?.who !== 'reviewer') all.push({ who: 'reviewer', task: `Check the work of every step before this one for real mistakes (wrong facts, numbers that don't add up, code that doesn't run, missing parts of the request). Run what can be run. Report problems first, with where they are and how to fix them; then say plainly whether it can be handed over.`, after: all.map((_, i) => i + 1) });
-        const c = checkTeam(all);
+        const c = checkTeam(all, { members: members() });
         if (!c.ok) throw new Error(`${c.problems.join(' ')} Fix the steps and call send_team again.`);
         const team = { id: newId(), title, state: 'working', startedAt: now(), endedAt: null, steps: all.map((s, i) => ({ ...s, n: i + 1, state: 'waiting', agentId: null, result: null, reason: null })) };
         teams.set(team.id, team);

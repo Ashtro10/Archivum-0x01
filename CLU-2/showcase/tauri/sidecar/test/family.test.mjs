@@ -93,5 +93,20 @@ assert.equal(familyAssignAsked('The warden of the prison', ['Warden']), null);
 assert.ok(familyListAsked('Who is in my family?') && familyListAsked('show the AI family') && !familyListAsked('show me family photos'));
 ok('create, assign and list, in the user\'s words, without a model call (and not on ordinary sentences)');
 
+{
+  // Boundaries, responsibilities, reliability; a team step run as a member.
+  const { kindFromPurpose, toolsOffFor } = await import('../family.mjs');
+  assert.equal(kindFromPurpose('organise research evidence'), 'organizer'); assert.equal(kindFromPurpose('build small tools'), 'maker'); assert.equal(kindFromPurpose('watch the news'), 'researcher');
+  assert.deepEqual(toolsOffFor({ network: false, files: 'read', commands: false }).sort(), ['delete_file', 'edit_file', 'move_file', 'open', 'run_command', 'web_fetch', 'web_search', 'write_file']);
+  const g = again.create({ name: 'Gate', purpose: 'keep the archive in order', responsibilities: ['File every report'], permissions: { network: false, files: 'read' } });
+  assert.equal(g.kind, 'organizer');
+  const sg = again.asSubagent('Gate');
+  assert.ok(sg.toolsOff.includes('web_search') && sg.toolsOff.includes('write_file') && sg.toolsOff.includes('run_command'), 'its limits are tools turned off for its agents');
+  assert.match(sg.role, /Your responsibilities:\n- File every report[\s\S]*Your limits: no web access; you may read files but not change them; no commands/);
+  again.agentEnded({ id: 'team1', sub: 'gate', title: 'Archive: step 2', started: 1, ended: 61, result: { outcome: 'Filed 3 reports' } }, true);
+  const g2 = again.get('Gate');
+  assert.equal(g2.stats.done, 1); assert.equal(g2.stats.lastOutcome, 'Filed 3 reports'); assert.match(again.readMemory('gate'), /\(a team step\) · done: Filed 3 reports/);
+  ok('boundaries (no web, read-only, no commands) become tools off for its agents; responsibilities in its brief; kind inferred; a team step goes into its record and memory');
+}
 fs.rmSync(dir, { recursive: true, force: true });
 console.log('family tests: passed');

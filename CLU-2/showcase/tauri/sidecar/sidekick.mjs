@@ -1247,7 +1247,8 @@ tools.push({
     action: z.enum(['list', 'create', 'update', 'assign', 'pause', 'resume', 'retire']),
     name: z.string().max(40).optional(),
     purpose: z.string().max(400).optional(), description: z.string().max(400).optional(), personality: z.string().max(600).optional(),
-    rules: z.array(z.string().max(200)).max(12).optional(), role: z.string().max(200).optional(),
+    rules: z.array(z.string().max(200)).max(12).optional(), role: z.string().max(200).optional(), responsibilities: z.array(z.string().max(200)).max(12).optional(),
+    permissions: z.object({ network: z.boolean().optional(), files: z.enum(['read', 'write']).optional(), commands: z.boolean().optional() }).optional(),
     relationships: z.array(z.object({ with: z.string().max(31), kind: z.string().max(80) })).max(12).optional(),
     kind: z.enum(FAMILY_KINDS).optional(),
     body: z.object({ style: z.enum(FAMILY_STYLES).optional(), shape: z.enum(FAMILY_SHAPES).optional(), palette: z.array(z.string()).max(4).optional(), described: z.string().max(300).optional() }).optional(),
@@ -1268,7 +1269,7 @@ tools.push({
   },
 });
 // CLU: teams of specialists that build on each other's results (team.mjs), over the same agents.
-const teams = createTeams({ agents, log: (k, d) => logLine(k, d) });
+const teams = createTeams({ agents, log: (k, d) => logLine(k, d), members: () => family?.list().filter((m) => m.state === 'active').map((m) => m.id) ?? [] });
 tools.push(...teams.tools);
 // CLU Stage 2: one registry over what CLU can do (capabilities.mjs): its tools, skills, connections, evolved skills,
 // the AI family and its engines, each with its health from the same check that offers it.
@@ -3059,6 +3060,24 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
   // CLU: the continuity for a fictional universe ("use Star Wars Legends"), kept in settings (sourceclass.mjs).
   { const k = turnWords && !news && !intro && !image ? continuityAsked(turnWords) : null;
     if (k) { config.canon = { ...(config.canon ?? {}), [k.universe]: k.continuity }; saveConfig(); const u = UNIVERSES[k.universe]; return familyTurn({ kind: 'say', text: `From now on, for ${u.name} I'll go by ${u.continuities[k.continuity].split(':')[0]}, and label anything from another continuity.` }, text); } }
+  // CLU: a chain of work in the user's words: "Have Scout research X, then Warden organise it, then Reviewer check
+  // it": a team (team.mjs), each step a specialist or a family member, each given the one before's result.
+  if (turnWords && !news && !intro && !image && !companionOn() && persona() === 'clu' && family) {
+    const who = [...SUBAGENTS.map((x) => [x.id, x.label]), ...family.list().filter((m) => m.state === 'active').map((m) => [m.id, m.name])];
+    const names = who.map(([, n]) => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
+    const m = new RegExp(`^(?:please\\s+)?(?:have|get|let)\\s+(${names})\\s+(.+)$`, 'is').exec(turnWords.trim());
+    if (m) {
+      const parts = `${m[1]} ${m[2]}`.split(new RegExp(`[,;]?\\s+(?:and\\s+)?then\\s+(?:have\\s+|get\\s+|let\\s+)?(?=(?:${names})\\b)`, 'i'));
+      const steps = parts.map((p) => { const w = new RegExp(`^(${names})\\s+(?:to\\s+)?(.+)$`, 'is').exec(p.trim()); const id = w && who.find(([, n]) => n.toLowerCase() === w[1].toLowerCase())?.[0]; return id ? { who: id, task: w[2].replace(/[.]+$/, '').trim() } : null; });
+      if (steps.length >= 2 && steps.every(Boolean)) {
+        const send = tools.find((t) => t.name === 'send_team');
+        try {
+          const out = await send.execute({ title: steps[0].task.slice(0, 48), steps: steps.map((st, i) => ({ who: st.who, task: `${st.task}\n\n(Asked by ${userName || 'the user'}: "${String(text).slice(0, 600)}")`, after: i ? [i] : [] })) });
+          return familyTurn({ kind: 'say', text: `On it: ${steps.map((st) => `${who.find(([id]) => id === st.who)[1]} will ${st.task}`).join(', then ')}. Each hands its result to the next; I'll tell you when it's done.` }, text);
+        } catch (e) { return familyTurn({ kind: 'say', text: `I couldn't set that up: ${e.message}` }, text); }
+      }
+    }
+  }
   // CLU: the AI family in the user's own words: create a member, give one a task, list them (family.mjs), no model call.
   // CLU's only (the companions have no tools).
   if (turnWords && !news && !intro && !image && !companionOn() && persona() === 'clu' && family) {
